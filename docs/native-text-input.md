@@ -3,6 +3,8 @@
 The browser composes text with the phone or PC keyboard and IME. The user
 selects an input field in the game, opens **설정 → 🔤 문자 입력** (shown while a
 game is playing), and presses **입력** to submit the completed string.
+Enter also submits a single-line field. During IME composition it stays
+with the IME, and in a multiline field it inserts a line break.
 Intermediate IME composition stays in the browser. The emulator does not
 implement a handset Hangul keypad layout; the game keypad remains available for
 game controls and for the [keypad editor](#the-keypad-editor).
@@ -49,6 +51,8 @@ identifier; commit also carries `text`. The server binds each pending edit to
 its game instance and clears it when the game is parked or stopped. Opening an
 edit first releases held input. Committed strings are limited to 64 KiB of valid
 UTF-8 (`backend.MaxTextInputBytes`), independently of guest field limits.
+The page checks that byte length before sending a paste. A draft exceeding
+the limit stays editable on the same connection.
 Constraint validation keeps the pending edit for correction. An edit proven
 stale (`the active text field changed; open text input again`) is invalidated
 permanently, even if the guest later restores the same focus and contents; the
@@ -68,9 +72,10 @@ target the text goes to; the rules below say how each platform names one.
 
 ### KTF
 
-**Two passes.** Six routes can name an editor, in this order: a title's own
+**Two passes.** Seven routes can name an editor, in this order: a title's own
 `InputMethodHandler`, the vendor KFC form, the LWC component with explicit
-focus, a shown shell's text field, a field the title draws, and the C input
+focus, a shown shell's text field, an LWC field the title draws, a WIPI-C
+text component the title draws, and the C input
 method. They are asked first under the rules below, and the first that names an
 editor its rule accepts wins; a candidate that cannot take the edit, such as a
 focus left on a button or a field behind a hidden shell, hands the question to
@@ -129,16 +134,15 @@ complete value through the component string-setting contract.
   per-key composition deltas cannot safely describe an arbitrary whole-field
   replacement ([whole-field replacement and IME callbacks](#lifecycle-whole-field-replacement-and-ime-callbacks)).
 
-**KFC form.** A bounded non-modal route covers an explicitly shown `GForm` with
-exactly one directly attached `GTextField` that has an `EventListener`. The Host
-changes only that field's value; the guest listener receives keypad events and
-owns acceptance and dismissal. Ambiguous or changed form contents are rejected,
-and the synchronous KFC `doModal` path is unsupported
-([lifecycle evidence](#lifecycle-ktf-non-modal-form-visibility)). *Relaxed:* the
-form's contents are read when the Host asks rather than when the form was shown,
-so a field added or given a listener afterwards counts; with several listened
-fields the focused one is taken, and a form with no listened field offers its
-only `GTextField`. Keys still go where they went before.
+**KFC form.** An explicitly shown non-modal `GForm` offers its focused
+listened field, its sole listened field, or its only `GTextField`. The Host
+resolves the field from the current children on every request. A form subclass
+can also own a field inside a `GFormComponent`. The Host tracks the parent
+chain and the guest receives its `showNotify` and `processEvent` overrides.
+The guest still owns keypad acceptance and dismissal. The synchronous
+`doModal` path remains unsupported.
+[Form lifecycle](#lifecycle-ktf-non-modal-form-visibility) and
+[nested form evidence](history/ktf.md#platform-form-text-entry).
 
 **A title's own `InputMethodHandler`.** A Java title may construct a handler,
 give it its own listener, and hand it the keys its card receives. The Host
@@ -159,6 +163,24 @@ nothing either. It is not offered while another card is on top or a vendor form
 owns the keypad. The keypad itself types digits only in the title's digit mode.
 Titles that run their own event loop are unsupported. See
 [whole-field replacement and IME callbacks](#lifecycle-whole-field-replacement-and-ime-callbacks).
+
+**WIPI-C TextComponent.** A card or C timer can draw a field by calling
+`MC_uicGetText` and flushing the screen. The Host offers whole-value
+replacement when the caller that published the displayed frame read one
+distinct enabled text widget. A Java paint that leaves that frame on the
+LCD preserves the target. A new frame without the field or a change of card
+ends the edit. A disabled field or one with a guest-defined callback or event
+handler cannot receive Host edits.
+
+The component stores handset-encoded bytes. Its default limit is 256 bytes,
+and the guest can change it with `MC_uicSetMaxTextSize`. The Host rejects
+an over-limit or unencodable replacement and leaves the previous value
+available for correction. The title owns any further checks when the player
+confirms. The observed nickname screen sets a 255-byte widget limit and asks
+for up to 12 English characters. Its keypad mode queries previously offered
+an append operation whose carrier never reached the input method. A Chromium
+submission now appears in the game's own drawing and is read back when the
+dialog reopens. [WIPI-C text component](https://mirusu400.github.io/wipi-wiki/c-api/ui-components/#mc_uicgettext)
 
 **C input method.** A C-backed card editor that activates the WIPI-C input
 method receives completed Host text through the guest's existing key callback and
@@ -192,6 +214,29 @@ key: an uncaught guest exception from the title's `keyNotify` ends that key as
 it does for a key a person presses, and whether the field took the character
 decides whether the submission continues.
 
+#### Card-cached fields
+
+Two KTF module revisions give one of two fields focus during startup. The
+same card handles the logos, menus and name form. Its key handler copies the
+active field into a two-element string array. Its painter and confirmation
+handler read that array. A component-only change could be read back from the
+page while the game still displayed and confirmed the previous name.
+
+The registered revisions expose the focused component only in scene 305 on
+form page 1, when the card's selected index names that same component. A Host
+commit updates the corresponding entry through the guest-backed Java array,
+then requests a repaint. The second field and the following date selector
+invalidate an edit opened on the previous field. These checks use the live
+card and array on every open and commit, including after a restore.
+See [the compatibility registry](platform-compatibility.md). The opt-in
+`TestLocalCardCachedText` checks both name prompts and their rendered pixels
+on a first and second launch.
+
+One other registered module exposes its private five-cell character selector
+as a whole name. It accepts spaces and uppercase ASCII letters. The player
+can continue editing with the handset arrows and confirm through the game.
+[Five-cell name selector](history/ktf.md#five-cell-name-selector).
+
 ### SKT
 
 SKT supports a `TextBox`, the selected `Form` `TextField`, a focused vendor
@@ -220,6 +265,10 @@ strict route after the focused field paints directly onto the current screen,
 and by the fallback when it paints into a back buffer or the title reads its
 text to draw it. Focus and display changes invalidate that evidence. Host
 commits repaint the visible Canvas. See the [SKT name-input regression](history/skt.md#skt-name-input-2026-09-23).
+
+One registered class set keeps the same Canvas and vendor focus across its
+logo, name page and date selector. Its guest screen state identifies when
+the focused field accepts input. [Canvas name form](history/skt.md#canvas-name-form).
 
 The `TextComponent` route is append-only. `TextComponentHandler` identifies the
 title-owned component and exposes its size, cursor, limit, constraints and
@@ -256,6 +305,13 @@ text. The rest follows the KTF C input method's rules:
   refused. A field that refuses a character keeps what it took before it and
   the commit reports the refusal; a consumed character spends the snapshot.
 
+**SGS scripts.** The wide script interpreter exposes an active editor opened
+by handset service `0xb4`. The script supplies the mode and byte limit.
+The completed text is copied through the guest result record. A shorter value
+preserves that record's allocated capacity for the script's next fixed-size
+copy. The local ranking flow confirmed a player name and then a school name.
+[SGS field and save evidence](history/skt.md#skt-text-fields-2026-11-30)
+
 ### LGT
 
 **LWC fields.** LGT supports an LWC `TextField` or `TextBox` whose parent chain
@@ -273,10 +329,21 @@ Shell visibility and focus changes invalidate pending edits, and field and
 listener revisions also reject guest changes that restore an earlier value; a
 notification that repeats what a component already knows, and an input-mode
 selection, do not, since a title can send them on every frame. Application
-lifecycle callbacks are dispatched by their exact method signature, and
-shown/focused widget graphs stay reachable by the Java collector. As on KTF, a
-text component whose handler has an installed `InputMethodListener` is
-unsupported. This adds text editing, not a complete LWC renderer.
+lifecycle callbacks use their exact method signature. A shown shell and
+the game's own references keep its children alive. Focus alone holds a weak
+reference. After leaving a standalone name field, the first story frame drops
+its offer even before the collector releases the old object. A text component
+with an installed `InputMethodListener` requires the per-key composition
+deltas described below.
+
+**Compiled keypads.** A compiled profile form draws its own keyboard and keeps
+the active name in a Java string buffer. Its keyboard frame supplies the
+buffer and the ten-character limit. A commit uses the game's own string
+operations. A different profile control closes the edit. Two native date forms
+accept eight decimal digits through their own digit and delete handlers.
+Their existing month and day checks still apply. The following result screen
+closes the date edit. [Profile input](history/lgt.md#lgt-compiled-keypad)
+and [date input](history/lgt.md#lgt-date-keypad).
 
 **WIPI-C widgets.** Game-owned widgets that use `MC_imHandleInput` are an append
 route, because WIPI-C exposes neither the field value nor a stable component
@@ -325,8 +392,9 @@ editor. Host text never holds a supplementary character (see
 and such a character consumes two units. Keypad caret movement, backspace and
 truncation keep complete characters. Beyond the routes above — a KTF or LGT
 field a card reads while painting, a KTF title's own `InputMethodHandler`, and
-WIPI-C input-method widgets — native entry does not infer fields drawn by game
-code.
+WIPI-C input-method widgets — a private keypad needs evidence of its active buffer or insertion handler.
+A menu that cycles through characters with arrow keys can remain entirely
+under guest control.
 
 ## The keypad editor
 
@@ -431,17 +499,11 @@ or a selected mode other than the first. One title's
 ranking name widget reads its keys in a timer and holds eight bytes per call; it
 takes the whole name ([batches](#lgt)).
 
-**Not a text-input defect, and deliberately not built:** one KTF title draws its
-name field as an LWC component the platform is expected to paint
-(`ShellComponent` with a `TextBoxComponent` and foreground and background
-colours). This runtime does not paint LWC components, so the field stays empty
-whether the name arrives from the Host or the keypad; the value is there and
-reads back. A renderer would be a widget toolkit whose look nothing here
-records — no capture of the original runtime's components exists — for a
-surface few titles reach: four titles showed a shell in a 3,000-tick sweep of
-the local corpus, and about twenty-six name `ShellComponent.show` at all. What
-it drew would be a guess presented as the original. Reopen this when a capture
-of the original runtime's LWC components turns up.
+A KTF shell can delegate the drawing of its field to the platform. A bounded
+text box now uses the guest rectangle, clip, font and colours when the game
+leaves the field to the platform. A vendor text field with a guest-supplied
+rectangle follows the same rule. The ordinary keypad and the page edit appear
+in the same place. Guest-painted text remains under the game's control.
 
 ## The handset's encoding
 
@@ -465,10 +527,13 @@ showed the problem.
 
 Text the handset could not have typed is therefore refused before it reaches a
 title, rather than handed over in an encoding the title was not written for.
-Emoji, the extension syllables (`똠`, `햏`), Latin-1 letters and conjoining jamo
-are refused; KSC5601's 2,350 syllables, its jamo and symbols, and printable
-ASCII pass. The rule is `backend.EncodeKSC5601`, shared by every platform: a
-lead or trail byte below `0xA1` is refused.
+The session composes Hangul supplied as separate conjoining jamo before the
+guest checks its field length and encoding. This lets a clipboard deliver the
+same syllable as a keyboard. Other scripts keep their exact code points,
+including Hanja with separate handset glyphs. `backend.EncodeKSC5601`
+accepts the handset's 2,350 syllables, its jamo and symbols, and printable
+ASCII. Uncombined conjoining jamo, extension syllables such as `똠` and `햏`,
+emoji and characters outside the handset repertoire still fail validation.
 
 Only Host commits are checked; a title still reads whatever its saves hold. A
 name an earlier build stored with such a syllable reads back unchanged, but a
@@ -476,6 +541,23 @@ whole-field commit that keeps the syllable is refused, so the syllable must be
 removed from the dialog's text before the edit is accepted.
 
 ## Validation
+
+### Cross-platform audit, 2026-11-30
+
+The local sweep identified archive copies by content. Each distinct archive
+started with the implicit handset in its own empty save directory, then
+started again in the same directory. The probe recorded both last frames,
+early keypad routes and any Host offers. Some games stop at authentication,
+network or archive-loading boundaries. Separate playthroughs opened actual
+name screens, submitted text, and checked the game display, confirmation or
+saved bytes. An available dialog by itself is insufficient evidence of entry.
+
+Chromium and WebKit exercised the PWA over its normal WebSocket connection
+with both a Java field and a native Java interface. They submitted decomposed
+Hangul, retained an oversized paste for correction, and submitted one-line
+text exactly once with Enter. The Android WebView also submitted through the
+on-screen keyboard's Done action. Browser, device and corpus results live
+under the ignored `var/acceptance/text-input-20261130` directory.
 
 The [2026-09-23 exception audit](history/testing.md#text-input-audit-2026-09-23) records five
 additional defect categories, their authored reproductions, supported-route
