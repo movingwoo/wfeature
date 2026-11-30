@@ -1,10 +1,15 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/movingwoo/wfeature/internal/accounts"
 )
 
 func TestMultiSelectsStorageBeforeLooseArchiveAdoption(t *testing.T) {
@@ -68,6 +73,47 @@ func TestSharedAccountFileMustBeOutsideServedRoots(t *testing.T) {
 		if _, err := os.Stat("var/accounts.sqlite"); !os.IsNotExist(err) {
 			t.Fatal("created a database inside a served directory")
 		}
+	}
+}
+
+func TestSharedAccountDatabaseUnixPathLimit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses a different SQLite VFS")
+	}
+	for _, length := range []int{504, 505} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Include a multibyte character and split the padding between two
+			// directories so neither component reaches its filesystem limit.
+			padding := length - len(filepath.Join(base, "\u754c", "b", "accounts.sqlite"))
+			if padding < 0 {
+				t.Skip("temporary directory is longer than the boundary fixture")
+			}
+			root := filepath.Join(base, "\u754c"+strings.Repeat("a", padding/2), "b"+strings.Repeat("b", padding-padding/2))
+			if err := os.MkdirAll(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(t.TempDir())
+			if err := os.Symlink(root, "var"); err != nil {
+				t.Fatal(err)
+			}
+			err = run([]string{"-multi", "-bind-personal-saves", "missing"}, os.Stdout, os.Stderr)
+			if length == 504 {
+				if !errors.Is(err, accounts.ErrIDNotFound) {
+					t.Fatalf("shared startup did not reach the account lookup: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "shorten the installation path") || !strings.Contains(err.Error(), "504") {
+				t.Errorf("missing path limit and operator action: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "accounts.sqlite")); !os.IsNotExist(err) {
+				t.Errorf("shared startup created an account file at %d bytes: %v", length, err)
+			}
+		})
 	}
 }
 

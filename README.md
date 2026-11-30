@@ -169,10 +169,16 @@ KTF · LGT · SKT 피쳐폰 게임 지원
 | 구성 요소 | 쓰임 | 라이선스 |
 |---|---|---|
 | `golang.org/x/text`, `golang.org/x/image` | Go 모듈, 정적 링크 | BSD-3-Clause |
-| `github.com/ncruces/go-sqlite3`, `github.com/ncruces/julianday` | 계정 데이터베이스 드라이버와 날짜 변환 | MIT |
-| `github.com/ncruces/go-sqlite3-wasm/v6` | SQLite 엔진의 Go 변환본 | MIT-0 |
+| `modernc.org/sqlite` | 계정 데이터베이스용 Go 드라이버와 SQLite 변환 코드 | BSD-3-Clause |
 | SQLite | 계정 데이터베이스 엔진 | 퍼블릭 도메인 |
-| `github.com/ncruces/wasm2go` | 변환본의 런타임과 메모리 할당기 | MIT |
+| `modernc.org/libc` | SQLite 변환 코드의 C 런타임 | BSD-3-Clause, MIT 등 |
+| `modernc.org/mathutil` | C 런타임의 정수 연산 | BSD-3-Clause |
+| `modernc.org/memory` | C 런타임의 메모리 할당과 매핑 | BSD-3-Clause |
+| `github.com/dustin/go-humanize` | C 런타임 진단용 숫자 서식 | MIT |
+| `github.com/google/uuid` | C 런타임의 UUID 처리 | BSD-3-Clause |
+| `github.com/mattn/go-isatty` | C 런타임의 터미널 감지 | MIT |
+| `github.com/ncruces/go-strftime` | C 런타임의 시간 서식 | MIT |
+| `github.com/remyoudompheng/bigfft` | 큰 정수 곱셈 | BSD-3-Clause |
 | `golang.org/x/sys` | Go 모듈, 데스크톱 서버에 정적 링크 | BSD-3-Clause |
 | NeoDGM (Neo둥근모) | 임베드 폰트 | SIL OFL 1.1 (Reserved Font Name) |
 | Galmuri9 | 임베드 폰트 | SIL OFL 1.1 (Reserved Font Name) |

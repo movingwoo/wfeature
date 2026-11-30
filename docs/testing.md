@@ -410,6 +410,7 @@ engines, and pass a debug server where a route asks for the other profile.
 | Runner | Arguments | Section |
 | --- | --- | --- |
 | `multi.mjs` | `SERVER [chromium\|webkit]` | Same executable in both modes, separate browser accounts, ordinary saves, quick slots, backups, owner binding and offline access. |
+| `account-database.mjs` (no browser) | `SERVER` | Two instances of the packaged server share accounts, saves, revocation and retry limits. |
 | `pwa.mjs` | `BASELINE_SERVER CANDIDATE_SERVER` | [PWA release acceptance](pwa-acceptance.md) |
 | `keypad-grid.mjs` | `SERVER` | [Grid keypad](#grid-keypad) |
 | `rapid-fire.mjs`; `rapid-fire-load.mjs` (no browser) | `SERVER`; `SERVER [SECONDS_PER_PHASE]` | [Rapid-fire input](#rapid-fire-input) |
@@ -484,11 +485,18 @@ responses for registered and unregistered IDs, including the remaining
 `Retry-After` value. The browser suite submits both kinds of failed login
 and signs in a different player during the wait.
 
-The previous server created an account in a version 1 database. Two updated
-servers shared its retry deadline and kept its session valid. After rollback,
-the previous server accepted sessions from both versions and issued another
-login. Reopening the updated server preserved the deadline, original password
-hash and all three sessions.
+Account startup creates the database with private permissions before SQLite
+opens it. The lock regression test keeps a read transaction open through a
+second, rejected startup and checks from a separate process that the reader
+still holds its file lock.
+
+`node web/acceptance/account-database.mjs SERVER` starts with an empty database
+under an installation path containing URL punctuation and Unicode. Two instances
+race to register the same ID and share one cooldown across concurrent login
+attempts. The check reads back bound and private saves and revokes a session
+on the peer. A fresh process then opens the same database and verifies those
+saves, the session revocation and the remaining retry deadline. The desktop
+smoke jobs run this check on Windows, macOS and Linux.
 
 Two new accounts each played a local SKT archive twice on the implicit
 handset, starting with empty saves. Both accepted keypad input, displayed

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -61,6 +62,11 @@ func accountDatabasePath(root, webRoot, gameRoot, addedRoot, saveRoot string) (s
 	database, err := resolvedLocation(filepath.Join(root, "accounts.sqlite"))
 	if err != nil {
 		return "", err
+	}
+	// SQLite's Unix VFS needs room for the rollback journal in its 512-byte path limit.
+	const maxUnixPath = 512 - len("-journal")
+	if runtime.GOOS != "windows" && len(database) > maxUnixPath {
+		return "", fmt.Errorf("shorten the installation path to keep the resolved accounts.sqlite path within %d bytes (currently %d)", maxUnixPath, len(database))
 	}
 	personal, users, err := webhost.SharedSaveRoots(saveRoot)
 	if err != nil {

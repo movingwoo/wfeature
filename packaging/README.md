@@ -54,12 +54,12 @@ as the fallback.
 
 The same desktop executable opens the personal picker by default and serves
 registered players with `-multi`. The packaged launchers pass this flag
-through. The account store uses `github.com/ncruces/go-sqlite3` with its
+through. The account store uses `modernc.org/sqlite` v1.63.0 and its
 Go translation of SQLite on all five desktop targets. On darwin/arm64
 with Go 1.27.4, the personal-only release binary
 measured 27,181,970 bytes. The combined executable, including the pure-Go
-SQLite driver and shared web client, measured 32,283,234 bytes, an increase
-of 5,101,264 bytes (18.8%). Both builds used `CGO_ENABLED=0`, `-trimpath`
+SQLite driver, its notices and the shared web client, measured 31,278,770 bytes,
+an increase of 4,096,800 bytes (15.1%). Both builds used `CGO_ENABLED=0`, `-trimpath`
 and `-ldflags="-s -w -X main.version=0.6.1"`. Sizes are for the extracted
 executables. [Shared server setup](../docs/running.md#shared-hosting)
 

@@ -325,7 +325,7 @@ func TestLoginExpiryClosesOnlyItsSockets(t *testing.T) {
 	first := signIn(t, s, "register", "player")
 	second := signIn(t, s, "login", "player")
 	// Give the first login a short lifetime before its sockets subscribe.
-	db, err := sql.Open("sqlite3", filepath.Join(filepath.Dir(s.gameRoot), "accounts.sqlite"))
+	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(s.gameRoot), "accounts.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

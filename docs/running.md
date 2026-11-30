@@ -200,11 +200,13 @@ Account changes require HTTPS. When a browser sends an origin, its scheme,
 hostname and effective port must match the public HTTPS address. A local TLS
 proxy must preserve the port in the Host header for non-default ports.
 
-Shared startup opens `accounts.sqlite` in the installation data root. An
-unreadable database stops startup. The personal host never opens this file.
-Retry state is stored in an additional table in the version 1 database.
-Install the updated server on every instance sharing this file so all login
-endpoints enforce the same wait after a restart or a change of device.
+Shared startup creates or opens `accounts.sqlite` in the installation data
+root. On macOS and Linux, the resolved path to `accounts.sqlite` can use up
+to 504 bytes, including the filename. Choose a shorter installation path if
+startup reports this limit. The `modernc.org/sqlite` driver stores accounts,
+sessions and login failure counts in this file. Servers sharing it enforce
+the same retry deadline across processes, restarts and changes of device.
+An unreadable database stops shared startup.
 With the default paths, each account starts with empty ordinary saves and
 quick slots under `savedata/<profile>/users/<user_id>/<platform>/`. A custom
 `-saves` supplies the KTF directory name within that account tree and its

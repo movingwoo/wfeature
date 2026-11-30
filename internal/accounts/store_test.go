@@ -6,12 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func openStore(t *testing.T, path string) *Store {
@@ -34,7 +38,11 @@ func registered(t *testing.T, s *Store, id string) Login {
 }
 
 func TestAccountsAndIndependentLoginsSurviveRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data #1", "accounts.sqlite")
+	name := "accounts %23"
+	if runtime.GOOS != "windows" {
+		name += "?"
+	}
+	path := filepath.Join(t.TempDir(), "data \u2603 #1", name+".sqlite")
 	s := openStore(t, path)
 	first := registered(t, s, "Player-One")
 	second := registered(t, s, "Player_Two")
@@ -63,6 +71,9 @@ func TestAccountsAndIndependentLoginsSurviveRestart(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
+		t.Fatalf("account database missing or empty at the requested path: %v", err)
+	}
 	s = openStore(t, path)
 	for _, issued := range []Login{first, second, device} {
 		got, err := s.Lookup(t.Context(), issued.Token)
@@ -88,6 +99,98 @@ func TestAccountsAndIndependentLoginsSurviveRestart(t *testing.T) {
 	}
 	if _, err := s.Lookup(t.Context(), second.Token); err != nil {
 		t.Fatalf("the second player's login changed: %v", err)
+	}
+}
+
+func TestOpenConfiguresReplacementConnections(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "accounts.sqlite"))
+	for range 2 {
+		var foreignKeys, busyMillis int
+		err := s.db.QueryRow("SELECT foreign_keys, timeout FROM pragma_foreign_keys, pragma_busy_timeout").Scan(&foreignKeys, &busyMillis)
+		if err != nil || foreignKeys != 1 || busyMillis != 5000 {
+			t.Fatalf("connection settings: foreign_keys=%d, busy_timeout=%d, error %v", foreignKeys, busyMillis, err)
+		}
+		// Discard the idle connection so the next query opens a new one.
+		s.db.SetMaxIdleConns(0)
+	}
+}
+
+func TestAccountWriteTransactionReservesTheDatabaseAtBegin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.sqlite")
+	s, other := openStore(t, path), openStore(t, path)
+	ctx := t.Context()
+	conn, err := other.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var version int
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("concurrent reader during account transaction: version %d, error %v", version, err)
+	}
+	const reserve = "BEGIN IMMEDIATE; ROLLBACK"
+	if _, err := conn.ExecContext(ctx, reserve); err == nil {
+		t.Fatal("a second writer acquired the database after the account transaction began")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, reserve); err != nil {
+		t.Fatalf("write reservation after rollback: %v", err)
+	}
+}
+
+func TestRejectedOpenPreservesAnotherStoresFileLock(t *testing.T) {
+	const probePath = "WFEATURE_TEST_ACCOUNT_LOCK_PATH"
+	if path := os.Getenv(probePath); path != "" {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		_, err = db.Exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK")
+		var dbErr *sqlite.Error
+		if !errors.As(err, &dbErr) || dbErr.Code() != sqlite3.SQLITE_BUSY {
+			t.Fatalf("exclusive transaction while another process is reading: got %v, want SQLITE_BUSY", err)
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "accounts.sqlite")
+	s := openStore(t, path)
+	// Make a second Open fail its schema check while a reader holds a shared
+	// lock. Readers allow that check to run without waiting for the busy timeout.
+	if _, err := s.db.Exec("PRAGMA user_version = 2"); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := s.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback()
+	var version int
+	if err := reader.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("begin reading the fixture: version %d, error %v", version, err)
+	}
+	if opened, err := Open(path); err == nil {
+		opened.Close()
+		t.Fatal("opened the unrecognized account schema")
+	} else if !strings.Contains(err.Error(), "unsupported account database version 2") {
+		t.Fatal(err)
+	}
+	// A separate process observes the kernel lock independently of SQLite's
+	// bookkeeping for other connections in this process.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRejectedOpenPreservesAnotherStoresFileLock$")
+	cmd.Env = append(os.Environ(), probePath+"="+path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("external lock check: %v\n%s", err, output)
 	}
 }
 
@@ -309,7 +412,7 @@ func TestOpenAddsLoginAttemptsToVersionOneStore(t *testing.T) {
 	}
 	// An earlier server checks this version and reads the same token and user
 	// columns after rollback, including tokens issued by the newer server.
-	old, err := sql.Open("sqlite3", path)
+	old, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +434,7 @@ func TestOpenAddsLoginAttemptsToVersionOneStore(t *testing.T) {
 
 func TestOpenLeavesAnUnrelatedDatabaseAlone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "accounts.sqlite")
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}

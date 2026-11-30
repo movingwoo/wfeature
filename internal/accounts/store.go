@@ -11,15 +11,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ncruces/go-sqlite3"
-	"github.com/ncruces/go-sqlite3/driver"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -104,6 +106,24 @@ const credentialsQuery = `SELECT id, algorithm, iterations, salt, password_hash
 const sessionQuery = `SELECT users.id, login_id, legacy_owner, expires_at
 	FROM login_sessions JOIN users ON users.id = login_sessions.user_id WHERE token_digest = ?`
 
+// Closing an unrelated descriptor for a live database can release SQLite's
+// POSIX locks. Only open a descriptor when creating a new, private file.
+// Finish closing it before another Store in this process can open SQLite.
+var createFileMu sync.Mutex
+
+func createDatabaseFile(path string) error {
+	createFileMu.Lock()
+	defer createFileMu.Unlock()
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
 // Open verifies a writable database before the shared host accepts requests.
 func Open(path string) (*Store, error) {
 	path, err := filepath.Abs(path)
@@ -113,12 +133,10 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
+	if err := createDatabaseFile(path); err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	info, err := file.Stat()
+	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -127,21 +145,28 @@ func Open(path string) (*Store, error) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0600 != 0600 {
 		return nil, errors.New("account store requires a readable, writable regular file")
 	}
-	db, err := driver.Open(path, func(conn *sqlite3.Conn) error {
-		return conn.Exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON")
-	})
+	// Encode the filename separately from the connection options. A Windows
+	// drive letter follows the first slash of an absolute SQLite file URI.
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	if !strings.HasPrefix(dsn.Path, "/") {
+		dsn.Path = "/" + dsn.Path
+	}
+	// Every writer reserves its transaction before reading login state,
+	// including writers using a replacement database/sql connection.
+	dsn.RawQuery = "mode=rw&_foreign_keys=1&_busy_timeout=5000&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := initialize(db, file); err != nil {
+	if err := initialize(db, path); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open account database: %w", err)
 	}
 	return &Store{db: db, hashSlots: make(chan struct{}, 4), now: time.Now}, nil
 }
 
-func initialize(db *sql.DB, file *os.File) error {
+func initialize(db *sql.DB, path string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -184,7 +209,7 @@ func initialize(db *sql.DB, file *os.File) error {
 	}
 	// Only a recognized or empty database reaches this point. Limit access
 	// before the first write, as SQLite derives journal permissions from it.
-	if err := file.Chmod(0600); err != nil {
+	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(schema); err != nil {
@@ -203,6 +228,11 @@ func initialize(db *sql.DB, file *os.File) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func uniqueViolation(err error) bool {
+	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
 
 // Older accounts could use a 1–64 character ID, including internal spaces.
 func validStoredID(id string) bool {
@@ -360,7 +390,7 @@ func (s *Store) issue(ctx context.Context, user User, newPassword *passwordHash)
 	if h := newPassword; h != nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, login_id, algorithm, iterations, salt, password_hash)
 			VALUES (?, ?, ?, ?, ?, ?)`, user.ID, user.LoginID, h.name, h.iterations, h.salt, h.key)
-		if errors.Is(err, sqlite3.CONSTRAINT_UNIQUE) {
+		if uniqueViolation(err) {
 			return Login{}, ErrIDTaken
 		}
 		if err != nil {
@@ -432,7 +462,7 @@ func (s *Store) BindLegacy(ctx context.Context, loginID string) error {
 		return ErrIDNotFound
 	}
 	result, err := s.db.ExecContext(ctx, "UPDATE users SET legacy_owner = 1 WHERE login_id = ?", loginID)
-	if errors.Is(err, sqlite3.CONSTRAINT_UNIQUE) {
+	if uniqueViolation(err) {
 		return errors.New("the personal saves already belong to another account")
 	}
 	if err != nil {
