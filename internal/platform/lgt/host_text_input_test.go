@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/testfixture"
 )
 
 func focusedJavaTextFixture(
@@ -402,46 +403,200 @@ func TestTextInputOffersAFieldInNoShellOnlyWhenThePaintReadsIt(t *testing.T) {
 	_ = helper
 }
 
-func TestTextInputRetiresTitleDrawnFocusWhenTheCardReplacesTheScreen(t *testing.T) {
-	session, shell, _ := focusedJavaTextFixture(t, javaWidgetTextField, javaTextConstraintAny, "")
-	client := session.client
+func paintJavaTextRect(t *testing.T, client *Client, width, height int) {
+	t.Helper()
 	runtime := client.javaRun
-	if _, err := javaComponentShow(false)(client, t.Context(), client.thread, []uint32{shell}); err != nil {
-		t.Fatal(err)
-	}
-	field := newJavaTextField(t, client, "name")
-	if _, err := javaComponentSetFocus(client, t.Context(), client.thread, []uint32{field}); err != nil {
-		t.Fatal(err)
-	}
-	paintJavaTextReads(t, client, field)
 	frame, err := client.javaScreenGraphics()
 	if err != nil {
 		t.Fatal(err)
 	}
-	paint := func(width, height int) {
-		t.Helper()
-		runtime.beginTextReads()
-		if _, err := javaFillRect(client, t.Context(), client.thread,
-			[]uint32{frame.graphics, 0, 0, uint32(width), uint32(height)}); err != nil {
-			t.Fatal(err)
+	runtime.beginTextReads()
+	if _, err := javaFillRect(client, t.Context(), client.thread,
+		[]uint32{frame.graphics, 0, 0, uint32(width), uint32(height)}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.endTextReads(runtime.card, true)
+}
+
+func TestTextInputRetiresTitleDrawnFocusWhenTheCardReplacesTheScreen(t *testing.T) {
+	for _, initiallyRead := range []bool{false, true} {
+		name := "focus only"
+		if initiallyRead {
+			name = "read during paint"
 		}
-		runtime.endTextReads(runtime.card, true)
+		t.Run(name, func(t *testing.T) {
+			client := fixtureClient(t)
+			session := &Session{client: client}
+			field := newJavaTextField(t, client, "name")
+			paintJavaTextReads(t, client)
+			mustJavaCall(t, client, "org/kwis/msp/lwc/Component.setFocus()V", field)
+			if initiallyRead {
+				paintJavaTextReads(t, client, field)
+			}
+			paintJavaTextRect(t, client, 1, 1)
+			edit, err := session.TextInput(t.Context())
+			if err != nil || edit.Text != "name" {
+				t.Fatalf("editor after a partial paint = %+v, %v", edit, err)
+			}
+			mustJavaCall(t, client, "org/kwis/msp/lwc/TextFieldComponent.focusNotify(Z)V", field, 1)
+			if err := edit.Commit(t.Context(), "name"); err != nil {
+				t.Fatalf("edit after repeated focus: %v", err)
+			}
+			paintJavaTextRect(t, client, client.screen.width, client.screen.height)
+			mustJavaCall(t, client, "org/kwis/msp/lwc/TextFieldComponent.focusNotify(Z)V", field, 1)
+			if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+				t.Fatalf("editor after its screen was replaced = %v", err)
+			}
+			paintJavaTextReads(t, client, field)
+			if err := edit.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
+				t.Fatalf("old edit after the same field reopened = %v", err)
+			}
+			if reopened, err := session.TextInput(t.Context()); err != nil || reopened.Text != "name" {
+				t.Fatalf("reopened editor = %+v, %v", reopened, err)
+			}
+		})
 	}
-	paint(1, 1)
-	edit, err := session.TextInput(t.Context())
-	if err != nil || edit.Text != "name" {
-		t.Fatalf("editor after a partial paint = %+v, %v", edit, err)
+}
+
+func TestTextInputRefocusDoesNotEditThePreviouslyPaintedField(t *testing.T) {
+	for _, notify := range []bool{false, true} {
+		name := "setFocus"
+		if notify {
+			name = "focusNotify"
+		}
+		t.Run(name, func(t *testing.T) {
+			client := fixtureClient(t)
+			session := &Session{client: client}
+			a, b := newJavaTextField(t, client, "first"), newJavaTextField(t, client, "second")
+			mustJavaCall(t, client, "org/kwis/msp/lwc/Component.setFocus()V", a)
+			paintJavaTextReads(t, client, a)
+			old, err := session.TextInput(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if notify {
+				mustJavaCall(t, client, "org/kwis/msp/lwc/TextFieldComponent.focusNotify(Z)V", b, 1)
+			} else {
+				mustJavaCall(t, client, "org/kwis/msp/lwc/Component.setFocus()V", b)
+			}
+			paintJavaTextRect(t, client, 1, 1)
+			if err := old.Commit(t.Context(), "obsolete"); !errors.Is(err, backend.ErrTextInputChanged) {
+				t.Fatalf("previous focus accepted edit: %v", err)
+			}
+			if edit, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+				t.Fatalf("editor before the new focus was drawn: %+v, %v", edit, err)
+			}
+			paintJavaTextReads(t, client, a)
+			if edit, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+				t.Fatalf("editor after repainting the previous field: %+v, %v", edit, err)
+			}
+			paintJavaTextReads(t, client, b)
+			edit, err := session.TextInput(t.Context())
+			if err != nil || edit.Text != "second" {
+				t.Fatalf("newly focused field = %+v, %v", edit, err)
+			}
+			if err := edit.Commit(t.Context(), "updated"); err != nil {
+				t.Fatal(err)
+			}
+			if client.javaWidgetState(a).text != "first" || client.javaWidgetState(b).text != "updated" {
+				t.Fatal("commit changed the wrong field")
+			}
+			paintJavaTextReads(t, client, a)
+			if next, err := session.TextInput(t.Context()); err != nil || next.Text != "first" {
+				t.Fatalf("editor after the card replaced the confirmed field: %+v, %v", next, err)
+			}
+		})
 	}
-	paint(client.screen.width, client.screen.height)
-	if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
-		t.Fatalf("editor after its screen was replaced = %v", err)
+}
+
+func TestTextInputStandaloneFocusAfterQuickLoad(t *testing.T) {
+	archive, err := testfixture.LGTJavaSaveArchive()
+	if err != nil {
+		t.Fatal(err)
 	}
-	paintJavaTextReads(t, client, field)
-	if err := edit.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
-		t.Fatalf("old edit after the same field reopened = %v", err)
-	}
-	if reopened, err := session.TextInput(t.Context()); err != nil || reopened.Text != "name" {
-		t.Fatalf("reopened editor = %+v, %v", reopened, err)
+	for _, tc := range []struct {
+		name    string
+		covered bool
+		legacy  bool
+	}{
+		{name: "visible"},
+		{name: "covered", covered: true},
+		{name: "covered in a version 2 slot", covered: true, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := backend.NewMemorySaveStore(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := SessionOptions{SaveStore: store}
+			session, err := StartSession(t.Context(), archive, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close(context.Background()) })
+			client := session.client
+			field := newJavaTextField(t, client, "name")
+			mustJavaCall(t, client, "org/kwis/msp/lwc/Component.setFocus()V", field)
+			paintJavaTextReads(t, client, field)
+			old, err := session.TextInput(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.covered {
+				paintJavaTextRect(t, client, client.screen.width, client.screen.height)
+				if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+					t.Fatalf("covered field before load: %v", err)
+				}
+			}
+			// The fixture invokes platform methods directly. A guest call releases
+			// its temporary construction pins when that method returns.
+			client.releaseJavaPins(0)
+			checkpoint, err := session.CaptureCheckpoint(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.legacy {
+				image, _, err := decodeLGTDateRecord(checkpoint.Runtime)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint.Runtime, err = backend.EncodeCheckpointRecord(image.Session)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			prepared, err := PrepareSessionCheckpoint(archive, checkpoint, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer prepared.Discard()
+			restored, err := prepared.Commit(t.Context(), session, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = restored.Close(context.Background()) })
+			if edit, err := restored.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+				t.Fatalf("before any restored paint: %+v, %v", edit, err)
+			}
+			if err := old.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
+				t.Fatalf("displaced edit: %v", err)
+			}
+			client = restored.client
+			mustJavaCall(t, client, "org/kwis/msp/lwc/TextFieldComponent.focusNotify(Z)V", field, 1)
+			paintJavaTextRect(t, client, 1, 1)
+			if _, err := restored.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+				t.Fatalf("after a partial paint without text: %v", err)
+			}
+			paintJavaTextReads(t, client, field)
+			paintJavaTextRect(t, client, 1, 1)
+			edit, err := restored.TextInput(t.Context())
+			if err != nil || edit.Text != "name" {
+				t.Fatalf("after observing the restored field: %+v, %v", edit, err)
+			}
+			if err := edit.Commit(t.Context(), "updated"); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

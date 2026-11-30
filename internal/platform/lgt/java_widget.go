@@ -577,6 +577,13 @@ func javaComponentIsShown(
 	return 0, nil
 }
 
+func (runtime *javaRuntime) setFocusedWidget(object uint32) {
+	if runtime.focusedWidget != object {
+		runtime.focusedWidget = object
+		runtime.unpaintedFocus.widget, runtime.unpaintedFocus.card = object, runtime.card
+	}
+}
+
 func javaComponentSetFocus(
 	client *Client, ctx context.Context, thread *armcore.Thread, arguments []uint32,
 ) (uint32, error) {
@@ -586,7 +593,7 @@ func javaComponentSetFocus(
 		return 0, nil
 	}
 	previous := runtime.focusedWidget
-	runtime.focusedWidget = object
+	runtime.setFocusedWidget(object)
 	runtime.widgetGeneration++
 	if previous != 0 {
 		client.javaWidgetState(previous).focused = false
@@ -615,9 +622,9 @@ func javaComponentFocusNotify(
 		if previous := runtime.focusedWidget; previous != 0 && previous != object {
 			client.javaWidgetState(previous).focused = false
 		}
-		runtime.focusedWidget = object
+		runtime.setFocusedWidget(object)
 	} else if runtime.focusedWidget == object {
-		runtime.focusedWidget = 0
+		runtime.setFocusedWidget(0)
 	}
 	// Repeating what a component already knows is no change of focus.
 	if runtime.focusedWidget != before || state.focused != wasFocused {

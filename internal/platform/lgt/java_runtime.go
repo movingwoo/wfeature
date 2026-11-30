@@ -160,6 +160,9 @@ type javaRuntime struct {
 	// and later restores the same handles.
 	focusedWidget    uint32
 	widgetGeneration uint64
+	// A new focus can name a standalone editor before the first text paint.
+	// After that it waits for the card to show the field or its replacement.
+	unpaintedFocus struct{ widget, card uint32 }
 	// paintTextReads collects the text components the card reads while it
 	// paints. A card publishes its reads when it draws a field or replaces
 	// its whole surface. Partial animations can leave a field on screen.

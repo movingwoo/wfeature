@@ -666,7 +666,7 @@ func (client *Client) releaseJavaPayloads(dead []uint32, stats *CollectionStats)
 		delete(runtime.databases, object)
 		delete(runtime.widgets, object)
 		if runtime.focusedWidget == object {
-			runtime.focusedWidget = 0
+			runtime.setFocusedWidget(0)
 			runtime.widgetGeneration++
 		}
 	}

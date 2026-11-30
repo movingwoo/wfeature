@@ -890,10 +890,10 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"collectedDatabases": boundary,
 			// Taken again from the objects' own recorded times.
 			"databaseModified": rebuilt,
-			// A checkpoint is never taken inside a paint, and the text the
-			// last paint read is read again by the next one.
+			// A checkpoint is never taken inside a paint. Standalone fields
+			// on the restored card wait until the guest paints them again.
 			"painting": boundary, "paintTextReads": boundary, "paintTextOverflow": boundary, "paintReplaced": boundary,
-			"paintedText": rebuilt, "paintedTextCard": rebuilt,
+			"paintedText": rebuilt, "paintedTextCard": rebuilt, "unpaintedFocus": rebuilt,
 			// In the screen record (checkpoint_java_screen.go).
 			"fontRequest": recorded, "cardBounds": recorded, "cardSurface": recorded, "cardSurfaceOwner": recorded,
 			// In the scheduling record (checkpoint_java_scheduling.go); what

@@ -164,9 +164,21 @@ func (f compiledField) read(client *Client) (compiledBuffer, []byte, error) {
 	return b, raw, nil
 }
 
+func (client *Client) hasQueuedKey() bool {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	for _, event := range client.events {
+		switch event.kind {
+		case EventKeyPressed, EventKeyReleased, EventKeyRepeated:
+			return true
+		}
+	}
+	return false
+}
+
 func (k *compiledKeypad) editor(session *Session) (*backend.TextInput, error) {
 	client := session.client
-	if client.exited {
+	if client.exited || client.hasQueuedKey() {
 		return nil, backend.ErrNoTextInput
 	}
 	field, revision := k.active, k.revision
@@ -184,6 +196,12 @@ func (k *compiledKeypad) editor(session *Session) (*backend.TextInput, error) {
 				return err
 			}
 			if session.client != client || client.exited || k.revision != revision || k.active != field {
+				return backend.ErrTextInputChanged
+			}
+			if client.hasQueuedKey() {
+				// Even a release that leaves this buffer on screen cannot revive
+				// an edit already refused while the key was pending.
+				k.revision++
 				return backend.ErrTextInputChanged
 			}
 			b, current, err := field.read(client)

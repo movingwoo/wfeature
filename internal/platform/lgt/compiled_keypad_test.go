@@ -61,6 +61,32 @@ func TestCompiledKeypadUsesTheGuestLimitAndRejectsAnOldField(t *testing.T) {
 	if err := client.writeWord(object+8, data); err != nil {
 		t.Fatal(err)
 	}
+	client.clet.HandleEvent = installThumbAt(t, client, 64, 0x2000, 0x4770)
+	for _, kind := range []uint32{EventKeyPressed, EventKeyReleased, EventKeyRepeated} {
+		edit, err := session.TextInput(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.SendEvent(kind, '7', 0)
+		if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+			t.Errorf("open with queued key %d: %v", kind, err)
+		}
+		if err := edit.Commit(t.Context(), "X"); !errors.Is(err, backend.ErrTextInputChanged) {
+			t.Errorf("commit with queued key %d: %v", kind, err)
+		}
+		if err := client.deliverEvents(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		k.pending = field
+		client.publishCompiledField()
+		if err := edit.Commit(t.Context(), "X"); !errors.Is(err, backend.ErrTextInputChanged) {
+			t.Errorf("old edit after key %d and repaint: %v", kind, err)
+		}
+		current, err := session.TextInput(t.Context())
+		if err != nil || current.Text != "\uac00" {
+			t.Fatalf("field after key %d: %+v, %v", kind, current, err)
+		}
+	}
 	edit, err = k.editor(session)
 	if err != nil {
 		t.Fatal(err)

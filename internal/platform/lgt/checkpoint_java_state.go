@@ -1193,6 +1193,12 @@ func (client *Client) restoreJavaState(saved *javaState) error {
 	runtime.mainThread, runtime.keyChecks, runtime.threadStacks = saved.MainThread, saved.KeyChecks, saved.ThreadStacks
 	runtime.focusedWidget, runtime.widgetGeneration = saved.FocusedWidget, saved.WidgetGen
 	runtime.card, runtime.cardDirty, runtime.screenGraphics = saved.Card, saved.CardDirty, saved.ScreenGraphics
+	// A restored card already has a frame. Its focus must wait for paint
+	// evidence: no slot records which standalone fields that frame showed.
+	if saved.Card != 0 {
+		runtime.paintedTextCard = saved.Card
+		runtime.unpaintedFocus.widget, runtime.unpaintedFocus.card = saved.FocusedWidget, saved.Card
+	}
 	runtime.serial, runtime.jlet = slices.Clone(saved.Serial), saved.Jlet
 	runtime.collectAt, runtime.condemned, runtime.sinceCollection = saved.CollectAt, saved.Condemned, saved.SinceCollection
 	runtime.collected, runtime.collections = saved.Collected, saved.Collections

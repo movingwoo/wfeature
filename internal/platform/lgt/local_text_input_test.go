@@ -78,7 +78,17 @@ func TestLocalCompiledKeypadProfile(t *testing.T) {
 	s = restored
 	wait(5)
 	first = field("\ud55c\ubcc4")
-	key(wipicrt.KeyFire, 15)
+	fire := int32(wipicrt.KeyFire)
+	s.SendKey(true, uint32(fire))
+	if edit, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Errorf("editor with selection change queued = %+v, %v", edit, err)
+	}
+	if err := first.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
+		t.Errorf("commit before the selection key was delivered = %v", err)
+	}
+	wait(1)
+	s.SendKey(false, uint32(fire))
+	wait(16)
 	if err := first.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
 		t.Fatalf("edit after the selection moved = %v", err)
 	}
@@ -91,5 +101,86 @@ func TestLocalCompiledKeypadProfile(t *testing.T) {
 	key(wipicrt.KeyFire, 15)
 	if _, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
 		t.Fatalf("editor on a date selector = %v", err)
+	}
+}
+
+func TestLocalCardTextInputAfterStoryCheckpoint(t *testing.T) {
+	data, err := os.ReadFile(testlocal.Value(t, "WFEATURE_LGT_CARD_TEXT_ARCHIVE", "a Java title with a card-drawn name field"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := SessionOptions{SaveRoot: t.TempDir()}
+	s, err := StartSession(t.Context(), data, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	quickLoad := func() {
+		t.Helper()
+		before := s.FrameDigest()
+		saved, err := s.CaptureCheckpoint(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := PrepareSessionCheckpoint(data, saved, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer prepared.Discard()
+		restored, err := prepared.Commit(t.Context(), s, s.client.saveStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s = restored
+		if s.FrameDigest() != before {
+			t.Fatal("quick load changed the displayed frame")
+		}
+	}
+	fire := int32(wipicrt.KeyFire)
+	tickSession(t, s, 100)
+	for _, wait := range []int{105, 80, 60, 60} {
+		s.SendKey(true, uint32(fire))
+		tickSession(t, s, 1)
+		s.SendKey(false, uint32(fire))
+		tickSession(t, s, wait+1)
+	}
+	edit, err := s.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(t.Context(), "\ud55c\ubcc4"); err != nil {
+		t.Fatal(err)
+	}
+	tickSession(t, s, 3)
+	edit, err = s.TextInput(t.Context())
+	if err != nil || edit.Text != "\ud55c\ubcc4" {
+		t.Fatalf("name on the card: %+v, %v", edit, err)
+	}
+	quickLoad()
+	tickSession(t, s, 3)
+	if edit, err := s.TextInput(t.Context()); err != nil || edit.Text != "\ud55c\ubcc4" {
+		t.Fatalf("name after the restored card repainted: %+v, %v", edit, err)
+	}
+	s.SendKey(true, uint32(fire))
+	tickSession(t, s, 1)
+	s.SendKey(false, uint32(fire))
+	for range 12 {
+		if _, err := s.TextInput(t.Context()); errors.Is(err, backend.ErrNoTextInput) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		tickSession(t, s, 1)
+	}
+	if _, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("name after the story began: %v", err)
+	}
+	quickLoad()
+	if field, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("name on the restored story frame: %+v, %v", field, err)
 	}
 }

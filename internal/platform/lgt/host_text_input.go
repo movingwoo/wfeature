@@ -77,7 +77,7 @@ func (session *Session) javaTextInput() (*backend.TextInput, error) {
 			if err := commitCtx.Err(); err != nil {
 				return err
 			}
-			if client.javaRun != runtime || client.javaTextInputTarget() != target ||
+			if session.client != client || client.javaRun != runtime || client.javaTextInputTarget() != target ||
 				runtime.widgetGeneration != generation || runtime.widgets[target] != state ||
 				state.revision != revision || state.inputHandler != handler {
 				return backend.ErrTextInputChanged
@@ -296,13 +296,19 @@ func (client *Client) javaTextInputTarget() uint32 {
 	if focused := runtime.focusedWidget; focused != 0 {
 		state := runtime.widgets[focused]
 		place := runtime.javaTextPlacement(focused)
+		request := runtime.unpaintedFocus
+		fresh := request.widget == focused && (request.card == 0 || request.card == runtime.card)
 		visible := place == javaTextUnderShownShell || place == javaTextDrawnByTitle &&
-			(runtime.paintedTextCard == 0 || drawn && slices.Contains(runtime.paintedText, focused))
-		if visible && javaTextComponent(state) {
-			if client.javaTextInputAvailable(focused, state) {
+			(fresh && runtime.paintedTextCard == 0 || drawn && slices.Contains(runtime.paintedText, focused))
+		if javaTextComponent(state) && place != javaTextUnplaced {
+			if visible && client.javaTextInputAvailable(focused, state) {
 				return focused
 			}
-			return 0
+			// A new focus cannot redirect an edit to the previous frame's
+			// field. A restored card likewise needs evidence of a target.
+			if visible || fresh || runtime.paintedTextCard == 0 {
+				return 0
+			}
 		}
 	}
 	// Level 0 is under a shown shell and level 1 drawn by the title: one
@@ -388,10 +394,28 @@ func (runtime *javaRuntime) endTextReads(card uint32, painted bool) {
 		if runtime.paintTextOverflow {
 			runtime.paintTextReads = nil
 		}
-		for _, old := range runtime.paintedText {
-			if !slices.Contains(runtime.paintTextReads, old) && runtime.javaTextPlacement(old) == javaTextDrawnByTitle {
-				runtime.widgets[old].revision++
+		retire := func(field uint32) {
+			if state := runtime.widgets[field]; javaTextComponent(state) && runtime.javaTextPlacement(field) == javaTextDrawnByTitle {
+				state.revision++
 			}
+		}
+		priorFieldDrawn := false
+		for _, old := range runtime.paintedText {
+			if slices.Contains(runtime.paintTextReads, old) {
+				priorFieldDrawn = true
+			} else {
+				retire(old)
+			}
+		}
+		// Repainting a previous field on this card still leaves a new focus
+		// unresolved. A replacement or a read of the focus settles it.
+		field := runtime.unpaintedFocus.widget
+		focusDrawn := field != 0 && slices.Contains(runtime.paintTextReads, field)
+		if field != 0 && (focusDrawn || !priorFieldDrawn || card != runtime.paintedTextCard) {
+			if !focusDrawn && !slices.Contains(runtime.paintedText, field) {
+				retire(field)
+			}
+			runtime.unpaintedFocus.widget = 0
 		}
 		runtime.paintedText, runtime.paintedTextCard = runtime.paintTextReads, card
 	}
