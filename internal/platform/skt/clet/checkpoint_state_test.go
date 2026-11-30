@@ -117,6 +117,8 @@ func TestCheckpointAccountsForEveryField(t *testing.T) {
 			"Leds": recorded, "AOTCallDepth": boundary, "DetachedCFiles": rebuilt, "PendingNetCallbacks": recorded,
 			"RepaintPending": recorded, "RepaintServicing": boundary, "GuestFlushedOwnFrame": recorded, "CollectAt": rebuilt,
 			"LegacyGraphicsContext": recorded, "pixelOpPurity": rebuilt,
+			// The SKT root has no UIC route. Both fields start empty on every Clet.
+			"uicLastHandle": rebuilt, "uicTextFields": rebuilt,
 		},
 		reflect.TypeFor[cletState](): {
 			"program": rebuilt, "root": recorded, "destroyStarted": boundary, "repaint": recorded,

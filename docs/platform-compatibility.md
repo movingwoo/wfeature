@@ -69,6 +69,7 @@ each entry is the authoritative index; this table groups them by fix.
 | `skt.resume_without_start` | 2 | Preserves a live game whose start callback would recreate it | [SKT resume](history/skt.md#skt-resume-2026-09-30), [SKT QA](history/skt.md#skt-qa-2026-09-29) |
 | `skt.resume_through_start` | 2 | Resumes through `startApp` again and lets a thread whose run returned start again, for a MIDlet whose `startApp` restarts the thread its `pauseApp` ended | [SKT resume](history/skt.md#skt-resume-2026-11-10) |
 | `skt.tutorial_name_cache` | 1 | Clears a stale item-name cache at a tutorial transition | [tutorial reproduction](history/skt.md#gameplay-qa-2026-09-20-skt-tutorial-reproduction) |
+| `skt.canvas_name_form` | 1 | Offers the pre-focused field on the Canvas's visible name page | [Canvas name form](history/skt.md#canvas-name-form) |
 | `lgt.visible_framebuffer_origin` | 1 | Removes a Clet's 24-row display-strip addition in initialization code | [below](#lgt-lgt-visible-framebuffer-origin-2026-09-15) |
 | `lgt.direct_framebuffer_origin` | 1 | Removes the strip offset used by direct pixel writers | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-direct-framebuffer-origin) |
 | `lgt.image_framebuffer_origin` | 1 | Removes the strip offset from a native image path | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-image-path-origin) |

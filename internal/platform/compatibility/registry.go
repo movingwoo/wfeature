@@ -67,6 +67,9 @@ const SKTInclusiveSetClip = "skt.inclusive_set_clip"
 // SKTTutorialNameCache clears a stale name cache at a tutorial transition.
 const SKTTutorialNameCache = "skt.tutorial_name_cache"
 
+// SKTCanvasNameForm restricts a pre-focused field to the Canvas state that draws it.
+const SKTCanvasNameForm = "skt.canvas_name_form"
+
 // SKTResumeWithoutStart preserves a live game whose start callback recreates it.
 const SKTResumeWithoutStart = "skt.resume_without_start"
 
@@ -196,6 +199,7 @@ var fixScopes = map[string]fixScope{
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},
 	SKTTutorialNameCache:        {"skt", JavaClassSet},
+	SKTCanvasNameForm:           {"skt", JavaClassSet},
 	SKTNativeCertDataSubscriber: {"skt", NativeModule},
 	SKTNativeCertSubscriber:     {"skt", NativeModule},
 	SKTNativeDiscardOwnerState:  {"skt", NativeModule},

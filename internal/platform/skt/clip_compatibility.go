@@ -23,6 +23,7 @@ type classSetFixes struct {
 	inclusiveSetClip bool
 	// tutorialNameCache: see prepareTutorialCompatibility.
 	tutorialNameCache bool
+	canvasNameForm    bool
 	// resumeWithoutStart: a resume calls nothing (see resume).
 	resumeWithoutStart bool
 	// resumeThroughStart: this class set was written for MIDP's reactivation
@@ -43,6 +44,7 @@ func (archive *Archive) classSetFixes() classSetFixes {
 	return classSetFixes{
 		inclusiveSetClip:   selects(compatibility.SKTInclusiveSetClip),
 		tutorialNameCache:  selects(compatibility.SKTTutorialNameCache),
+		canvasNameForm:     selects(compatibility.SKTCanvasNameForm),
 		resumeWithoutStart: selects(compatibility.SKTResumeWithoutStart),
 		resumeThroughStart: selects(compatibility.SKTResumeThroughStart),
 	}

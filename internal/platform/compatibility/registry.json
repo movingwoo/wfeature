@@ -64,6 +64,18 @@
       "evidence": "docs/platform-compatibility.md#lgt-lgt-visible-framebuffer-origin-2026-09-15"
     },
     {
+      "id": "skt-canvas-name-form-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "63528fecfc35fe041f9460851b5fd8ebc3b86d6adf2277178d3dafc1d7e9edeb"
+      },
+      "fixes": [
+        "skt.canvas_name_form"
+      ],
+      "evidence": "docs/history/skt.md#canvas-name-form"
+    },
+    {
       "id": "skt-tutorial-cache-001",
       "platform": "skt",
       "match": {

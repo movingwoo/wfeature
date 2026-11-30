@@ -67,6 +67,7 @@ type Runtime struct {
 	// thread their pauseApp ended (classSetFixes.resumeThroughStart). It comes
 	// from the archive, so a checkpoint does not carry it.
 	resumeThroughStart bool
+	canvasNameForm     bool
 	startCompleted     bool
 
 	// pad makes a keyboard's overlapping holds look like a thumb on a handset
@@ -493,6 +494,7 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 		legacyClip:         fixes.inclusiveSetClip,
 		resumeWithoutStart: fixes.resumeWithoutStart,
 		resumeThroughStart: fixes.resumeThroughStart,
+		canvasNameForm:     fixes.canvasNameForm,
 		frameRGBA:          make([]byte, frameLength),
 		fullScreen:         make(map[*jvm.Object]bool),
 		fonts:              make(map[fontKey]*jvm.Object),
