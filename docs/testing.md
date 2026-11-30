@@ -525,6 +525,10 @@ process, with 100% representing one fully occupied core.
   both launches was 0.04%. Two archives reported pause and resume errors
   on both builds. One parent archive hit the 27-second cutoff on both
   launches and produced a splash screen on both runs of the new build.
+  The two archives that restart a finished thread each went through three
+  parks per launch. On both builds each had two live workers before the park,
+  zero while parked and two after resume. Their two-second windows after
+  resume recorded 20 and 19 frame presentations respectively on every cycle.
 - On one Go execution slot, a connected KTF native storage prompt produced
   no changed pictures during six seconds without input. Across two runs it
   went from 97–98% CPU and 792,000–826,000 ticks/s to 0.5% CPU and 55–57

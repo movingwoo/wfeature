@@ -26,6 +26,7 @@ type bytecodeThreadWait struct {
 type ParkedThreads struct {
 	vm       *VM
 	barrier  *threadBarrier
+	once     sync.Once
 	released atomic.Bool
 	threads  []*Object
 	calls    []*execution
@@ -171,11 +172,14 @@ func (vm *VM) PauseThreads(ctx context.Context) (*ParkedThreads, error) {
 // Resume releases the barrier exactly once. Relative sleeps exclude the time
 // spent parked, so encoding a record does not consume their remaining delay.
 func (paused *ParkedThreads) Resume() {
-	if paused == nil || !paused.released.CompareAndSwap(false, true) {
+	if paused == nil {
 		return
 	}
-	paused.vm.releaseThreadBarrier(paused.barrier)
-	paused.vm.checkpointMu.Unlock()
+	paused.once.Do(func() {
+		paused.released.Store(true)
+		paused.vm.releaseThreadBarrier(paused.barrier)
+		paused.vm.checkpointMu.Unlock()
+	})
 }
 
 func (vm *VM) notifyThreadCheckpoint() {
