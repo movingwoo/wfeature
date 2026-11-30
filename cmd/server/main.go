@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -162,7 +163,7 @@ func run(arguments []string, answer, output *os.File) error {
 	// to remove them. See internal/webhost/adopt.go — it runs once.
 	var store *accounts.Store
 	if *multi {
-		database, err := accountDatabasePath(root, *gameRoot, *webRoot)
+		database, err := accountDatabasePath(root, *webRoot, *gameRoot, *addedRoot, *saveRoot)
 		if err != nil {
 			return err
 		}
@@ -262,7 +263,7 @@ func run(arguments []string, answer, output *os.File) error {
 	}
 
 	if *openPage {
-		openWhenServing(listener, *multi)
+		openWhenServing(listener, secure, *multi, logger)
 	}
 	return serve(listener, secure, server, logger, requestShutdown)
 }
@@ -365,7 +366,22 @@ func listenSecurely(value, address, dir string, logger *slog.Logger) (net.Listen
 // openWhenServing shows the page once the port answers. A launcher used to
 // sleep a second and hope; this waits for the listener to be answering as this
 // server, which is the condition that was being guessed at.
-func openWhenServing(listener net.Listener, shared bool) {
+func openWhenServing(listener, secure net.Listener, shared bool, logger *slog.Logger) {
+	if shared {
+		if secure == nil {
+			logger.Info("open the proxy's HTTPS URL in a browser to sign in")
+			return
+		}
+		// The HTTPS socket is already bound and the handler ready. The plain
+		// listener may be on a different interface or a Unix socket.
+		target := httpsBrowserURL(secure.Addr().(*net.TCPAddr))
+		go func() {
+			if err := launcher.OpenBrowser(target); err != nil {
+				logger.Warn("open the shared server in a browser to sign in", "url", target, "error", err)
+			}
+		}()
+		return
+	}
 	address, ok := listener.Addr().(*net.TCPAddr)
 	if !ok {
 		return
@@ -375,12 +391,21 @@ func openWhenServing(listener net.Listener, shared bool) {
 		if !serving {
 			return
 		}
-		url := report.URL()
-		if shared && report.SecureURL() != "" {
-			url = report.SecureURL()
-		}
-		_ = launcher.OpenBrowser(url)
+		_ = launcher.OpenBrowser(report.URL())
 	}()
+}
+
+func httpsBrowserURL(bound *net.TCPAddr) string {
+	address := *bound
+	if address.IP.IsUnspecified() {
+		if address.IP.To4() != nil {
+			address.IP = net.IPv4(127, 0, 0, 1)
+		} else {
+			address.IP = net.IPv6loopback
+		}
+		address.Zone = ""
+	}
+	return (&url.URL{Scheme: "https", Host: address.String()}).String()
 }
 
 // portArgument reads the port a launcher passes. The flag is the documented

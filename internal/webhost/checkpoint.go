@@ -100,18 +100,21 @@ func (s *Server) quickLoadRefusal(game string, paths savePaths) error {
 		return nil
 	}
 	identity := backend.SaveIdentity(archive)
-	// The saves an earlier build kept under another owner name are moved by
-	// the start, with the claim; until then the slot is read where it is.
-	directory := ""
-	if paths.saveDirectory(summary.Platform, summary.SaveOwner) != "" {
-		directory = session.SaveDirectory(summary, paths.platformSaveRoot(summary.Platform))
-	}
-	data, err := loadCheckpointSlot(directory, identity)
+	data, err := loadCheckpointSlot(startCheckpointDirectory(summary, paths), identity)
 	if err != nil {
 		return err
 	}
 	_, err = backend.DecodeCheckpoint(data, identity)
 	return err
+}
+
+func startCheckpointDirectory(summary session.Summary, paths savePaths) string {
+	// The saves an earlier build kept under another owner name are moved by
+	// the start, with the claim; until then the slot is read where it is.
+	if paths.saveDirectory(summary.Platform, summary.SaveOwner) == "" {
+		return ""
+	}
+	return session.SaveDirectory(summary, paths.platformSaveRoot(summary.Platform))
 }
 
 // reportEarlierLeftovers says in the log, once per start, what an earlier build

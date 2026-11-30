@@ -288,6 +288,14 @@ func (saved *scriptCheckpointRecord[V, G]) prepareDevices(opened *Archive, optio
 	return &PreparedScriptSession{session: s, placeholder: placeholder}, nil
 }
 
+// ValidateSaves reads the current contents for the recorded file handles.
+func (p *PreparedScriptSession) ValidateSaves(live backend.SaveStore) error {
+	if p.session.wide != nil {
+		return p.session.restoreWideFiles(p.files, live)
+	}
+	return nil
+}
+
 // Commit rebinds open files before replacing the running session.
 func (p *PreparedScriptSession) Commit(ctx context.Context, previous *ScriptSession, live backend.SaveStore, framebuffer backend.Framebuffer) (*ScriptSession, error) {
 	if err := ctx.Err(); err != nil {
@@ -308,10 +316,8 @@ func (p *PreparedScriptSession) Commit(ctx context.Context, previous *ScriptSess
 	if previous != nil && (previous.archive == nil || previous.archive.identity != s.archive.identity || previous.closed) {
 		return nil, backend.ErrCheckpointIdentity
 	}
-	if s.wide != nil {
-		if err := s.restoreWideFiles(p.files, live); err != nil {
-			return nil, err
-		}
+	if err := p.ValidateSaves(live); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -103,11 +103,15 @@ resident-memory budget or a limit on sockets or archive-inspection requests.
 
 With `-multi`, the login cookie on the upgrade identifies the account. All its
 browsers find the same slot even with a new browser token. A start reserves
-that slot before loading the emulator. Another connected page receives
-`occupied` and can request takeover or choose a different game. A replacement
-confirmation belongs to one proposed archive and one specific running or
-parked instance. The old game closes and releases its claim before the new
-game starts. There is no global game-count limit.
+that slot before reading the archive or inspecting a quick save. Another
+connected page receives `occupied` and can request takeover or choose a
+different game. A replacement confirmation belongs to one proposed archive
+and one specific running or parked instance. The server checks the archive,
+screen settings, save directory and requested quick slot while the original
+game keeps its controller or parked slot and its save claim. After validation
+the old game closes and the new game starts. Following a refusal, the picker
+can resume the original game.
+There is no global game-count limit.
 
 A lost connection, logout or login expiry parks the controlling game. A timer
 closes a game still parked after 30 minutes and releases its slot and save

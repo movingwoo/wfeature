@@ -150,6 +150,9 @@ WebSocket upgrade. Forward the original Host, set `X-Forwarded-Proto: https`
 on a local proxy that terminates TLS, and set `X-Forwarded-For` so forwarded
 traffic cannot use local shutdown. The built-in HTTPS listener can also
 terminate TLS. Keep `/api/status` available to local launchers.
+With `-open`, the shared launcher opens the bound HTTPS address. When the
+proxy provides the only HTTPS listener, the launcher prints a reminder to
+open the proxy's HTTPS URL.
 [Reverse proxy configuration](#behind-a-reverse-proxy-on-a-unix-socket)
 
 New login IDs use 3–20 Unicode letters, decimal digits, underscores or
@@ -157,12 +160,19 @@ hyphens and are case-sensitive. New passwords use 8–32 Unicode characters
 and must contain a non-whitespace character. Spaces count and are preserved.
 The limits count Unicode code points. Existing players can sign in with their
 original credentials and use their original ID for save binding. Each device receives
-a separate 30-day login.
-Logging out or reaching that login's expiry disconnects its sockets. Another
-device signed in to the same account can resume the game. Each account has one
+a separate 30-day login. The page hides the game during an account lookup
+outage and retries. An interrupted logout keeps the page locked across reloads
+and offers a retry until the server acknowledges revocation.
+Logging out or reaching that login's expiry disconnects its sockets. A server
+using the same database checks the login before each game command and polls
+idle sockets every five seconds. Another device signed in to the same account
+can resume the game. Each account has one
 game slot. A parked game keeps its ordinary saves claimed for 30 minutes, then
 closes even if the server receives no requests. Shared hosting serves the
 operator's archives in the library root and its immediate groups read-only.
+For shared hosting, use relative symlinks for groups and archives. Every link
+target must resolve inside the library. Replace absolute links with relative
+ones before switching modes, even when they already point inside the library.
 Page uploads and removals belong to the personal
 host. [Session control](session.md#retention-and-control)
 
@@ -173,6 +183,10 @@ host. [Session control](session.md#retention-and-control)
 | `POST /api/logout` | Revokes the current login and clears its cookie. |
 | `/games.json`, `/games/`, `/api/session`, `/api/saves/`, `/api/savepack`, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
 
+Account changes require HTTPS. When a browser sends an origin, its scheme,
+hostname and effective port must match the public HTTPS address. A local TLS
+proxy must preserve the port in the Host header for non-default ports.
+
 Shared startup opens `accounts.sqlite` in the installation data root. An
 unreadable database stops startup. The personal host never opens this file.
 With the default paths, each account starts with empty ordinary saves and
@@ -180,8 +194,14 @@ quick slots under `savedata/<profile>/users/<user_id>/<platform>/`. A custom
 `-saves` supplies the KTF directory name within that account tree and its
 parent supplies the base. If that directory is itself named `users`, the
 private trees occupy the sibling `.wfeature-users`. The configured directory
-must have a parent for these sibling trees. Keep the database and
-save trees outside served directories. Back up SQLite and the complete save
+must have a parent for these sibling trees. Shared startup checks the resolved
+public web, archive and save directories for overlap and requires the database
+to be outside those trees. Personal save roots and the per-account save root
+must also be disjoint. Existing directories are compared by filesystem
+identity. For directories yet to be created, choose names distinct under
+case folding and Unicode normalization. A dangling link in a configured path
+stops startup before SQLite opens. Keep targets of manually linked owner
+directories in private save storage. Back up SQLite and the complete save
 and added-games trees together while the servers are stopped.
 
 To share existing personal progress with **one** account, register that login,
@@ -483,7 +503,7 @@ never starts a game. nginx needs it spelled out; Caddy does it by default.
 ```nginx
 location / {
     proxy_pass http://unix:/run/wfeature/wfeature.sock;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;  # keeps /api/shutdown local
     proxy_http_version 1.1;
@@ -723,8 +743,9 @@ var/tls/                       the HTTPS listener's certificate and key
 The picker lists the `.zip` and `.jar` files one level under `var/games/`, and
 those directly in it, which the page groups as `기타`. A directory name is a
 label only — the platform comes from the archive's bytes — and nothing deeper
-than one level is scanned. A group directory may be a symbolic link to one kept
-elsewhere, and is listed like any other.
+than one level is scanned. In personal mode a group directory may be a
+symbolic link to a directory kept elsewhere. Shared libraries accept relative
+links that stay under the library root. Both modes open regular archives.
 
 `<owner>` is the game's PID for KTF and LGT, and for SKT its program number
 (`DD-ProgName`), or the MIDlet name for a bare JAR that has none. A name that
@@ -740,9 +761,13 @@ the save folder may be on a drive formatted HFS+, exFAT or FAT. A folder holding
 such names also holds `.wfeature-names#1`, which says so and moves with it; a
 folder an earlier version wrote is converted the first time it is used. See
 [save keys on disk](session.md#save-keys-on-disk). The browser reaches the same
-tree through the save API: `/api/saves/<owner>` is KTF (the form the page has
-always used) and `/api/saves/<platform>/<owner>` is any other platform; it takes
-and lists keys, not file names. One game's saves leave and return as a `.wfs`
+tree through the save API. On a personal host, `/api/saves/<owner>` uses
+the configured `-saves` directory. An explicit platform uses the sibling
+named for that platform. With `-saves data/custom`, reads and writes to
+`/api/saves/ktf/<owner>` use `data/ktf/<owner>`. Listings and backup exports
+preflight up to 65,536 save keys and 64 MiB of encoded payload per game.
+Directory traversal is limited to 131,072 entries. Exceeding any limit
+returns HTTP 413. One game's saves leave and return as a `.wfs`
 container through `GET`/`POST /api/savepack?game=<picker path>`, which the
 page's save export and import use; an import writes the saves it carries over
 the ones on disk. An import is refused before it writes anything when the

@@ -637,6 +637,16 @@ func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
 	if ctx.Err() != nil {
 		return
 	}
+	if r.login.Token != "" {
+		// Other servers can revoke the cookie, and local setup can rebind
+		// saves while a picker is open. Authorize at the command boundary.
+		login, err := r.server.accounts.Lookup(ctx, r.login.Token)
+		if err != nil {
+			_ = r.connection.Close()
+			return
+		}
+		r.login = login
+	}
 	if timelineCommand(message.Kind) && message.Epoch != r.outputEpoch.Load() {
 		if message.ID != 0 {
 			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: "request belongs to a previous timeline"})
@@ -752,23 +762,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	}
 	// A start from the quick save that is certain to be refused is refused
 	// here, while the game this page is running is still running.
-	if r.login.Token != "" {
-		// Local setup can bind personal saves while a signed-in picker is
-		// open. Resolve the account again at the start of a new game.
-		login, err := r.server.accounts.Lookup(ctx, r.login.Token)
-		if err != nil {
-			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.server.phrase("account.unavailable")})
-			return
-		}
-		r.login = login
-	}
 	paths := r.server.pathsFor(r.login.User)
-	if message.QuickLoad {
-		if err := r.server.quickLoadRefusal(message.Game, paths); err != nil {
-			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointStarting, message.Game, err)})
-			return
-		}
-	}
 	token := message.Token
 	if token == "" {
 		var err error
@@ -778,18 +772,30 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 			return
 		}
 	}
-	if r.login.User.ID != "" {
-		if !r.reserveAccountStart(ctx, message) {
+	shared := r.login.User.ID != ""
+	if shared {
+		if !r.reserveAccountSlot(message.ID) {
+			return
+		}
+		defer r.server.releaseAccountSlot(r.login.User.ID)
+		if reply := r.confirmAccountStart(message); reply != nil {
+			r.send(*reply)
 			return
 		}
 	} else {
+		if message.QuickLoad {
+			if err := r.server.quickLoadRefusal(message.Game, paths); err != nil {
+				r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointStarting, message.Game, err)})
+				return
+			}
+		}
 		r.stopGame()
 		if !r.server.reserveSession(token, r) {
 			r.send(serverMessage{Kind: serverResumed, ID: message.ID, Occupied: true})
 			return
 		}
+		r.token = token
 	}
-	r.token = token
 	defer func() {
 		if r.game == nil {
 			r.stopGame()
@@ -827,7 +833,6 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: "invalid screen size"})
 		return
 	}
-	r.server.migrateSaveOwner(summary, paths)
 	directory := paths.saveDirectory(summary.Platform, summary.SaveOwner)
 	// **A game that has saves of its own is not started without a place to
 	// keep them.** An owner saveDirectory refuses would give it no store: it
@@ -841,16 +846,6 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 			Message: r.server.phrase("start.bad-owner", "owner", strconv.Quote(summary.SaveOwner))})
 		return
 	}
-	if !r.admitStart(message, directory, label) {
-		return
-	}
-	r.saveDirectory = directory
-
-	r.audio = &audioCollector{legacyReplay: !r.soundOwnership, pcmChannels: r.soundPCM}
-	// The game's context keeps the request's values and drops its
-	// cancellation: what ends this game is closing it, not the page that
-	// happened to start it going away.
-	r.gameCtx, r.gameCancel = context.WithCancel(context.WithoutCancel(ctx))
 	scale := 1
 	if message.Value >= 1 && message.Value <= 4 {
 		scale = int(message.Value)
@@ -861,32 +856,54 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	// what a handset ever had is refused rather than clamped: it would come
 	// from a page this server does not serve, and a game started on a screen
 	// nothing was drawn for is worse than a game that did not start.
-	screenWidth, screenHeight := 0, 0
-	if message.Width != 0 || message.Height != 0 {
-		if !backend.ValidScreen(message.Width, message.Height) {
-			r.send(serverMessage{Kind: serverError, ID: message.ID,
-				Message: fmt.Sprintf("screen %dx%d is outside %d..%d", message.Width, message.Height, backend.MinScreenSide, backend.MaxScreenSide)})
-			return
-		}
-		screenWidth, screenHeight = message.Width, message.Height
-	}
 	options := session.Options{
-		SaveStore:    r.server.saveStoreIn(directory),
-		AudioSink:    r.audio,
-		FrameUpdates: r.frames,
-		FrameEpoch:   r.outputEpoch.Load(),
-		Logger:       r.server.logger,
-		Scale:        scale,
-		Width:        screenWidth,
-		Height:       screenHeight,
+		Logger: r.server.logger,
+		Scale:  scale,
+		Width:  message.Width,
+		Height: message.Height,
 		// A debug build is the one that collects a report, and the ordered
 		// trace is what it collects.
 		TraceLimit: r.server.traceLimit,
 	}
+	r.server.migrateSaveOwner(summary, paths)
+	var checkpoint []byte
+	if shared && message.QuickLoad && message.Confirmation != "" {
+		// Read from the destination after any owner migration. The previous
+		// controller can still save while this slot is being validated.
+		checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))
+		if err == nil {
+			options.SaveStore = r.server.saveStoreIn(directory)
+			err = session.ValidateCheckpoint(ctx, archive, checkpoint, options)
+		}
+		if err != nil {
+			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointStarting, label, err)})
+			return
+		}
+	}
+	if shared {
+		if !r.admitAccountStart(ctx, message, directory, label) {
+			return
+		}
+	} else if !r.admitStart(message, directory, label) {
+		return
+	}
+	r.token = token
+	r.saveDirectory = directory
+
+	r.audio = &audioCollector{legacyReplay: !r.soundOwnership, pcmChannels: r.soundPCM}
+	// The game's context keeps the request's values and drops its
+	// cancellation: what ends this game is closing it, not the page that
+	// happened to start it going away.
+	r.gameCtx, r.gameCancel = context.WithCancel(context.WithoutCancel(ctx))
+	options.SaveStore = r.server.saveStoreIn(directory)
+	options.AudioSink = r.audio
+	options.FrameUpdates = r.frames
+	options.FrameEpoch = r.outputEpoch.Load()
 	var started *session.Session
 	if message.QuickLoad {
-		var checkpoint []byte
-		checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))
+		if checkpoint == nil {
+			checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))
+		}
 		if err == nil {
 			started, err = session.RestoreCheckpoint(r.gameCtx, archive, checkpoint, options)
 		}
@@ -917,7 +934,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	r.game = started
 	if r.login.User.ID != "" {
 		r.server.parkedMu.Lock()
-		r.instance = &gameInstance{label: label}
+		r.instance = &gameInstance{label: label, saveDirectory: directory}
 		r.server.parkedMu.Unlock()
 	}
 	r.label = label
@@ -1056,6 +1073,12 @@ func (r *sessionRunner) resumeGame(ctx context.Context, message clientMessage) {
 			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: "stop the current game before resuming another"})
 		}
 		return
+	}
+	if r.login.User.ID != "" {
+		if !r.reserveAccountSlot(message.ID) {
+			return
+		}
+		defer r.server.releaseAccountSlot(key)
 	}
 	if owner := r.server.attachedSession(key); owner != nil {
 		if !message.Takeover && (owner.connectionCtx == nil || owner.connectionCtx.Err() == nil) {

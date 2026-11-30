@@ -20,7 +20,7 @@ const maxRetainedSessions = 4
 const sharedParkLifetime = 30 * time.Minute
 
 // gameInstance follows one launch through every controller and park.
-type gameInstance struct{ label string }
+type gameInstance struct{ label, saveDirectory string }
 
 // parkedSession is a game waiting for its page to come back. Everything here
 // is what the runner would have lost when its socket closed.

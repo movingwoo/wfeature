@@ -462,6 +462,28 @@ installation, service-worker replacement on a phone, audible audio
 activation/recovery, real touch, real-phone suspension or saved progression;
 each needs an explicit route and observation.
 
+### Shared hosting review
+
+Chromium and WebKit each passed all 12 `multi.mjs` checks on the release
+build. Both resumed the original game after its proposed replacement was
+removed, kept the game hidden across reloads after an interrupted logout,
+and recovered the same open tab after the server restarted.
+
+The Go tests cover overlapping storage roots and dangling links, HTTPS origins
+behind a local proxy, login revocation between servers, and the original
+personal KTF save URL. The listing and export routes return HTTP 413 when an
+owner's tree exceeds the entry or byte budget. Session tests cover competing
+starts, occupied save directories, and damaged checkpoints. A successful
+replacement using the same saves holds the directory claim through the
+original game's final writes.
+
+Two new accounts each played a local SKT archive twice on the implicit
+handset, starting with empty saves. Both accepted keypad input, displayed
+gameplay on the first launch and the in-game pause menu on relaunch, and
+exported their own ordinary saves. The same archive passed boot, sustained
+execution, interactive input and sound at the same stages as the previous
+run. [Shared hosting](running.md#shared-hosting) · [Session control](session.md#retention-and-control)
+
 ## Grid keypad
 
 The contract is in [the web host reference](../web/README.md#grid-keypad);

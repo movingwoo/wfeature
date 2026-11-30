@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,6 +89,42 @@ func writeAccount(w http.ResponseWriter, user accounts.User) {
 	writeJSON(w, http.StatusOK, data)
 }
 
+func accountHTTPS(r *http.Request) bool {
+	if forwarded := r.Header.Values("X-Forwarded-Proto"); len(forwarded) != 0 && localPeer(r) {
+		return len(forwarded) == 1 && strings.EqualFold(forwarded[0], "https")
+	}
+	return r.TLS != nil
+}
+
+// The TLS listener or a local TLS proxy supplies the scheme. The proxy
+// forwards the browser's original Host, including any non-default port.
+func sameAccountOrigin(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	if len(origins) != 1 {
+		return false
+	}
+	origin, err := url.Parse(origins[0])
+	if err != nil || origin.Hostname() == "" || !strings.EqualFold(origins[0], "https://"+origin.Host) {
+		return false
+	}
+	target, err := url.Parse("https://" + r.Host)
+	if err != nil || !strings.EqualFold(origin.Hostname(), target.Hostname()) {
+		return false
+	}
+	port := func(address *url.URL) (uint64, error) {
+		if address.Port() == "" {
+			return 443, nil
+		}
+		return strconv.ParseUint(address.Port(), 10, 16)
+	}
+	from, err := port(origin)
+	to, targetErr := port(target)
+	return err == nil && targetErr == nil && from == to
+}
+
 func (s *Server) serveAccount(w http.ResponseWriter, r *http.Request) {
 	if s.accounts == nil {
 		writeError(w, http.StatusNotFound, "Not Found")
@@ -111,6 +149,14 @@ func (s *Server) serveAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method Not Allowed")
 		return
 	}
+	if !accountHTTPS(r) {
+		writeError(w, http.StatusForbidden, s.phrase("account.https"))
+		return
+	}
+	if !sameAccountOrigin(r) {
+		writeError(w, http.StatusForbidden, "Forbidden")
+		return
+	}
 	if r.URL.Path == "/api/logout" {
 		if token != "" {
 			if err := s.revokeLogin(ctx, token); err != nil {
@@ -120,10 +166,6 @@ func (s *Server) serveAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		setLogin(w, "", time.Unix(1, 0))
 		writeAccount(w, accounts.User{})
-		return
-	}
-	if r.TLS == nil && !(localPeer(r) && r.Header.Get("X-Forwarded-Proto") == "https") {
-		writeError(w, http.StatusForbidden, s.phrase("account.https"))
 		return
 	}
 	body, err := readBody(r, 4096)
@@ -192,6 +234,23 @@ func (s *Server) watchLogin(ctx context.Context, login accounts.Login) (context.
 		release()
 		return nil, nil, err
 	}
+	// A logout on another process updates the same database. Idle pages
+	// observe it too, even when there are no commands to authorize.
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-live.Done():
+				return
+			case <-ticker.C:
+				if _, err := s.accounts.Lookup(live, login.Token); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	return live, release, nil
 }
 

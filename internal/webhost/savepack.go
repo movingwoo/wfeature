@@ -125,6 +125,10 @@ func (s *Server) exportSavePack(writer http.ResponseWriter, request *http.Reques
 	// An export takes no claim, so a directory that cannot hold the file lock
 	// may be seen here first; see takeSaveClaimLocked.
 	backend.WarnSaveLockFallback(s.logger, directory)
+	if backend.SaveOverLimit(err) {
+		writeError(writer, http.StatusRequestEntityTooLarge, s.phrase("savepack.tree-too-large"))
+		return
+	}
 	if err != nil {
 		s.logger.Error("could not read a save tree for export", "directory", directory, "error", err)
 		writeError(writer, http.StatusInternalServerError, s.phrase("savepack.read-failed"))

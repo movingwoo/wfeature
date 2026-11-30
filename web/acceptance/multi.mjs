@@ -238,7 +238,7 @@ try {
   const b = await newPlayer();
   await b.goto(origin);
   const rules = b.locator("#account-rules");
-  assert.ok(await rules.isVisible());
+  await rules.waitFor();
   assert.equal(await rules.textContent(), phrase("account.signup-rules", { idMin: 3, idMax: 20, passwordMin: 8, passwordMax: 32 }));
   for (const [operation, id, password, key, values] of [
     ["login", "", "", "account.id-required"],
@@ -303,14 +303,65 @@ try {
   await play(b, red); await quick(b, "load", blue); await end(b);
   await play(a, green); await fire(a, blue); await end(a);
   await restore(a, aPack);
-  await play(a, green); await quick(a, "load", red);
+  const controller = await newPlayer();
+  await controller.goto(origin);
+  await signIn(controller, "first", "login");
+  await play(controller, green); await quick(controller, "load", red);
   assert.deepEqual(readFileSync(await exportProgress(b, "second-after-import")), readFileSync(bPack));
   check("both players restore WFS backups without changing the other tree or their manual slot");
 
+  const replacement = join(games, "library", "replacement.zip");
+  copyFileSync(canvasFixture, replacement);
+  // WebKit's service worker can forward a request outside Playwright routing.
+  // Drop the first logout before it leaves this page and send its retry normally.
+  await a.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+      if (input === "api/logout" && sessionStorage.getItem("fixture.drop-logout")) {
+        sessionStorage.removeItem("fixture.drop-logout");
+        return Promise.reject(new TypeError("Connection interrupted"));
+      }
+      return send(input, options);
+    };
+  });
+  await a.reload();
+  await a.locator("#session-choose").click();
+  await ready(a);
+  await a.locator("#game-select").selectOption("games/library/replacement.zip");
+  await a.locator("#game-start").click();
+  await a.locator("#confirm-accept").waitFor();
+  await controller.context().close();
+  rmSync(replacement);
+  await a.locator("#confirm-accept").click();
+  await a.waitForFunction(() => document.querySelector("#status-text").textContent.includes("open the game archive"));
+  await dismiss(a);
+  await a.locator("#session-takeover").click();
+  await color(a, red);
+  await fire(a, green);
+  await quick(a, "load", red);
+  check("a refused replacement leaves the parked game playable from the occupied picker");
+
   await settings(a);
-  const loggedOut = a.waitForResponse(response => response.url() === `${origin}/api/logout`);
+  await a.evaluate(() => sessionStorage.setItem("fixture.drop-logout", "1"));
   await a.locator("#account-logout").click();
+  await a.waitForFunction(() => document.documentElement.dataset.auth === "logout-pending" &&
+    !document.querySelector("#account-logout-retry").disabled);
+  assert.equal((await (await a.request.get(`${origin}/api/account`)).json()).user.id, alice.id);
+  await a.reload();
+  const retryLogout = a.locator("#account-logout-retry");
+  await retryLogout.waitFor();
+  assert.ok(!await a.locator("#account-id").isVisible());
+  assert.ok(!await a.locator("#canvas").isVisible());
+  assert.equal(await a.locator("#account-message").textContent(), phrase("account.logout-pending"));
+  const sibling = await a.context().newPage();
+  await sibling.goto(origin);
+  await sibling.locator("#account-logout-retry").waitFor();
+  const loggedOut = a.waitForResponse(response => response.url() === `${origin}/api/logout`);
+  await retryLogout.click();
   assert.equal((await loggedOut).status(), 200);
+  await sibling.locator("#account-id").waitFor();
+  await sibling.close();
+  check("unconfirmed logout hides play across reload and tabs until a retry revokes the login");
   await a.waitForFunction(previous => localStorage.getItem("wfeature.browser-token") !== previous, aToken);
   await a.locator("#account-form").waitFor();
   assert.deepEqual(await options(a), []);
@@ -323,7 +374,7 @@ try {
   assert.ok(!(await options(a)).includes("games/operator-loose.zip"));
   await noPrivateCache(a);
   await a.context().setOffline(true);
-  await a.waitForFunction(() => document.documentElement.dataset.auth === "locked");
+  await a.waitForFunction(() => document.documentElement.dataset.auth === "checking");
   assert.deepEqual(await options(a), []);
   await stopServer();
   // A stopped listener leaves the worker as the only source for a fresh
@@ -337,6 +388,14 @@ try {
   assert.ok(!await a.evaluate(() => fetch("/games.json").then(() => true, () => false)));
   await noPrivateCache(a);
   check("logout clears game and controller; offline reload after switching accounts exposes no cached list");
+
+  await a.waitForFunction(text => navigator.onLine && document.querySelector("#account-message").textContent === text,
+    phrase("account.lookup-retrying"));
+  await startServer("shared", "shared-recovered");
+  await ready(a);
+  assert.equal(await a.locator("#account-name").textContent(), "second");
+  await stopServer();
+  check("the open tab automatically rechecks its account and restores the picker after a server outage");
 
   await startServer("personal", "personal-again");
   await a.reload(); await ready(a);

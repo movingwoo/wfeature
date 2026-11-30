@@ -31,18 +31,50 @@ func ownerRejected(owner string) bool {
 // savePaths names the configured KTF directory. Other platforms use its siblings.
 type savePaths string
 
+func sharedSavePaths(root string) (savePaths, error) {
+	if root == "" {
+		root = SaveRootIn("var")
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(base) == base {
+		return "", errors.New("shared save trees need a directory below the volume root")
+	}
+	return savePaths(base), nil
+}
+
+// SharedSaveRoots identifies the personal save trees and the separate base
+// for per-account storage. The explicit personal KTF URL also has a tree.
+func SharedSaveRoots(root string) (personal []string, users string, err error) {
+	base, err := sharedSavePaths(root)
+	if err != nil {
+		return nil, "", err
+	}
+	personal = []string{string(base)}
+	for platform := range platforms {
+		personal = append(personal, filepath.Join(filepath.Dir(string(base)), platform))
+	}
+	return personal, base.usersRoot(), nil
+}
+
 func (s *Server) pathsFor(user accounts.User) savePaths {
 	if user.ID == "" || user.Legacy {
 		return s.savePaths
 	}
-	base := filepath.Clean(string(s.savePaths))
+	return savePaths(filepath.Join(s.savePaths.usersRoot(), user.ID, filepath.Base(string(s.savePaths))))
+}
+
+func (paths savePaths) usersRoot() string {
+	base := filepath.Clean(string(paths))
 	users := "users"
 	// A custom KTF directory can itself be called users. Keep the account
 	// trees beside it so binding that personal directory never exposes them.
 	if strings.EqualFold(filepath.Base(base), users) {
 		users = ".wfeature-users"
 	}
-	return savePaths(filepath.Join(filepath.Dir(base), users, user.ID, filepath.Base(base)))
+	return filepath.Join(filepath.Dir(base), users)
 }
 
 // saveResponse is the shape the page reads: every entry of one owner, keyed by
@@ -67,11 +99,15 @@ func (s *Server) serveSaves(writer http.ResponseWriter, request *http.Request, p
 		return
 	}
 
-	platform := "ktf"
+	root := string(paths)
 	if len(segments) > 1 && platforms[segments[0]] {
 		// A platform segment reroots the request; the tree keeps its profile
 		// and swaps only the platform directory.
-		platform = segments[0]
+		if s.accounts == nil {
+			root = filepath.Join(filepath.Dir(root), segments[0])
+		} else {
+			root = paths.platformSaveRoot(segments[0])
+		}
 		segments = segments[1:]
 	}
 	owner := segments[0]
@@ -79,7 +115,7 @@ func (s *Server) serveSaves(writer http.ResponseWriter, request *http.Request, p
 		writeError(writer, http.StatusBadRequest, "Bad Request")
 		return
 	}
-	ownerRoot := paths.saveDirectory(platform, owner)
+	ownerRoot := filepath.Join(root, owner)
 
 	switch {
 	case request.Method == http.MethodGet && len(segments) == 1:
@@ -110,6 +146,10 @@ func (s *Server) listSaves(writer http.ResponseWriter, ownerRoot string) {
 	// A listing takes no claim, so a directory that cannot hold the file lock
 	// may be seen here first; see takeSaveClaimLocked.
 	backend.WarnSaveLockFallback(s.logger, ownerRoot)
+	if backend.SaveOverLimit(err) {
+		writeError(writer, http.StatusRequestEntityTooLarge, s.phrase("savepack.tree-too-large"))
+		return
+	}
 	if err != nil {
 		s.logger.Warn("save directory unreadable", "path", ownerRoot, "error", err)
 		writeError(writer, http.StatusInternalServerError, s.phrase("savepack.read-failed"))

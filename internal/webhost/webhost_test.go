@@ -422,6 +422,27 @@ func TestSaveAPIRoutesAPlatformSegmentToThatTree(t *testing.T) {
 	}
 }
 
+func TestPersonalSaveAPIKeepsExplicitKTFTree(t *testing.T) {
+	root := t.TempDir()
+	server := newTestServer(t, Options{SaveRoot: filepath.Join(root, "custom")})
+	for _, tree := range []struct{ name, route string }{{"custom", "/api/saves/owner"}, {"ktf", "/api/saves/ktf/owner"}} {
+		store := backend.NewDirectorySaveStore(filepath.Join(root, tree.name, "owner"))
+		if err := store.StoreSave("state", []byte(tree.name)); err != nil {
+			t.Fatal(err)
+		}
+		list := get(t, server, tree.route)
+		if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), base64.StdEncoding.EncodeToString([]byte(tree.name))) {
+			t.Fatalf("%s listing: %d %s", tree.route, list.Code, list.Body.String())
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, httptest.NewRequest(http.MethodPut, tree.route+"/written", strings.NewReader(tree.name)))
+		got, ok := store.LoadSave("written")
+		if response.Code != http.StatusNoContent || !ok || string(got) != tree.name {
+			t.Fatalf("%s write: %d, stored %q", tree.route, response.Code, got)
+		}
+	}
+}
+
 func TestSaveAPIRefusesOtherMethods(t *testing.T) {
 	server := newTestServer(t, Options{SaveRoot: filepath.Join(t.TempDir(), "ktf")})
 	recorder := httptest.NewRecorder()

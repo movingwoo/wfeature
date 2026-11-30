@@ -196,6 +196,15 @@ func (s *Server) gameFileInQuery(raw string) (file string, added bool, err error
 // A shared library also checks symlinks at open time, including a group link.
 func (s *Server) openArchive(file string) (*os.File, error) {
 	if s.accounts == nil {
+		// A personal archive may be a link. Check its target before open,
+		// since opening a named pipe for reading can wait for a writer.
+		info, err := os.Stat(file)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errNotAGame
+		}
 		return os.Open(file)
 	}
 	if !gameExtensions[strings.ToLower(filepath.Ext(file))] {

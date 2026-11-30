@@ -36,7 +36,7 @@ func (r *sessionRunner) admitStart(message clientMessage, directory, label strin
 	victimToken := ""
 	sameGame := false
 	if held := s.claims[directory]; directory != "" && held != nil {
-		if !held.parked || s.accounts != nil {
+		if !held.parked {
 			return fail(s.phrase("start.running-elsewhere", "holder", held.label))
 		}
 		for token, parked := range s.parked {
@@ -50,7 +50,7 @@ func (r *sessionRunner) admitStart(message clientMessage, directory, label strin
 		}
 	}
 	// Only admitted games consume capacity; pending dialogs reserve no room.
-	if s.accounts == nil && victim == nil && s.retainedCountLocked() >= maxRetainedSessions {
+	if victim == nil && s.retainedCountLocked() >= maxRetainedSessions {
 		for token, parked := range s.parked {
 			if victim == nil || parked.parkedAt.Before(victim.parkedAt) {
 				victim, victimToken = parked, token

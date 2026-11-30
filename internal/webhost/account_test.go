@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/accounts"
+	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/wsproto"
 )
 
@@ -130,6 +131,73 @@ func TestAccountFormWarnings(t *testing.T) {
 	}
 	if body := get(t, s, "/").Body.String(); !strings.Contains(body, pageSentence(t, "account.signup-rules", limits...)) {
 		t.Error("entry does not show the current registration limits")
+	}
+}
+
+func TestAccountChangesUsePublicHTTPSOrigin(t *testing.T) {
+	s, _ := sharedHost(t)
+	for _, tc := range []struct {
+		target, origin, peer, forwarded string
+		want                            int
+	}{
+		{"https://shared.example", "https://SHARED.example:443", "192.0.2.1:1", "", 200},
+		{"https://shared.example:8443", "https://shared.example:8443", "192.0.2.1:1", "", 200},
+		{"https://[::1]:0443", "https://[::1]", "[::1]:1", "", 200},
+		{"https://shared.example", "http://shared.example", "192.0.2.1:1", "", 403},
+		{"https://shared.example:8443", "https://shared.example", "192.0.2.1:1", "", 403},
+		{"http://shared.example:443", "https://shared.example", "127.0.0.1:1", "https", 200},
+		{"http://shared.example", "https://shared.example", "192.0.2.1:1", "https", 403},
+	} {
+		for _, action := range []string{"login", "register", "logout"} {
+			req := httptest.NewRequest(http.MethodPost, tc.target+"/api/"+action, nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("Origin", tc.origin)
+			if tc.forwarded != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			}
+			want := tc.want
+			if want == 200 && action != "logout" {
+				want = 400 // the origin passed and the empty credentials were checked
+			}
+			response := httptest.NewRecorder()
+			s.ServeHTTP(response, req)
+			if response.Code != want {
+				t.Errorf("%s from %s to %s via %s: got %d, want %d", action, tc.origin, tc.target, tc.peer, response.Code, want)
+			}
+		}
+	}
+}
+
+func TestAccountSocketObservesRevocationByAnotherStore(t *testing.T) {
+	s, addr := sharedHost(t)
+	player := signIn(t, s, "register", "player")
+	login, err := s.accounts.Lookup(t.Context(), player.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := accounts.Open(filepath.Join(filepath.Dir(s.gameRoot), "accounts.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	socket, idle := accountSocket(t, addr, player), accountSocket(t, addr, player)
+	send(t, socket, clientMessage{Kind: clientStart, Game: sharedFixtureGame})
+	started := expectMessage(t, socket, serverStarted).Started
+	expectFrame(t, socket)
+	archive, _, err := s.readGameArchive(sharedFixtureGame)
+	if err != nil || !started.CanCheckpoint {
+		t.Fatalf("quick-save fixture unavailable: %v", err)
+	}
+	second := newTestServer(t, Options{Accounts: other, SaveRoot: string(s.savePaths), GameRoot: s.gameRoot})
+	if reply := accountRequest(second, http.MethodPost, "/api/logout", nil, player); reply.Code != http.StatusOK {
+		t.Fatalf("logout on the other server: %d", reply.Code)
+	}
+	send(t, socket, clientMessage{Kind: clientQuickSave, ID: 2})
+	expectSocketClosed(t, socket)
+	expectSocketClosed(t, idle)
+	waitForParked(t, s, 1)
+	if checkpointExists(s.pathsFor(login.User).saveDirectory(started.Platform, started.SaveOwner), backend.SaveIdentity(archive)) {
+		t.Fatal("a command issued after revocation wrote a quick save")
 	}
 }
 
@@ -294,6 +362,28 @@ func TestSharedListingAndOpenUseTheSameLibrary(t *testing.T) {
 	}
 	if res := accountRequest(s, "GET", "/games/linked/private.zip", nil, page); res.Code != 404 {
 		t.Fatalf("outside archive: %d", res.Code)
+	}
+	for _, tc := range []struct {
+		link, target, archive string
+		listed                bool
+	}{
+		{"relative-group", "ktf", "relative-group/checkpoint.zip", true},
+		{"relative.zip", filepath.Join("ktf", "checkpoint.zip"), "relative.zip", true},
+		{"absolute-group", filepath.Join(s.gameRoot, "ktf"), "absolute-group/checkpoint.zip", false},
+		{"absolute.zip", filepath.Join(s.gameRoot, "ktf", "checkpoint.zip"), "absolute.zip", false},
+	} {
+		if err := os.Symlink(tc.target, filepath.Join(s.gameRoot, tc.link)); err != nil {
+			t.Fatal(err)
+		}
+		list := accountRequest(s, "GET", "/games.json", nil, page)
+		download := accountRequest(s, "GET", "/games/"+tc.archive, nil, page)
+		wantStatus := http.StatusNotFound
+		if tc.listed {
+			wantStatus = http.StatusOK
+		}
+		if strings.Contains(list.Body.String(), tc.archive) != tc.listed || download.Code != wantStatus {
+			t.Errorf("archive link %s: listed %s, HTTP %d", tc.link, list.Body.String(), download.Code)
+		}
 	}
 }
 

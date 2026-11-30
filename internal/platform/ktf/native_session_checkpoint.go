@@ -165,6 +165,12 @@ func (prepared *PreparedNativeSession) Discard() {
 	*prepared = PreparedNativeSession{}
 }
 
+// ValidateSaves checks that all recorded file handles can be reopened.
+func (prepared *PreparedNativeSession) ValidateSaves(live backend.SaveStore) error {
+	_, err := prepared.session.platform.reopenFiles(live, prepared.state.Files, nativeStateStorageLimit)
+	return err
+}
+
 // Commit publishes the restored runtime over the live save store and replaces
 // no save. previous is the running session being displaced, or nil for a load
 // into a fresh process. A failure leaves previous running, and never reverts

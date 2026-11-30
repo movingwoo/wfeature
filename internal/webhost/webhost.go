@@ -26,7 +26,6 @@ import (
 	"net/netip"
 	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,6 +158,7 @@ type Server struct {
 	// from needing an order.
 	parkedMu       sync.Mutex
 	parked         map[string]*parkedSession
+	accountBusy    map[string]bool // reserved across start validation or controller transfer
 	sessionsClosed bool
 	attached       map[string]*sessionRunner // guarded by parkedMu, including starts in flight
 	// claims holds the save directory of every game a session has in hand,
@@ -177,17 +177,11 @@ func New(options Options) (*Server, error) {
 	}
 	if options.Accounts != nil {
 		options.AddedRoot = ""
-		if options.SaveRoot == "" {
-			options.SaveRoot = SaveRootIn("var")
-		}
-		root, err := filepath.Abs(options.SaveRoot)
+		root, err := sharedSavePaths(options.SaveRoot)
 		if err != nil {
 			return nil, err
 		}
-		if filepath.Dir(root) == root {
-			return nil, errors.New("shared save trees need a directory below the volume root")
-		}
-		options.SaveRoot = root
+		options.SaveRoot = string(root)
 	}
 	server := &Server{
 		client:          options.Client,
@@ -231,6 +225,12 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	// The handler is registered without a mux, so nothing has cleaned this
 	// path: what arrives is what the peer sent, minus percent-encoding.
 	requestPath := request.URL.Path
+	switch requestPath {
+	case "/api/account", "/api/register", "/api/login", "/api/logout":
+		// Account changes check the full public HTTPS origin in serveAccount.
+		s.serveAccount(writer, request)
+		return
+	}
 	// **A browser sends a cross-site POST without asking first.** CORS keeps a
 	// page elsewhere from reading the answer, not from sending the request, so
 	// a page on any site could stop this server, add or remove a game, or
@@ -255,9 +255,6 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	case "/licenses":
 		s.serveLicenses(writer, request)
-		return
-	case "/api/account", "/api/register", "/api/login", "/api/logout":
-		s.serveAccount(writer, request)
 		return
 	}
 	if !strings.HasPrefix(requestPath, "/api/") && requestPath != "/games.json" &&

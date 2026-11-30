@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -104,6 +105,33 @@ func TestListenOnAPortIsUnchanged(t *testing.T) {
 	}
 	if url := serverURL(listener); !strings.HasPrefix(url, "http://") {
 		t.Errorf("startup url = %q, want an http:// address", url)
+	}
+}
+
+func TestSharedBrowserURLUsesTheHTTPSBind(t *testing.T) {
+	for _, tc := range []struct{ address, want string }{
+		{"192.0.2.10:1443", "https://192.0.2.10:1443"},
+		{"[2001:db8::10]:2443", "https://[2001:db8::10]:2443"},
+		{"[fe80::1%en0]:3443", "https://[fe80::1%25en0]:3443"},
+		{"0.0.0.0:4443", "https://127.0.0.1:4443"},
+		{"[::]:5443", "https://[::1]:5443"},
+	} {
+		bound, err := net.ResolveTCPAddr("tcp", tc.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := httpsBrowserURL(bound); got != tc.want {
+			t.Errorf("browser URL for %s = %q, want %q", bound, got, tc.want)
+		}
+	}
+}
+
+func TestSharedOpenWithoutHTTPSPointsToTheProxy(t *testing.T) {
+	var output strings.Builder
+	logger := slog.New(slog.NewTextHandler(&output, nil))
+	openWhenServing(nil, nil, true, logger)
+	if !strings.Contains(output.String(), "proxy's HTTPS URL") {
+		t.Fatalf("proxy instructions missing from %q", output.String())
 	}
 }
 

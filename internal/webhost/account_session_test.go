@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -87,6 +89,205 @@ func TestSharedConcurrentStartsReserveOneAccountSlot(t *testing.T) {
 	}
 	if starts != 1 || s.claimCount() != 1 {
 		t.Fatalf("simultaneous starts: %d games, %d claims", starts, s.claimCount())
+	}
+}
+
+func TestSharedRefusedReplacementKeepsOriginalGame(t *testing.T) {
+	for _, reason := range []string{"archive removed", "invalid screen", "missing quick save", "incompatible quick save", "busy saves"} {
+		t.Run(reason, func(t *testing.T) {
+			s, addr := sharedHost(t)
+			player := signIn(t, s, "register", "player")
+			phone, picker := accountSocket(t, addr, player), accountSocket(t, addr, player)
+			send(t, phone, clientMessage{Kind: clientStart, Game: sharedFixtureGame, ID: 1})
+			original := sharedReply(t, phone, 1).Started
+			if original == nil {
+				t.Fatal("original game did not start")
+			}
+			expectFrame(t, phone)
+			request := clientMessage{Kind: clientStart, Game: "games/ktf/checkpoint.zip", ID: 2}
+			if reason == "missing quick save" || reason == "incompatible quick save" {
+				request.QuickLoad = true
+			}
+			send(t, picker, request)
+			request.Confirmation = sharedReply(t, picker, 2).Confirmation
+			if request.Confirmation == "" {
+				t.Fatal("an occupied slot must be confirmed before validating a replacement")
+			}
+			if reason == "archive removed" {
+				if err := os.Remove(filepath.Join(s.gameRoot, "ktf", "checkpoint.zip")); err != nil {
+					t.Fatal(err)
+				}
+				send(t, phone, clientMessage{Kind: clientPark, ID: 3})
+				expectMessage(t, phone, serverResult)
+			} else if reason == "invalid screen" {
+				request.Width = -1
+			} else if reason == "busy saves" || reason == "incompatible quick save" {
+				login, err := s.accounts.Lookup(t.Context(), player.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				directory := s.pathsFor(login.User).saveDirectory("ktf", "P0001")
+				if reason == "busy saves" {
+					release, err := backend.ClaimSaveDirectory(directory)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release()
+				} else {
+					archive, _, err := s.readGameArchive(request.Game)
+					if err != nil {
+						t.Fatal(err)
+					}
+					identity := backend.SaveIdentity(archive)
+					data, err := backend.EncodeCheckpoint(backend.Checkpoint{Variant: backend.CheckpointKTFJava, Identity: identity})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := backend.NewDirectorySaveStore(directory).StoreCheckpoint(identity, data); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			request.ID = 4
+			send(t, picker, request)
+			if reply := sharedReply(t, picker, 4); reply.Kind != serverError || s.claimCount() != 1 {
+				t.Fatalf("refused start: %+v, claims %d", reply, s.claimCount())
+			}
+			// An attached game still has its controller. A parked game can
+			// be resumed immediately from the picker that got the refusal.
+			if reason != "archive removed" {
+				send(t, phone, clientMessage{Kind: clientQuickSave, ID: 5})
+				if reply := sharedReply(t, phone, 5); reply.Kind != serverResult {
+					t.Fatalf("original controller lost its game: %+v", reply)
+				}
+			}
+			send(t, picker, clientMessage{Kind: clientResume, Takeover: true, ID: 6})
+			if reply := sharedReply(t, picker, 6); reply.Started == nil || reply.Started.Game != original.Game || reply.Started.Token != original.Token {
+				t.Fatalf("original game did not resume: %+v", reply)
+			}
+			expectFrame(t, picker)
+		})
+	}
+}
+
+func TestSharedQuickLoadChecksSlotBeforeReadingCheckpoint(t *testing.T) {
+	s, addr := sharedHost(t)
+	cookie := signIn(t, s, "register", "player")
+	login, err := s.accounts.Lookup(t.Context(), cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := &sessionRunner{server: s, login: login}
+	request := clientMessage{Kind: clientStart, Game: sharedFixtureGame, QuickLoad: true, ID: 1}
+	if !first.reserveAccountSlot(request.ID) {
+		t.Fatal("could not reserve the first start")
+	}
+	second := accountSocket(t, addr, cookie)
+	send(t, second, request)
+	if reply := sharedReply(t, second, 1); !reply.Occupied {
+		t.Fatalf("second start inspected a checkpoint while the slot was reserved: %+v", reply)
+	}
+	s.releaseAccountSlot(login.User.ID)
+	request.ID++
+	send(t, second, request)
+	if reply := sharedReply(t, second, 2); reply.Kind != serverError || reply.Message != "no quick save exists for this archive" {
+		t.Fatalf("expected the checkpoint refusal after release: %+v", reply)
+	}
+}
+
+func TestSharedQuickLoadTransfersTheRunningGamesSaveClaim(t *testing.T) {
+	s, addr := sharedHost(t)
+	cookie := signIn(t, s, "register", "player")
+	login, err := s.accounts.Lookup(t.Context(), cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, picker := accountSocket(t, addr, cookie), accountSocket(t, addr, cookie)
+	send(t, phone, clientMessage{Kind: clientStart, Game: sharedFixtureGame, ID: 1})
+	original := expectMessage(t, phone, serverStarted).Started
+	expectFrame(t, phone)
+	send(t, phone, clientMessage{Kind: clientQuickSave, ID: 2})
+	expectMessage(t, phone, serverResult)
+	directory := s.pathsFor(login.User).saveDirectory(original.Platform, original.SaveOwner)
+	s.parkedMu.Lock()
+	claim := s.claims[directory]
+	s.parkedMu.Unlock()
+
+	request := clientMessage{Kind: clientStart, Game: sharedFixtureGame, QuickLoad: true, ID: 3}
+	send(t, picker, request)
+	request.Confirmation = sharedReply(t, picker, 3).Confirmation
+	if request.Confirmation == "" {
+		t.Fatal("expected confirmation to replace the running game")
+	}
+	request.ID++
+	send(t, picker, request)
+	reply := sharedReply(t, picker, request.ID)
+	if reply.Kind != serverRestored || reply.Started == nil || !reply.Started.Restored || reply.Started.Game != original.Game {
+		t.Fatalf("confirmed quick load: %+v", reply)
+	}
+	expectFrame(t, picker)
+	send(t, picker, clientMessage{Kind: clientQuickSave, ID: 5, Epoch: reply.Epoch})
+	expectMessage(t, picker, serverResult)
+	s.parkedMu.Lock()
+	defer s.parkedMu.Unlock()
+	if claim == nil || s.claims[directory] != claim || claim.parked || len(s.claims) != 1 {
+		t.Fatal("the restored game did not retain the original save claim")
+	}
+}
+
+func TestSharedQuickLoadKeepsOriginalWhenEarlierSavesCannotMove(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the earlier owner name cannot exist on this file system")
+	}
+	s, addr := sharedHost(t)
+	cookie := signIn(t, s, "register", "player")
+	login, err := s.accounts.Lookup(t.Context(), cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const earlier = "PF:0001"
+	archive := repackedLGTFixture(t, earlier)
+	writeCheckpointGame(t, filepath.Dir(s.gameRoot), "lgt", archive)
+	source := filepath.Join(s.pathsFor(login.User).platformSaveRoot("lgt"), earlier)
+	store := backend.NewDirectorySaveStore(source)
+	if err := store.StoreSave("progress", []byte("saved")); err != nil {
+		t.Fatal(err)
+	}
+	game, err := session.Start(t.Context(), archive, session.Options{SaveStore: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := game.CaptureCheckpoint(t.Context())
+	game.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCheckpoint(backend.SaveIdentity(archive), data); err != nil {
+		t.Fatal(err)
+	}
+	release, err := backend.ClaimSaveDirectory(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	page := accountSocket(t, addr, cookie)
+	send(t, page, clientMessage{Kind: clientStart, Game: sharedFixtureGame, ID: 1})
+	original := expectMessage(t, page, serverStarted).Started
+	expectFrame(t, page)
+	request := clientMessage{Kind: clientStart, Game: "games/lgt/checkpoint.zip", QuickLoad: true, ID: 2}
+	send(t, page, request)
+	request.Confirmation = sharedReply(t, page, 2).Confirmation
+	if request.Confirmation == "" {
+		t.Fatal("expected replacement confirmation")
+	}
+	request.ID++
+	send(t, page, request)
+	if reply := sharedReply(t, page, request.ID); reply.Kind != serverError {
+		t.Fatalf("quick-loaded a slot whose saves could not move: %+v", reply)
+	}
+	send(t, page, clientMessage{Kind: clientResume, ID: 4})
+	if reply := sharedReply(t, page, 4); reply.Started == nil || reply.Started.Token != original.Token {
+		t.Fatalf("lost original game after refused migration: %+v", reply)
 	}
 }
 

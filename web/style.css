@@ -1603,3 +1603,7 @@ body:has(.confirm-dialog.visible) .modal-backdrop {
 }
 #account-name { overflow-wrap: anywhere; }
 #account-message { min-height: 1.4em; }
+:root:not([data-auth="logout-pending"]) #account-logout-retry,
+:root[data-mode="shared"]:not([data-auth="locked"], [data-auth="player"]) #account-form > :is(label, input, small, .account-actions) {
+  display: none;
+}
