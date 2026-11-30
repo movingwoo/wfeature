@@ -440,6 +440,9 @@ func (client *Client) SendKey(ctx context.Context, eventType, key int32) error {
 		return fmt.Errorf("KTF client initialization has not completed")
 	}
 	runtime := client.runtime
+	if key == inputMethodCarrier {
+		runtime.javaInput.discardUICCarrier = false
+	}
 	if runtime.GuestEventLoop {
 		runtime.PostGuestEvent(wipicrt.GuestEvent{Kind: wipicrt.EventKindKey, Param1: eventType, Param2: key})
 		return nil

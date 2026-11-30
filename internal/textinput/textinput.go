@@ -181,8 +181,7 @@ func (state *State) Key(key rune, now time.Time) bool {
 		return false
 	}
 	if state.mode == ModeNumeric {
-		state.commit()
-		return state.insert(key)
+		return state.InsertDigit(key)
 	}
 
 	options := []rune(characters)
@@ -206,6 +205,16 @@ func (state *State) Key(key rune, now time.Time) bool {
 	state.cycleCaret = state.caret - 1
 	state.lastKey = now
 	return true
+}
+
+// InsertDigit types a literal keypad digit in a field whose constraint fixes
+// the character set. Repeated presses insert separate digits.
+func (state *State) InsertDigit(key rune) bool {
+	if key < '0' || key > '9' {
+		return false
+	}
+	state.commit()
+	return state.insert(key)
 }
 
 func (state *State) applyMode(character rune) rune {

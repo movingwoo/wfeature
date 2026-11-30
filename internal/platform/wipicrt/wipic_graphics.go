@@ -589,6 +589,15 @@ func (runtime *Runtime) wipicDrawString(thread *armcore.Thread, unicode bool) (u
 	cursor := int32(registers[1])
 	baseline := int32(registers[2])
 	face := runtime.FontFace()
+	var track func(stdimage.Rectangle)
+	if !unicode && runtime.Hooks.TrackUICTextDraw != nil {
+		var source uint32
+		if registers[0] != runtime.ScreenFramebuffer {
+			source = framebuffer.Pixels
+		}
+		track = runtime.Hooks.TrackUICTextDraw(registers[3], source, text)
+	}
+	var bounds stdimage.Rectangle
 	for _, character := range text {
 		bitmap := face.Render(character)
 		if character != ' ' && character != '\t' {
@@ -601,7 +610,16 @@ func (runtime *Runtime) wipicDrawString(thread *armcore.Thread, unicode bool) (u
 				}
 			}
 		}
+		if track != nil {
+			x, y, w, h, ok := framebuffer.ClipRect(clip, cursor, baseline-int32(bitmap.Ascent), int32(max(bitmap.Width, bitmap.Advance)), int32(len(bitmap.Rows)))
+			if ok {
+				bounds = bounds.Union(stdimage.Rect(int(x), int(y), int(x+w), int(y+h)))
+			}
+		}
 		cursor += int32(bitmap.Advance)
+	}
+	if track != nil {
+		track(bounds)
 	}
 	return 0, nil
 }
@@ -1875,11 +1893,11 @@ func (runtime *Runtime) wipicTransferRGBPixels(thread *armcore.Thread, write boo
 // frame. A run of flushes with no Host collection between them now costs one
 // conversion instead of one each.
 func (runtime *Runtime) PresentScreen() error {
-	runtime.recordScreenFlush()
+	runtime.recordScreenFlush(LCDUpdate{})
 	return runtime.publishIntermediateFrame()
 }
 
-func (runtime *Runtime) recordScreenFlush() {
+func (runtime *Runtime) recordScreenFlush(update LCDUpdate) {
 	if runtime.ScreenFramebuffer == 0 {
 		// Nothing was drawn through the screen framebuffer yet.
 		return
@@ -1911,7 +1929,7 @@ func (runtime *Runtime) recordScreenFlush() {
 	// the client thread and sets nothing, because a wait declared there is
 	// already a frame period by the time it is answered — see deferClientWait.
 	if runtime.Hooks.ScreenFlushed != nil {
-		runtime.Hooks.ScreenFlushed()
+		runtime.Hooks.ScreenFlushed(update)
 	}
 	runtime.CountDiagnostic("flush lcd")
 }

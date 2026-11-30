@@ -283,6 +283,7 @@ type initializationRuntime struct {
 	paintedText       []*jvm.Object
 	lastPaintedText   []*jvm.Object
 	lastPaintedCard   *jvm.Object
+	lwcLCD            lwcTextFrame
 	// shellWalkSeen is the visited set of a walk through a shell's
 	// containers, empty between walks; see shellTextFields.
 	shellWalkSeen map[*jvm.Object]bool

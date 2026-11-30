@@ -3,6 +3,7 @@ package ktf
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -94,6 +95,91 @@ func TestUICHostTextFollowsTheTimerThatFlushesTheFrame(t *testing.T) {
 	}
 }
 
+func TestUICPartialLCDUpdateKeepsUncoveredField(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		x, y                       uint32
+		reuseBuffer, change, stale bool
+	}{
+		{"unchanged field pixels", 22, 22, false, false, false},
+		{"changed corner", 0, 0, false, true, false},
+		{"changed field", 22, 22, false, true, true},
+		{"unlocated field with unchanged pixels", 0, 0, true, false, false},
+		{"unrelated label at the same address", 0, 0, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, rt := newTestRuntime(t)
+			session := &Session{Client: client}
+			rt.displayCards = append(rt.displayCards, newWidget(jvm.ObjectClass))
+			field := newUICField(t, rt, 12)
+			if !rt.UICText(field).ReplaceText([]byte("ABC")) {
+				t.Fatal("could not initialize field")
+			}
+			buffer, err := rt.Allocate(16)
+			if err != nil {
+				t.Fatal(err)
+			}
+			screen, err := rt.WIPICGetScreenFramebuffer()
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.ActiveTimer = &wipicrt.WIPICTimer{}
+			n := uicCall(t, rt, 37, field, 0, buffer, 16)
+			if tc.reuseBuffer {
+				if err := client.Core().Memory().Write(buffer, []byte("XYZ")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gc := make([]uint32, wipicrt.WIPICGraphicsContextSize/4)
+			gc[rt.WIPICForegroundOffset()/4] = 0xffff
+			contextPtr, err := rt.AllocateWords(gc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stack, err := rt.AllocateWords([]uint32{n, contextPtr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			regs := armcore.NewContext()
+			copy(regs.Registers[:4], []uint32{screen, 20, 27, buffer})
+			regs.Registers[armcore.RegisterSP] = stack
+			if _, err := rt.HandleWIPICTableCall(armcore.NewThread(regs), wipicrt.WIPICTableGraphics, 17); err != nil {
+				t.Fatal(err)
+			}
+			flushUICFrame(t, rt)
+			edit, err := session.TextInput(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := rt.ReadWIPICFramebuffer(screen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.change {
+				address := source.Pixels + tc.y*source.Bpl + tc.x*2
+				pixel := readTestBytes(t, client, address, 2)
+				pixel[0] ^= 0xff
+				pixel[1] ^= 0xff
+				if err := client.Core().Memory().Write(address, pixel); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := rt.FlushLCDRegion(source, int32(tc.x), int32(tc.y), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			client.ActiveTimer = nil
+			err = edit.Commit(t.Context(), "updated")
+			if tc.stale {
+				if !errors.Is(err, backend.ErrTextInputChanged) {
+					t.Fatalf("covered field accepted edit: %v", err)
+				}
+			} else if err != nil || string(rt.UICText(field).Text) != "updated" {
+				t.Fatalf("retained field = %q, %v", rt.UICText(field).Text, err)
+			}
+		})
+	}
+}
+
 func TestUICHostTextUsesThePaintedWidget(t *testing.T) {
 	client, runtime := newTestRuntime(t)
 	session := &Session{Client: client}
@@ -140,5 +226,116 @@ func TestUICHostTextUsesThePaintedWidget(t *testing.T) {
 	paintUICFields(t, runtime, field, second)
 	if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
 		t.Fatalf("two visible fields offered an edit: %v", err)
+	}
+}
+
+func TestUICDoesNotTypeJavaHostCarriers(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		event           int32
+		timer, consumed bool
+	}{
+		{"press", wipicrt.KeyPressed, false, false},
+		{"release forwarded as press", wipicrt.KeyReleased, false, false},
+		{"queued press", wipicrt.KeyPressed, true, false},
+		{"press after Java consumption", wipicrt.KeyPressed, false, true},
+		{"queued release after Java consumption", wipicrt.KeyReleased, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clock := wipicrt.NewManualClock(time.Unix(1000, 0))
+			client, runtime := newPacedTestRuntime(t, clock, 1)
+			session := &Session{Client: client}
+			card := newWidget("test/MixedInputCard")
+			runtime.displayCards = append(runtime.displayCards, card)
+			field := newUICField(t, runtime, 12)
+			paintUICFields(t, runtime, field)
+			listener, edits := recordingInputMethodListener(t, client, "test/NameListener")
+			handler := newGuestInputMethodHandler(t, client, runtime, textConstraintAny, listener)
+			forward := func(key int32) {
+				if handled := uicCall(t, runtime, 8, field, wipicrt.CInputPressed, uint32(key), 0); handled != 1 {
+					t.Errorf("UIC refused forwarded key %d", key)
+				}
+			}
+			var timer uint32
+			if test.timer {
+				handleEvent, err := runtime.Stub(wipicrt.SVCCategoryWIPIC, wipicrt.WIPICTableUIC<<16|8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The timer receives (record, key) and calls the C UIC
+				// import with (field, key pressed, key, 0).
+				callback := installThumb(t, runtime, wipicrt.ImageBase+0x40,
+					0x460a, // mov r2, r1
+					0x6883, // ldr r3, [r0, #8]
+					0x469c, // mov ip, r3
+					0x6840, // ldr r0, [r0, #4]
+					0x2102, // movs r1, #2
+					0x2300, // movs r3, #0
+					0x4760, // bx ip
+				)
+				timer, err = runtime.AllocateWords([]uint32{callback, field, handleEvent})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := client.vm.RegisterNative(card.ClassName, "keyNotify", "(II)Z", func(vm *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+				event, _ := args[1].Int32()
+				key, _ := args[2].Int32()
+				if test.consumed && event == wipicrt.KeyPressed && key == '0' {
+					if _, err := vm.InvokeVirtual(handler, "notifyKeyInput", "(II)Z", args[2], args[1]); err != nil {
+						return jvm.VoidValue(), err
+					}
+				}
+				if event == test.event && key == '0' {
+					if test.timer {
+						kernelTimerCall(t, runtime.WIPICSetTimer, timer, 1, 0, uint32(key))
+					} else {
+						forward(key)
+					}
+				}
+				return jvm.IntValue(0), nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			runTimer := func() {
+				t.Helper()
+				if !test.timer {
+					return
+				}
+				clock.Advance(time.Second)
+				if n, err := client.ServiceTimers(t.Context(), 1); err != nil || n != 1 {
+					t.Fatalf("serviced %d timers: %v", n, err)
+				}
+			}
+			edit, err := session.TextInput(t.Context())
+			if err != nil || !edit.Append {
+				t.Fatalf("Java append edit = %+v, %v", edit, err)
+			}
+			revision := runtime.UICText(field).Revision
+			err = edit.Commit(t.Context(), "X")
+			if test.consumed {
+				if err != nil || len(*edits) != 1 || (*edits)[0].text != "X" {
+					t.Fatalf("Java delivery = %+v, %v", *edits, err)
+				}
+			} else if !errors.Is(err, backend.ErrTextInputChanged) || len(*edits) != 0 {
+				t.Fatalf("undelivered Java edit = %+v, %v", *edits, err)
+			}
+			if err := session.SendKey(t.Context(), wipicrt.KeyPressed, '2'); err != nil {
+				t.Fatal(err)
+			}
+			runTimer()
+			if got := runtime.UICText(field); got.Revision != revision || len(got.Text) != 0 {
+				t.Errorf("Java carrier typed %q into the C widget", got.Text)
+			}
+			for _, event := range []int32{wipicrt.KeyPressed, wipicrt.KeyReleased} {
+				if err := session.SendKey(t.Context(), event, '0'); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runTimer()
+			if got := string(runtime.UICText(field).Text); got != " " {
+				t.Errorf("player zero typed %q, want one space", got)
+			}
+		})
 	}
 }

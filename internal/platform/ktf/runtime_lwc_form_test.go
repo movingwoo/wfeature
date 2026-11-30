@@ -164,3 +164,118 @@ func TestPositionedTextFormKeepsEachFieldAndConfirmsItsSelection(t *testing.T) {
 		t.Fatalf("confirmed = %v, underlying keys = %v", tapped, *keys)
 	}
 }
+
+func positionedTextBox(t *testing.T, constraint int32) (*Session, *jvm.Object, *string) {
+	t.Helper()
+	s, field := focusedLWCField(t, runtimeTextBoxComponentClass, constraint, "")
+	shell, form, button := newWidget(runtimeShellComponentClass), newWidget(runtimeGFormComponentClass), newWidget(runtimeButtonComponentClass)
+	callShellInput(t, s, runtimeShellDefaultConstructor, shell)
+	listener := newWidget("test/TextBoxAction")
+	confirmed := ""
+	if err := s.Client.vm.RegisterNative(listener.ClassName, "action", "(Lorg/kwis/msp/lwc/Component;Ljava/lang/Object;)V", func(*jvm.VM, []jvm.Value) (jvm.Value, error) {
+		confirmed = runtimeComponentText(field)
+		return jvm.VoidValue(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callShellInput(t, s, runtimeComponentSetActionListener, button, jvm.ReferenceValue(listener), jvm.ReferenceValue(form))
+	callShellInput(t, s, runtimeGFormAddComponent, form, jvm.ReferenceValue(field), jvm.IntValue(2), jvm.IntValue(2), jvm.IntValue(20), jvm.IntValue(55))
+	callShellInput(t, s, runtimeGFormAddComponent, form, jvm.ReferenceValue(button), jvm.IntValue(2), jvm.IntValue(60), jvm.IntValue(24), jvm.IntValue(12))
+	callShellInput(t, s, runtimeComponentAddComponent, shell, jvm.ReferenceValue(form))
+	callShellInput(t, s, runtimeComponentSetFocus, field)
+	keyRecordingCard(t, s, "test/TextBoxCard")
+	callShellInput(t, s, runtimeComponentShown(true), shell)
+	return s, field, &confirmed
+}
+
+func TestPositionedTextFormKeypadHonorsFieldConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		constraint int32
+		invalid    string
+		keys       []int32
+		want       string
+	}{
+		{"number", textConstraintNumber, "a", []int32{'2', '2', '*', '0', '9', KeyClear, '1'}, "221"},
+		{"password", textConstraintPassword, "a", []int32{'2', '2', '*', '0', '9', '#', '1'}, "221"},
+		{"phone", textConstraintPhoneNumber, "+", []int32{'2', '2', '3'}, "223"},
+		{"email", textConstraintEmailAddress, " ", []int32{'2', '0', '2'}, "a0a"},
+		{"URL", textConstraintURL, " ", []int32{'9', '0', '0'}, "w00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, field, confirmed := positionedTextBox(t, tc.constraint)
+			callShellInput(t, s, runtimeTextComponentSetMaxLength, field, jvm.IntValue(3))
+			edit, err := s.TextInput(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := edit.Commit(t.Context(), tc.invalid); !errors.Is(err, backend.ErrInvalidTextInput) {
+				t.Fatalf("accepted %q: %v", tc.invalid, err)
+			}
+			for _, key := range tc.keys {
+				pressCardKey(t, s.Client.runtime, key)
+			}
+			pressCardKey(t, s.Client.runtime, KeyDown)
+			pressCardKey(t, s.Client.runtime, KeyFire)
+			if *confirmed != tc.want {
+				t.Fatalf("button read %q, want %q", *confirmed, tc.want)
+			}
+		})
+	}
+}
+
+func TestPositionedTextBoxRedrawsAfterGuestReplacesTheLCD(t *testing.T) {
+	s, field, _ := positionedTextBox(t, textConstraintAny)
+	rt := s.Client.runtime
+	field.Fields["bg:I"] = jvm.IntValue(0xff0000)
+	if _, err := rt.newScreenGraphics(); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(read bool) {
+		t.Helper()
+		rt.RepaintServicing = true
+		rt.beginTextReads()
+		if read {
+			callShellInput(t, s, runtimeTextComponentGetString, field)
+		}
+		rt.endTextReads(rt.topCard(), true)
+		if err := rt.PresentScreen(); err != nil {
+			t.Fatal(err)
+		}
+		rt.RepaintServicing = false
+	}
+	for _, read := range []bool{true, false} {
+		publish(read)
+		pixels, w, _, _ := s.Frame()
+		i := (4*w + 4) * 4
+		got := pixels[i : i+4]
+		if filled := bytes.Equal(got, []byte{255, 0, 0, 255}); filled == read {
+			t.Fatalf("guest read=%t, composed box pixel=%v", read, got)
+		}
+	}
+}
+
+func TestPositionedTextBoxDrawsNewlinesAndWrappedText(t *testing.T) {
+	s, _, _ := positionedTextBox(t, textConstraintAny)
+	rt := s.Client.runtime
+	raw := bytes.Repeat([]byte{255, 255, 255, 255}, 80*80)
+	secondLine := func(value string) []byte {
+		t.Helper()
+		edit, err := s.TextInput(t.Context())
+		if err != nil || !edit.Multiline {
+			t.Fatalf("multiline edit: %+v, %v", edit, err)
+		}
+		if err := edit.Commit(t.Context(), value); err != nil {
+			t.Fatal(err)
+		}
+		pixels := rt.displayShellText(raw, 80, 80)
+		y := 2 + rt.FontFace().Height()
+		return pixels[4*80*y : 4*80*(y+rt.FontFace().Height())]
+	}
+	one := secondLine("A")
+	for _, value := range []string{"A\nB", "AAAAAA"} {
+		if bytes.Equal(one, secondLine(value)) {
+			t.Errorf("missing second line for %q", value)
+		}
+	}
+}

@@ -30,7 +30,12 @@ func TestUICTextOffersOnlySuccessfulReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads []uint32
-	rt.Hooks.UICTextRead = func(handle uint32) { reads = append(reads, handle) }
+	rt.Hooks.UICTextRead = func(handle, buffer uint32) {
+		if buffer != out {
+			t.Fatalf("read buffer = %#x, want %#x", buffer, out)
+		}
+		reads = append(reads, handle)
+	}
 	uicCall(t, rt, 37, field, 0, out, 1)
 	uicCall(t, rt, 37, field, 0, 0, 1)
 	uicCall(t, rt, 37, field, 0, 0xfffffffe, 1)
@@ -133,6 +138,67 @@ func TestUICTextDoesNotTypeAnotherEditorsCarrier(t *testing.T) {
 	rt.CInput = wipicrt.CInputState{}
 	if got := uicCall(t, rt, 8, handle, 2, '0', 0); got != 1 || string(field.Text) != " " {
 		t.Fatalf("real zero key: handled=%d text=%q", got, field.Text)
+	}
+}
+
+func TestUICTextCallbackRegistrations(t *testing.T) {
+	_, rt := wipicrttest.NewRuntime(t)
+	handle, other := newUICField(t, rt), newUICField(t, rt)
+	uicCall(t, rt, 11, handle, 1)
+	set := func(widget, slot, proc uint32) uint32 {
+		if slot == 0 {
+			return uicCall(t, rt, 15, widget, proc)
+		}
+		return uicCall(t, rt, 14, widget, slot, proc, slot+100)
+	}
+	for _, invalid := range []uint32{0, 6} {
+		if got := uicCall(t, rt, 14, handle, invalid, 0x100001, 0); got != 0 || !rt.UICText(handle).HostEditable() {
+			t.Fatalf("invalid callback index %d installed a procedure", invalid)
+		}
+	}
+	for slot := range uint32(6) {
+		if old := set(handle, slot, 0x100001+slot*4); old != 0 {
+			t.Fatalf("slot %d inherited %#x", slot, old)
+		}
+		if old := set(other, slot, 0x200001+slot*4); old != 0 {
+			t.Fatalf("second widget inherited %#x at slot %d", old, slot)
+		}
+	}
+	saved := rt.SnapshotUICText()
+	for slot := range uint32(6) {
+		if old := set(handle, slot, 0x300001); old != 0x100001+slot*4 {
+			t.Errorf("replacing slot %d returned %#x", slot, old)
+		}
+	}
+	// Changing the live registrations after a capture or restore must leave
+	// the same snapshot available for a second load.
+	for range 2 {
+		if err := rt.RestoreUICText(saved); err != nil {
+			t.Fatal(err)
+		}
+		for slot := range uint32(6) {
+			if slot != 0 && rt.UICText(handle).Callbacks[slot].ClientData != slot+100 {
+				t.Errorf("slot %d lost its client data", slot)
+			}
+			old := set(handle, slot, 0)
+			if old != 0x100001+slot*4 {
+				t.Errorf("clearing restored slot %d returned %#x", slot, old)
+			}
+			if old := set(other, slot, 0); old != 0x200001+slot*4 {
+				t.Errorf("second widget slot %d returned %#x", slot, old)
+			}
+			if editable := rt.UICText(handle).HostEditable(); editable != (slot == 5) {
+				t.Errorf("after clearing slot %d: editable=%t", slot, editable)
+			}
+		}
+	}
+	for _, invalid := range []wipicrt.UICCallback{{Proc: 1}, {ClientData: 1}} {
+		entry := saved.Fields[0]
+		entry.Field.CallbackMask = 0
+		entry.Field.Callbacks = [6]wipicrt.UICCallback{1: invalid}
+		if err := rt.RestoreUICText(wipicrt.UICTextSnapshot{LastHandle: handle, Fields: []wipicrt.UICTextRecord{entry}}); err == nil {
+			t.Fatalf("accepted inconsistent callback %+v", invalid)
+		}
 	}
 }
 

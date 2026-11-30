@@ -344,8 +344,28 @@ func runtimeContainerProcessEvent(rt *initializationRuntime, vm *jvm.VM, args []
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
-	event, ok := runtimeComponentEventListenerState(form)
-	if ok && event.listener != nil {
+	kind, err := args[1].Int32()
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	var field *jvm.Object
+	var owners []lwcTextAncestor
+	path := [3]*jvm.Object{form}
+	visibility := form.Fields[componentKFCVisibilityRevisionField]
+	if kind == componentKeyNotifyEvent && rt.runtimeObjects[runtimeKFCShownFormObject] == form && componentShown(form) {
+		field, owners = rt.nestedVendorTextField(form)
+		if field != nil {
+			path[1], path[2] = owners[1].object, field
+		}
+	}
+	for _, component := range path {
+		if component == nil {
+			break
+		}
+		event, ok := runtimeComponentEventListenerState(component)
+		if !ok || event.listener == nil {
+			continue
+		}
 		result, err := vm.InvokeVirtual(event.listener, "eventNotify", "(IIIILjava/lang/Object;)Z",
 			args[1], args[2], args[3], args[4], jvm.ReferenceValue(event.data))
 		if err != nil {
@@ -355,15 +375,16 @@ func runtimeContainerProcessEvent(rt *initializationRuntime, vm *jvm.VM, args []
 		if err != nil || consumed != 0 {
 			return result, err
 		}
+		// A listener may remove the field, replace the group or reopen the form.
+		// The same key must not continue into that new hierarchy.
+		if field != nil {
+			current, chain := rt.nestedVendorTextField(form)
+			if rt.runtimeObjects[runtimeKFCShownFormObject] != form || form.Fields[componentKFCVisibilityRevisionField] != visibility ||
+				current != field || !slices.Equal(chain, owners) {
+				return jvm.IntValue(0), nil
+			}
+		}
 	}
-	kind, err := args[1].Int32()
-	if err != nil {
-		return jvm.VoidValue(), err
-	}
-	if kind != componentKeyNotifyEvent || rt.runtimeObjects[runtimeKFCShownFormObject] != form || !componentShown(form) {
-		return jvm.IntValue(0), nil
-	}
-	field, _ := rt.nestedVendorTextField(form)
 	if field == nil {
 		return jvm.IntValue(0), nil
 	}
@@ -409,7 +430,6 @@ func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputS
 		return true
 	})
 	var field *jvm.Object
-	var ownership []lwcTextAncestor
 	switch focus := runtime.runtimeObjects["lwc:focus"]; {
 	case len(listened) == 1:
 		field = listened[0]
@@ -417,25 +437,11 @@ func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputS
 		field = focus
 	case len(listened) == 0 && len(fields) == 1:
 		field = fields[0]
-	case len(fields) == 0:
-		field, ownership = runtime.nestedVendorTextField(form)
 	}
 	if field == nil {
 		return vendorTextInputState{}, false
 	}
-	event, ok := runtimeComponentEventListenerState(field)
-	if !ok {
-		return vendorTextInputState{}, false
-	}
-	return vendorTextInputState{
-		form:               form,
-		field:              field,
-		visibilityRevision: form.Fields[componentKFCVisibilityRevisionField],
-		childrenRevision:   form.Fields[componentChildrenRevisionField],
-		textRevision:       field.Fields[componentKFCTextRevisionField],
-		event:              event,
-		ownership:          ownership,
-	}, true
+	return vendorTextState(form, field, nil)
 }
 
 // The guest form processes keys itself when it overrides processEvent. A

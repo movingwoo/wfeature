@@ -2,6 +2,7 @@ package wipicrt
 
 import (
 	"context"
+	"image"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -87,7 +88,10 @@ type RuntimeHooks struct {
 	DisplayFrame func(rgba []byte, width, height int) []byte
 	// UICTextRead identifies the text component whose bytes the program read.
 	// The platform knows whether the read belongs to the visible card's paint.
-	UICTextRead func(handle uint32)
+	UICTextRead func(handle, buffer uint32)
+	// TrackUICTextDraw returns a destination for the clipped glyph bounds
+	// when this draw uses a buffer just filled by a UIC component read.
+	TrackUICTextDraw func(buffer, sourcePixels uint32, text []rune) func(image.Rectangle)
 	// Supervisor answers every supervisor call the platform's guest code
 	// makes, the WIPI-C ones among them. It is required.
 	Supervisor armcore.SupervisorCallHandler
@@ -110,6 +114,9 @@ type RuntimeHooks struct {
 	// WorkerThread is the guest thread a call runs on when the platform is
 	// running one of its own threads rather than the client thread.
 	WorkerThread func() (*armcore.Thread, bool)
+	// UICDiscardCarrier reports whether the last zero came from another
+	// platform text editor. A C card may forward it as a UIC keypad press.
+	UICDiscardCarrier func() bool
 	// InputCardCurrent and InputActivated tie the C input method to the screen
 	// it was opened on: activated records it, and current says it is still
 	// the one shown.
@@ -132,8 +139,8 @@ type RuntimeHooks struct {
 	CollectForAllocation func() bool
 	// CollectHostResources releases Host resources the guest no longer holds.
 	CollectHostResources func()
-	// ScreenFlushed sees every flush of the screen framebuffer.
-	ScreenFlushed func()
+	// ScreenFlushed sees each region actually published to the LCD.
+	ScreenFlushed func(LCDUpdate)
 }
 
 // supervisor runs one supervisor call through the platform's handler.

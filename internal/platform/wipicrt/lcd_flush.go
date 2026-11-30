@@ -4,9 +4,19 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
 )
+
+// LCDUpdate describes a published image in LCD coordinates. An empty Region
+// covers the whole display. SourcePixels is zero for the screen framebuffer.
+// Unchanged is set only for a partial update compared against retained pixels.
+type LCDUpdate struct {
+	Region       image.Rectangle
+	SourcePixels uint32
+	Unchanged    bool
+}
 
 // flushLCD copies the requested rectangle into the retained LCD image. The
 // source remains untouched, including when it is the screen framebuffer.
@@ -42,7 +52,8 @@ func (runtime *Runtime) FlushLCDRegion(source WIPICFramebuffer, x, y, w, h int32
 		return err
 	}
 	width, height := int(screen.Width), int(screen.Height)
-	if runtime.Client.FramePending {
+	wasPending := runtime.Client.FramePending
+	if wasPending {
 		if err := runtime.ConvertScreen(); err != nil {
 			return err
 		}
@@ -60,6 +71,15 @@ func (runtime *Runtime) FlushLCDRegion(source WIPICFramebuffer, x, y, w, h int32
 	if x1 <= x0 || y1 <= y0 {
 		return nil
 	}
+	var update LCDUpdate
+	if source.Pixels != screen.Pixels {
+		update.SourcePixels = source.Pixels
+	}
+	whole := x0 == 0 && y0 == 0 && x1 == int64(width) && y1 == int64(height)
+	if !whole {
+		update.Region = image.Rect(int(x0), int(y0), int(x1), int(y1))
+		update.Unchanged = runtime.Hooks.ScreenFlushed != nil && !wasPending && len(runtime.Client.FrameRGBA) == len(frame)
+	}
 	row := make([]byte, int(x1-x0)*2)
 	for yy := y0; yy < y1; yy++ {
 		if err := runtime.Client.core.Memory().Read(source.Pixels+uint32(yy)*source.Bpl+uint32(x0)*2, row); err != nil {
@@ -70,12 +90,16 @@ func (runtime *Runtime) FlushLCDRegion(source WIPICFramebuffer, x, y, w, h int32
 			i := (int(yy)*width + int(xx)) * 4
 			frame[i], frame[i+1], frame[i+2], frame[i+3] = byte((pixel>>11&31)<<3), byte((pixel>>5&63)<<2), byte((pixel&31)<<3), 255
 		}
+		if update.Unchanged {
+			start, end := (int(yy)*width+int(x0))*4, (int(yy)*width+int(x1))*4
+			update.Unchanged = bytes.Equal(frame[start:end], runtime.Client.FrameRGBA[start:end])
+		}
 	}
-	runtime.recordScreenFlush()
+	runtime.recordScreenFlush(update)
 	runtime.Client.FrameRGBA, runtime.Client.FrameWidth, runtime.Client.FrameHeight = frame, width, height
 	runtime.Client.FramePending = false
 	runtime.Client.PartialFrame = true
-	runtime.Client.WholeFrameFlush = source.Pixels == screen.Pixels && x0 == 0 && y0 == 0 && x1 == int64(width) && y1 == int64(height)
+	runtime.Client.WholeFrameFlush = whole && source.Pixels == screen.Pixels
 	runtime.Client.TitleRepaint = false
 	return runtime.publishIntermediateFrame()
 }

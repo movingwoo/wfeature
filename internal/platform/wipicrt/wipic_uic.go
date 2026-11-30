@@ -15,7 +15,7 @@ import (
 const (
 	uicContext          = 1
 	uicTextClass        = 2
-	maxUICFields        = 256
+	MaxUICFields        = 256
 	maxUICBytes         = backend.MaxTextInputBytes
 	uicNoMemory  uint32 = 0xffffffef // M_E_NOMEMORY (-17)
 )
@@ -24,12 +24,20 @@ const (
 // their own widget by reading its contents during paint. Each change in its
 // value, limit or editability invalidates an earlier Host edit.
 type UICTextField struct {
-	Text         []byte
-	MaxBytes     uint32
-	Enabled      bool
-	Revision     uint64
+	Text     []byte
+	MaxBytes uint32
+	Enabled  bool
+	Revision uint64
+	// A mask-only checkpoint can identify a registration without its address.
 	CallbackMask uint32
+	Callbacks    [6]UICCallback
 	Cycle        UICKeyCycle
+}
+
+// UICCallback holds a guest registration. Slot zero is the component's event
+// handler. Slots one through five are callbacks with caller-supplied data.
+type UICCallback struct {
+	Proc, ClientData uint32
 }
 
 // UICKeyCycle identifies the final byte being cycled by an English keypad.
@@ -82,7 +90,7 @@ func (runtime *Runtime) handleUIC(thread *armcore.Thread, function uint32) uint3
 		if handle != uicContext || arg != uicTextClass {
 			return WipiErrorCode
 		}
-		if len(runtime.uicTextFields) >= maxUICFields || runtime.uicLastHandle >= math.MaxInt32 {
+		if len(runtime.uicTextFields) >= MaxUICFields || runtime.uicLastHandle >= math.MaxInt32 {
 			return uicNoMemory
 		}
 		if runtime.uicTextFields == nil {
@@ -103,13 +111,14 @@ func (runtime *Runtime) handleUIC(thread *armcore.Thread, function uint32) uint3
 		if arg != CInputPressed || !field.HostEditable() {
 			return 0
 		}
-		// A carrier sent to the C input method can land here instead. A
-		// title may forward its release as a press after Pending is cleared,
-		// or queue it for a timer. The next player press clears the discard
-		// markers before its own '0' reaches the component.
+		// A card can forward another editor's carrier as a press, from
+		// either key edge or a later timer.
 		input := &runtime.CInput
-		if args[2] == uint32(CInputCarrier) && (input.Delivering || len(input.Pending) != 0 || input.DiscardCarrier || input.Unreached) {
-			return 1
+		if args[2] == uint32(CInputCarrier) {
+			if input.Delivering || len(input.Pending) != 0 || input.DiscardCarrier || input.Unreached ||
+				(runtime.Hooks.UICDiscardCarrier != nil && runtime.Hooks.UICDiscardCarrier()) {
+				return 1
+			}
 		}
 		if field.key(args[2], input.Mode, runtime.GuestMillis()) {
 			return 1
@@ -120,11 +129,11 @@ func (runtime *Runtime) handleUIC(thread *armcore.Thread, function uint32) uint3
 			field.changed()
 		}
 	case 14: // MC_uicSetCallback
-		if arg >= 1 && arg <= 5 {
-			field.markCallback(arg, args[2])
+		if arg >= 1 && arg < uint32(len(field.Callbacks)) {
+			return field.setCallback(arg, args[2], args[3])
 		}
 	case 15: // MC_uicSetEventHandler
-		field.markCallback(0, arg)
+		return field.setCallback(0, arg, 0)
 	case 32: // MC_uicInsertText
 		at := min(max(int(int32(arg)), 0), len(field.Text))
 		size := min(int(int32(args[3])), int(field.MaxBytes)-len(field.Text))
@@ -179,7 +188,7 @@ func (runtime *Runtime) handleUIC(thread *armcore.Thread, function uint32) uint3
 			return 0
 		}
 		if runtime.Hooks.UICTextRead != nil {
-			runtime.Hooks.UICTextRead(handle)
+			runtime.Hooks.UICTextRead(handle, args[2])
 		}
 		return uint32(n)
 	default:
@@ -188,18 +197,24 @@ func (runtime *Runtime) handleUIC(thread *armcore.Thread, function uint32) uint3
 	return 0
 }
 
-// Callback execution is unsupported. Remember registrations so neither a
-// handset key nor a Host edit silently modifies such a component.
-func (field *UICTextField) markCallback(slot, proc uint32) {
+// Callback execution is unsupported. Return the previous procedure and keep
+// keypad and Host edits blocked as long as any registration remains.
+func (field *UICTextField) setCallback(slot, proc, data uint32) uint32 {
+	old := field.Callbacks[slot]
 	mask := uint32(1) << slot
 	next := field.CallbackMask &^ mask
 	if proc != 0 {
 		next |= mask
+	} else {
+		data = 0
 	}
-	if next != field.CallbackMask {
+	registration := UICCallback{Proc: proc, ClientData: data}
+	if registration != old || next != field.CallbackMask {
+		field.Callbacks[slot] = registration
 		field.CallbackMask = next
 		field.changed()
 	}
+	return old.Proc
 }
 
 func (field *UICTextField) key(key, mode uint32, now int64) bool {
@@ -273,7 +288,7 @@ func (runtime *Runtime) SnapshotUICText() UICTextSnapshot {
 }
 
 func (runtime *Runtime) RestoreUICText(saved UICTextSnapshot) error {
-	if len(saved.Fields) > maxUICFields || saved.LastHandle != 0 && saved.LastHandle <= uicTextClass || saved.LastHandle > math.MaxInt32 {
+	if len(saved.Fields) > MaxUICFields || saved.LastHandle != 0 && saved.LastHandle <= uicTextClass || saved.LastHandle > math.MaxInt32 {
 		return fmt.Errorf("UIC text snapshot has invalid handle bounds")
 	}
 	fields := make(map[uint32]*UICTextField, len(saved.Fields))
@@ -282,6 +297,12 @@ func (runtime *Runtime) RestoreUICText(saved UICTextSnapshot) error {
 		if entry.Handle <= uicTextClass || entry.Handle > saved.LastHandle || fields[entry.Handle] != nil ||
 			field.MaxBytes > maxUICBytes || len(field.Text) > int(field.MaxBytes) || field.CallbackMask&^0x3f != 0 {
 			return fmt.Errorf("UIC text snapshot has an invalid component")
+		}
+		for slot, callback := range field.Callbacks {
+			if callback.Proc != 0 && field.CallbackMask&(1<<slot) == 0 ||
+				callback.ClientData != 0 && (slot == 0 || callback.Proc == 0) {
+				return fmt.Errorf("UIC text snapshot has an invalid callback")
+			}
 		}
 		cycle := field.Cycle
 		if cycle != (UICKeyCycle{}) {

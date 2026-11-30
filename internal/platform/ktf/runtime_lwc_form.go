@@ -247,8 +247,7 @@ func (rt *initializationRuntime) drawPositionedTextForm(frame *image.RGBA, form 
 	focused := form.controls[form.focusIndex(rt)]
 	for _, child := range form.controls {
 		area, origin, lineWidth := childTextArea(clip, parent, width, 0, child)
-		if area.Empty() || slices.Contains(rt.paintTextReads, child) ||
-			rt.lastPaintedCard != nil && rt.lastPaintedCard == rt.topCard() && slices.Contains(rt.lastPaintedText, child) {
+		if area.Empty() || rt.guestPaintedText(child) {
 			continue
 		}
 		if paper, ok := componentColour(child, "bg:I"); ok {
@@ -272,7 +271,8 @@ func (rt *initializationRuntime) drawPositionedTextForm(frame *image.RGBA, form 
 			}
 		}
 		password := componentNumber(child, componentConstraintField, 0) == textConstraintPassword
-		rt.drawShellText(frame, area, origin, lineWidth, ink, text, false, password)
+		multiline := child != form.button && child.ClassName != runtimeChoiceTextClass
+		rt.drawShellText(frame, area, origin, lineWidth, ink, text, multiline, password)
 		if child == focused {
 			line := image.Rect(area.Min.X, area.Max.Y-1, area.Max.X, area.Max.Y)
 			draw.Draw(frame, line, image.NewUniform(ink), image.Point{}, draw.Src)

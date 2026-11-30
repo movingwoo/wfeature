@@ -105,6 +105,9 @@ type javaInputState struct {
 	touched, keyTaken bool
 	revision          uint64
 	pending           *javaInputCharacter
+	// A card may forward the last zero to a C widget from a later timer,
+	// even after its Java listener consumed the character.
+	discardUICCarrier bool
 }
 
 type javaInputCharacter struct {
@@ -486,6 +489,7 @@ func (client *Client) titleFieldTextInput(target textInputTarget) *backend.TextI
 					return backend.ErrTextInputChanged
 				}
 				runtime.javaInput.pending = &javaInputCharacter{handler: handler, units: utf16.Encode([]rune{character})}
+				runtime.javaInput.discardUICCarrier = true
 				runtime.javaInput.keyTaken = false
 				// The carrier is a key, and what keyNotify throws and does not
 				// catch ends that key here as it does for SendKey.

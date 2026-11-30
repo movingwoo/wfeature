@@ -5,13 +5,90 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"slices"
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
 const maxShellTextBytesPerFrame = 4 << 10
+
+// lwcTextFrame keeps the current paint's unpublished reads and the fields
+// already on the LCD. A paint that returns without flushing preserves the LCD.
+type lwcTextFrame struct {
+	painter *jvm.Object
+	reads   []*jvm.Object
+	card    *jvm.Object
+	fields  map[*jvm.Object]image.Rectangle
+}
+
+func (rt *initializationRuntime) publishLWCTextFrame(update wipicrt.LCDUpdate) {
+	frame := &rt.lwcLCD
+	card := rt.topCard()
+	full := update.Region.Empty()
+	if frame.card != card || full {
+		clear(frame.fields)
+	} else if !update.Unchanged {
+		for field, area := range frame.fields {
+			if area.Overlaps(update.Region) {
+				delete(frame.fields, field)
+			}
+		}
+	}
+	frame.card = card
+	if card == nil || !rt.RepaintServicing || frame.painter != card {
+		frame.reads = nil
+		return
+	}
+	// Card.paint receives screen graphics. A flush from another framebuffer
+	// can replace those pixels before this paint publishes its screen.
+	if update.SourcePixels != 0 {
+		return
+	}
+	// A partial flush can publish one field before the paint flushes another.
+	remaining := frame.reads[:0]
+	for _, field := range frame.reads {
+		area := rt.lwcFieldArea(field)
+		if area.Empty() {
+			continue
+		}
+		if !full && !area.Overlaps(update.Region) {
+			remaining = append(remaining, field)
+			continue
+		}
+		if frame.fields == nil {
+			frame.fields = make(map[*jvm.Object]image.Rectangle)
+		}
+		if _, held := frame.fields[field]; held || len(frame.fields) < maxPaintTextReads {
+			frame.fields[field] = area
+		}
+	}
+	clear(frame.reads[len(remaining):])
+	frame.reads = remaining
+}
+
+func (rt *initializationRuntime) guestPaintedText(field *jvm.Object) bool {
+	area, ok := rt.lwcLCD.fields[field]
+	return ok && rt.lwcLCD.card == rt.topCard() && area == rt.lwcFieldArea(field)
+}
+
+func (rt *initializationRuntime) lwcFieldArea(field *jvm.Object) image.Rectangle {
+	shell, _ := field.Fields[componentHostParentField].Reference()
+	if shell == nil {
+		return image.Rectangle{}
+	}
+	if _, independent := shell.Fields[componentShellVisibilityRevisionField]; !independent && shell.ClassName == runtimeGFormComponentClass {
+		if outer, _ := shell.Fields[componentHostParentField].Reference(); outer != nil {
+			shell = outer
+		}
+	}
+	if !componentShown(shell) {
+		return image.Rectangle{}
+	}
+	w, h := rt.client.ScreenSize()
+	area, _, _ := shellTextArea(shell, field, w, h)
+	return area
+}
 
 // displayShellText paints a platform text box or a non-modal vendor form's
 // sole field in the rectangle the title supplied. The card owns the rest.
@@ -22,8 +99,7 @@ func (runtime *initializationRuntime) displayShellText(rgba []byte, width, heigh
 		return runtime.displayTextForm(form, rgba, width, height)
 	}
 	shell, field, multiline := runtime.shellDisplayField()
-	if field == nil || slices.Contains(runtime.paintTextReads, field) ||
-		runtime.lastPaintedCard != nil && runtime.lastPaintedCard == runtime.topCard() && slices.Contains(runtime.lastPaintedText, field) {
+	if field == nil || runtime.guestPaintedText(field) {
 		return rgba
 	}
 	size, err := backend.RGBAByteLength(width, height)
@@ -164,7 +240,15 @@ func shellTextArea(shell, field *jvm.Object, width, height int) (image.Rectangle
 	if int64(x0) >= x1 || int64(y0) >= y1 {
 		return image.Rectangle{}, image.Point{}, 0
 	}
-	return childTextArea(image.Rect(x0, y0, int(x1), int(y1)), image.Pt(sx, sy), sw, sh, field)
+	clip, origin := image.Rect(x0, y0, int(x1), int(y1)), image.Pt(sx, sy)
+	if group, _ := field.Fields[componentHostParentField].Reference(); group != nil && group != shell && group.ClassName == runtimeGFormComponentClass {
+		if outer, _ := group.Fields[componentHostParentField].Reference(); outer == shell {
+			// An embedded group without explicit bounds fills its parent's work area.
+			clip, origin, sw = childTextArea(clip, origin, sw, sh, group)
+			sh = componentNumber(group, "height:I", sh)
+		}
+	}
+	return childTextArea(clip, origin, sw, sh, field)
 }
 
 func childTextArea(clip image.Rectangle, parent image.Point, parentWidth, parentHeight int32, field *jvm.Object) (image.Rectangle, image.Point, int32) {

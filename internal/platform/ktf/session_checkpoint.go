@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"runtime"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -16,10 +17,10 @@ var ErrCheckpointBusy = errors.New("KTF checkpoint requires an idle session boun
 // sessionCheckpointVersion is the layout of sessionCheckpointState and of the
 // records inside it. Version 1 carried the content of every storage table.
 // Version 2 is version 3 without GraphicsContext, and version 3 is version 4
-// without WholeFrameFlush and TitleRepaint. A session that has issued UIC
-// handles wraps its version 4 record in a version 5 record.
+// without WholeFrameFlush and TitleRepaint. Version 5 added UIC widgets.
+// Version 6 also records callback addresses, field bounds and Java key origin.
 const sessionCheckpointVersion = 4
-const sessionCheckpointUICVersion = 5
+const sessionCheckpointUICVersion = 6
 
 type sessionCheckpointState struct {
 	Version               uint32
@@ -42,11 +43,37 @@ type sessionCheckpointState struct {
 }
 
 type sessionCheckpointWithUIC struct {
-	Version        uint32
-	Session        sessionCheckpointState
-	UICText        wipicrt.UICTextSnapshot
+	Version               uint32
+	Session               sessionCheckpointState
+	UICText               wipicrt.UICTextSnapshot
+	VisibleUICText        uint32
+	VisibleUICBounds      image.Rectangle
+	UICWidgetModes        bool
+	DiscardJavaUICCarrier bool
+}
+
+// Version 5 retained only a bit for each registered callback.
+type sessionCheckpointWithUICV5 struct {
+	Version uint32
+	Session sessionCheckpointState
+	UICText struct {
+		LastHandle uint32
+		Fields     []uicTextRecordV5
+	}
 	VisibleUICText uint32
 	UICWidgetModes bool
+}
+
+type uicTextRecordV5 struct {
+	Handle uint32
+	Field  struct {
+		Text         []byte
+		MaxBytes     uint32
+		Enabled      bool
+		Revision     uint64
+		CallbackMask uint32
+		Cycle        wipicrt.UICKeyCycle
+	}
 }
 
 // sessionCheckpointStateV3 is a version 3 record, which predates the two
@@ -102,15 +129,33 @@ func decodeSessionCheckpoint(data []byte) (sessionCheckpointWithUIC, error) {
 		if err := backend.DecodeCheckpointRecord(data, &record.Session); err != nil {
 			return record, err
 		}
+	case 5:
+		var earlier sessionCheckpointWithUICV5
+		if err := backend.DecodeCheckpointRecord(data, &earlier); err != nil {
+			return record, err
+		}
+		if len(earlier.UICText.Fields) > wipicrt.MaxUICFields {
+			return record, fmt.Errorf("%w: too many UIC components", backend.ErrCheckpointDamaged)
+		}
+		record.Session, record.VisibleUICText, record.UICWidgetModes = earlier.Session, earlier.VisibleUICText, earlier.UICWidgetModes
+		record.UICText.LastHandle = earlier.UICText.LastHandle
+		for _, entry := range earlier.UICText.Fields {
+			field := entry.Field
+			record.UICText.Fields = append(record.UICText.Fields, wipicrt.UICTextRecord{Handle: entry.Handle, Field: wipicrt.UICTextField{
+				Text: field.Text, MaxBytes: field.MaxBytes, Enabled: field.Enabled, Revision: field.Revision,
+				CallbackMask: field.CallbackMask, Cycle: field.Cycle,
+			}})
+		}
 	case sessionCheckpointUICVersion:
 		if err := backend.DecodeCheckpointRecord(data, &record); err != nil {
 			return record, err
 		}
-		if record.Session.Version != sessionCheckpointVersion || record.UICText.LastHandle == 0 {
-			return record, fmt.Errorf("%w: KTF checkpoint has an invalid UIC session record", backend.ErrCheckpointDamaged)
-		}
 	default:
 		return record, fmt.Errorf("KTF checkpoint session record is version %d and this build reads through %d: %w", version, sessionCheckpointUICVersion, backend.ErrCheckpointVersion)
+	}
+	if version >= 5 && (record.Session.Version != sessionCheckpointVersion ||
+		record.UICText.LastHandle == 0 && (!record.DiscardJavaUICCarrier || record.UICWidgetModes)) {
+		return record, fmt.Errorf("%w: KTF checkpoint has an invalid UIC session record", backend.ErrCheckpointDamaged)
 	}
 	if record.Session.GraphicsContext > graphicsContextHandset {
 		return record, fmt.Errorf("%w: KTF checkpoint graphics context layout is unknown", backend.ErrCheckpointDamaged)
@@ -208,13 +253,16 @@ func (session *Session) CaptureCheckpointWithSession(ctx context.Context, captur
 		DisableAuthentication: session.options.DisableAuthentication, Client: saved, Adapters: adapters, GraphicsContext: layout,
 		WholeFrameFlush: client.WholeFrameFlush, TitleRepaint: client.TitleRepaint}
 	var state any = baseState
-	if widgets := client.runtime.SnapshotUICText(); widgets.LastHandle != 0 {
-		visible := client.runtime.uicText.visible
-		if client.runtime.UICText(visible) == nil {
-			visible = 0
+	if rt := client.runtime; rt != nil {
+		if widgets := rt.SnapshotUICText(); widgets.LastHandle != 0 || rt.javaInput.discardUICCarrier {
+			visible, bounds := rt.uicText.visible, rt.uicText.bounds
+			if rt.UICText(visible) == nil || rt.topCard() == nil {
+				visible, bounds = 0, image.Rectangle{}
+			}
+			state = sessionCheckpointWithUIC{Version: sessionCheckpointUICVersion, Session: baseState,
+				UICText: widgets, VisibleUICText: visible, VisibleUICBounds: bounds,
+				UICWidgetModes: rt.uicText.widgetModes, DiscardJavaUICCarrier: rt.javaInput.discardUICCarrier}
 		}
-		state = sessionCheckpointWithUIC{Version: sessionCheckpointUICVersion, Session: baseState,
-			UICText: widgets, VisibleUICText: visible, UICWidgetModes: client.runtime.uicText.widgetModes}
 	}
 	record, err := backend.EncodeCheckpointRecord(state)
 	if err != nil {
@@ -309,7 +357,7 @@ func prepareSessionCheckpoint(archive *Archive, identity [32]byte, checkpoint ba
 	if client.runtime != nil {
 		client.runtime.LegacyGraphicsContext = saved.GraphicsContext != graphicsContextHandset
 	}
-	if record.Version == sessionCheckpointUICVersion {
+	if record.Version >= 5 {
 		if client.runtime == nil {
 			client.StopThreads()
 			return nil, fmt.Errorf("%w: KTF checkpoint has UIC widgets without a runtime", backend.ErrCheckpointDamaged)
@@ -322,7 +370,16 @@ func prepareSessionCheckpoint(archive *Archive, identity [32]byte, checkpoint ba
 			client.StopThreads()
 			return nil, fmt.Errorf("%w: KTF checkpoint has invalid UIC text ownership", backend.ErrCheckpointDamaged)
 		}
+		if !record.VisibleUICBounds.Empty() {
+			width, height := client.ScreenSize()
+			if record.VisibleUICText == 0 || !record.VisibleUICBounds.In(image.Rect(0, 0, width, height)) {
+				client.StopThreads()
+				return nil, fmt.Errorf("%w: KTF checkpoint has invalid visible UIC text bounds", backend.ErrCheckpointDamaged)
+			}
+			client.runtime.uicText.bounds = record.VisibleUICBounds
+		}
 		client.runtime.uicText.visible, client.runtime.uicText.widgetModes = record.VisibleUICText, record.UICWidgetModes
+		client.runtime.javaInput.discardUICCarrier = record.DiscardJavaUICCarrier
 	}
 	client.WholeFrameFlush, client.TitleRepaint = saved.WholeFrameFlush, saved.TitleRepaint
 	prepared.session = &Session{Archive: archive, Client: client, options: options, archiveIdentity: identity}

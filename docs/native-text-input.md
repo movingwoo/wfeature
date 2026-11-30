@@ -22,9 +22,9 @@ the game's focus; the platform validates again at commit.
 **Availability errs toward offering.** A field the player can see and cannot
 type into is the failure that matters; a screen that offers input it has no
 field for costs a commit that reports failure. Every platform therefore keeps
-its strict rules first, so the field they pick is still the one that gets the
-text, and asks relaxed rules only when the strict ones name nothing. A relaxed
-rule never chooses between two candidates it cannot tell apart. On the routes
+its strict rules first. A shown form that owns the keypad also owns field
+selection. Outside that form, relaxed rules run when the strict ones name
+nothing. A relaxed rule requires an unambiguous candidate. On the routes
 that deliver text through a carrier key, a commit on a screen without a field
 reaches the game as one press of that key, followed by its release, and then
 fails. That failure is evidence: the route offers nothing more until something
@@ -72,11 +72,12 @@ target the text goes to; the rules below say how each platform names one.
 
 ### KTF
 
-**Two passes.** Seven routes can name an editor, in this order: a title's own
-`InputMethodHandler`, the vendor KFC form, the LWC component with explicit
-focus, a shown shell's text field, an LWC field the title draws, a WIPI-C
-text component the title draws, and the C input
-method. They are asked first under the rules below, and the first that names an
+**Two passes.** A shown nested KFC form or a platform-managed text-and-button
+form selects its own field before the card underneath can offer an editor.
+Outside those forms the runtime checks seven routes in order. It tries the
+title's `InputMethodHandler`, the KFC form, explicit LWC focus, the shown
+shell, a guest-drawn LWC field, a guest-drawn WIPI-C field and finally the
+C input method. They are asked first under the rules below, and the first that names an
 editor its rule accepts wins; a candidate that cannot take the edit, such as a
 focus left on a button or a field behind a hidden shell, hands the question to
 the next route instead of ending it. Only when every route comes up empty are
@@ -88,7 +89,11 @@ route that still names nothing does not.
 
 **LWC fields.** Active LWC `TextField` and `TextBox` instances are supported,
 including guest subclasses. The adapter keeps field constraints and stores the
-complete value through the component string-setting contract.
+complete value through the component string-setting contract. On the keypad,
+numeric, password and phone fields take each digit literally, including
+repeated digits. In an email or URL field, the zero key enters a digit.
+Positioned text boxes draw explicit line breaks and wrap at the field width.
+Buttons and choices display one line.
 
 - *Explicit focus* follows the recorded parent chain to the currently shown
   shell, including nested containers and shell subclasses. Detached children and
@@ -130,6 +135,9 @@ complete value through the component string-setting contract.
   painted it and is offered only while that card is on top, so a card pushed
   over the name screen, or one that replaced it, draws its own screen. A commit
   through this route does not need the latest paint to have read the field.
+  The renderer tracks guest-drawn field rectangles separately. A later LCD
+  publication that replaces one lets the platform draw the field again. A
+  paint that leaves the LCD intact keeps the guest's pixels.
 - A field with an explicitly installed `InputMethodListener` is unsupported:
   per-key composition deltas cannot safely describe an arbitrary whole-field
   replacement ([whole-field replacement and IME callbacks](#lifecycle-whole-field-replacement-and-ime-callbacks)).
@@ -138,8 +146,11 @@ complete value through the component string-setting contract.
 listened field, its sole listened field, or its only `GTextField`. The Host
 resolves the field from the current children on every request. A form subclass
 can also own a field inside a `GFormComponent`. The Host tracks the parent
-chain and the guest receives its `showNotify` and `processEvent` overrides.
-The guest still owns keypad acceptance and dismissal. The synchronous
+chain and draws the field relative to its group's origin and clip. The guest
+receives its `showNotify` and `processEvent` overrides. When the guest delegates
+a key to the container, listeners on the form, group and field receive it in
+that order. The first listener to consume the key ends delivery. The guest
+owns keypad acceptance and dismissal. The synchronous
 `doModal` path remains unsupported.
 [Form lifecycle](#lifecycle-ktf-non-modal-form-visibility) and
 [nested form evidence](history/ktf.md#platform-form-text-entry).
@@ -168,9 +179,20 @@ Titles that run their own event loop are unsupported. See
 `MC_uicGetText` and flushing the screen. The Host offers whole-value
 replacement when the caller that published the displayed frame read one
 distinct enabled text widget. A Java paint that leaves that frame on the
-LCD preserves the target. A new frame without the field or a change of card
-ends the edit. A disabled field or one with a guest-defined callback or event
-handler cannot receive Host edits.
+LCD preserves the target. A partial LCD update also preserves it when the
+pixels are identical or the update falls outside the known field bounds.
+A direct `MC_grpDrawString` of the widget's read buffer supplies the clipped
+text bounds. With other painters, the published region bounds the possible
+field area. A full replacement without a read or a change of card ends the
+edit. A disabled field or one with a guest-defined callback or event handler
+cannot receive Host edits. Each callback setter returns the previous address
+for that widget and slot so the guest can restore its handler. A version 5
+KTF checkpoint preserves which slots are occupied. Version 6 also preserves
+their addresses and the known bounds of the displayed field. When a Java
+input-method carrier reaches the C widget, its default keypad editor consumes
+the carrier without inserting a character. A guest that stores synthetic and
+physical zeroes together in its private queue exposes only a key code at
+delivery. The runtime can identify the most recently dispatched zero.
 
 The component stores handset-encoded bytes. Its default limit is 256 bytes,
 and the guest can change it with `MC_uicSetMaxTextSize`. The Host rejects
@@ -331,16 +353,20 @@ notification that repeats what a component already knows, and an input-mode
 selection, do not, since a title can send them on every frame. Application
 lifecycle callbacks use their exact method signature. A shown shell and
 the game's own references keep its children alive. Focus alone holds a weak
-reference. After leaving a standalone name field, the first story frame drops
-its offer even before the collector releases the old object. A text component
+reference. When focus moves from a painted standalone field to a different
+field, the next paint establishes which field is visible. A full opaque
+replacement retires a pending edit, including one opened on initial focus
+before the field's first paint. After a checkpoint load, standalone focus
+requires fresh paint evidence. A shown shell supplies its own visibility. A text component
 with an installed `InputMethodListener` requires the per-key composition
 deltas described below.
 
 **Compiled keypads.** A compiled profile form draws its own keyboard and keeps
 the active name in a Java string buffer. Its keyboard frame supplies the
 buffer and the ten-character limit. A commit uses the game's own string
-operations. A different profile control closes the edit. Two native date forms
-accept eight decimal digits through their own digit and delete handlers.
+operations. A queued keypad event blocks opening or submitting an edit until
+the game processes it. A different profile control closes the edit. Two
+native date forms accept eight decimal digits through their own digit and delete handlers.
 Their existing month and day checks still apply. The following result screen
 closes the date edit. [Profile input](history/lgt.md#lgt-compiled-keypad)
 and [date input](history/lgt.md#lgt-date-keypad).
@@ -541,6 +567,24 @@ whole-field commit that keeps the syllable is refused, so the syllable must be
 removed from the dialog's text before the edit is accepted.
 
 ## Validation
+
+### Field selection and LCD updates, 2026-12-01
+
+A local LGT profile test queues the field-switch key and submits the open
+edit before the next tick. It checks both guest names after the switch. A
+second archive checkpoints the story screen after its name field closes and
+checks availability immediately after load. A KTF form test edits and
+confirms a field inside a positioned group on two ordinary launches.
+
+Through the PWA, Chromium registered a nickname in a UIC widget and displayed
+the same value in the profile after restarting. WebKit entered a Hangul name
+in a nested KTF form, edited it with the handset keypad and read back the
+value the game accepted. The LCD tests also change a single pixel outside
+the drawn UIC text and inside it, and check whether the open edit can still
+commit. A focused acceptance run covered five KTF, two LGT and one SKT
+archive. Each reached the same stage on the prior and updated builds. The
+SKT title's animated screen made its key-response check inconclusive on
+both builds.
 
 ### Cross-platform audit, 2026-11-30
 

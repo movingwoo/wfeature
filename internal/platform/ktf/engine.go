@@ -54,12 +54,14 @@ func (runtime *initializationRuntime) engineHooks() wipicrt.RuntimeHooks {
 		NotAFault:          notAGuestFault,
 		NoteRead:           runtime.noteAOTRead,
 		WorkerThread:       runtime.workerThread,
+		UICDiscardCarrier:  func() bool { return runtime.javaInput.discardUICCarrier },
 		InputCardCurrent:   func() bool { return runtime.cInputCardOwner == runtime.cInputCard() },
 		InputActivated: func() {
 			runtime.cInputCardOwner = runtime.cInputCard()
 			runtime.uicText.widgetModes = false
 		},
 		UICTextRead:        runtime.noteUICTextRead,
+		TrackUICTextDraw:   runtime.trackUICTextDraw,
 		DisplayFrame:       runtime.displayShellText,
 		RepaintCard:        func() any { return guestValue(runtime.topCard()) },
 		RecordDatabase:     runtime.handleWIPICRecordDatabaseCall,
@@ -70,9 +72,10 @@ func (runtime *initializationRuntime) engineHooks() wipicrt.RuntimeHooks {
 		// collected objects give back the surfaces and clips they held.
 		CollectForAllocation: runtime.collectOnFailedAllocation,
 		CollectHostResources: runtime.collectHostObjects,
-		ScreenFlushed: func() {
+		ScreenFlushed: func(update wipicrt.LCDUpdate) {
 			runtime.markWorkerFrame()
-			runtime.publishUICTextFrame()
+			runtime.publishUICTextFrame(update)
+			runtime.publishLWCTextFrame(update)
 		},
 	}
 }
