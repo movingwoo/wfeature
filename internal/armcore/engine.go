@@ -213,6 +213,13 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 		var supervisorCall SupervisorCall
 		var err error
 		switch form {
+		case armDepthSpan:
+			if retired := memory.runDepthSpan(context, pc, end, count-steps); retired != 0 {
+				memory.armSteps += uint64(retired - 1)
+				steps += retired - 1
+				continue
+			}
+			err = executeARMSingleTransfer(context, memory, pc, instruction)
 		case armDataProcessing:
 			if conditionPassed(context.CPSR, instruction>>28) {
 				err = executeARMDataProcessing(context, pc, instruction)

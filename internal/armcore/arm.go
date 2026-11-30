@@ -49,6 +49,7 @@ const (
 	armBranchLinkExchange
 	armSaturatingArithmetic
 	armSignedHalfwordMultiply
+	armDepthSpan // a verified sequence starting with an unconditional single transfer
 )
 
 // classifyARM answers the form of an encoding. The order of the tests is the
