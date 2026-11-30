@@ -45,6 +45,7 @@ This consolidation adds no execution or acceptance evidence.
 - [A Clet's pixel operation takes the screen's pixel first (2026-11-17)](#skt-pixel-operation-order-2026-11-17)
 - [Thirteen new SKT archives (2026-11-18)](#skt-new-archives-2026-11-18)
 - [A word-script installation's user ID (2026-11-20)](#sgs-install-identity-2026-11-20)
+- [A native timer at kernel slot 45 (2026-11-30)](#skt-native-timer-2026-11-30)
 
 <a id="implementation-skvm-and-the-skt-platform"></a>
 
@@ -4216,3 +4217,28 @@ session selected and then the other one, and keeps whichever the record
 belongs to; the two differ in one word of the start event, which the recorded
 machine has already run. Slots across all three directions load to the frame
 they were taken on, and `TestLocalScriptInstallIdentity` loads one of each kind.
+
+<a id="skt-native-timer-2026-11-30"></a>
+
+## A native timer at kernel slot 45 (2026-11-30)
+
+An SKT package stopped in its Clet start entry before its first frame. Its
+descriptor declares `application/x-wipi-app`, a `daf` executable and a
+`/wipic/` distribution path. The descriptor gives the application version as
+`1.0.0`. The package identifies WIPI-C, but its exact WIPI specification
+revision could not be established.
+
+After `MC_knlDefTimer` registers a callback, the call at code offset
+`0xbffc` arms the same record through kernel slot 45. The call at `0x27c40`
+re-arms it with the remaining delay. Both pass the timer, the low and high
+words of its millisecond delay, the callback parameter and a zero word on
+the stack. The SKT adapter uses the shared one-shot timer for this form.
+A nonzero fifth word has unknown semantics and returns `M_E_INVALID`.
+The public API documents the timer, delay and callback parameter.
+[WIPI 2.0 kernel timer](https://mirusu400.github.io/wipi-wiki/v20/c-api/kernel/#mc_knlsettimer).
+
+`TestSKTKernelTimerWithOption` checks the 64-bit delay, callback, parameter
+and replacement of the pending timer. From an empty save root, the title
+reached its main menu, accepted character selection and played a timed round
+to its standings. It wrote a 2,112-byte ordinary save differing from its
+packaged file. A second process reached the main menu on that save.
