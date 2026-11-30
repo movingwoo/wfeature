@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -361,12 +363,61 @@ func TestAccountTreesStayBesideACustomPersonalRoot(t *testing.T) {
 	}
 }
 
+func TestSharedAccountSaveRootPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix directory permissions")
+	}
+	for _, tc := range []struct{ personal, private string }{{"ktf", "users"}, {"users", ".wfeature-users"}} {
+		t.Run(tc.personal, func(t *testing.T) {
+			base := t.TempDir()
+			personal, private := filepath.Join(base, tc.personal), filepath.Join(base, tc.private)
+			if err := os.Mkdir(personal, 0750); err != nil {
+				t.Fatal(err)
+			}
+			mode := func(path string) os.FileMode {
+				t.Helper()
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return info.Mode().Perm()
+			}
+			personalMode, parentMode := mode(personal), mode(base)
+			options := Options{SaveRoot: personal}
+			newTestServer(t, options)
+			if _, err := os.Stat(private); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("per-account directory after personal startup: %v", err)
+			}
+			options.Accounts = new(accounts.Store)
+			newTestServer(t, options)
+			if got := mode(private); got != 0700 {
+				t.Fatalf("new per-account directory mode %04o, want 0700", got)
+			}
+			// Earlier shared servers created this directory with the process umask.
+			if err := os.Chmod(private, 0755); err != nil {
+				t.Fatal(err)
+			}
+			newTestServer(t, options)
+			if got := mode(private); got != 0700 {
+				t.Fatalf("existing per-account directory mode %04o, want 0700", got)
+			}
+			if mode(personal) != personalMode || mode(base) != parentMode {
+				t.Fatal("shared startup changed the personal directory or its parent's permissions")
+			}
+		})
+	}
+}
+
 func TestRelativeSharedSaveRootKeepsAllPlatformsInTheAccount(t *testing.T) {
 	shell, err := filepath.Abs(filepath.Join("..", "..", "web"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(t.TempDir())
+	work := filepath.Join(t.TempDir(), "install", "work")
+	if err := os.MkdirAll(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
 	for _, base := range []string{".", "..", "custom-ktf"} {
 		s := newTestServer(t, Options{Accounts: new(accounts.Store), SaveRoot: base, Client: os.DirFS(shell)})
 		a := s.pathsFor(accounts.User{ID: "first"})

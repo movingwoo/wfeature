@@ -28,6 +28,9 @@ func newTestServer(t *testing.T, options Options) *Server {
 	if options.Client == nil {
 		options.Client = os.DirFS(filepath.Join("..", "..", "web"))
 	}
+	if options.Accounts != nil && options.SaveRoot == "" {
+		options.SaveRoot = SaveRootIn(t.TempDir())
+	}
 	server, err := New(options)
 	if err != nil {
 		t.Fatalf("New: %v", err)

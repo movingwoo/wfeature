@@ -163,7 +163,7 @@ func run(arguments []string, answer, output *os.File) error {
 	// to remove them. See internal/webhost/adopt.go — it runs once.
 	var store *accounts.Store
 	if *multi {
-		database, err := accountDatabasePath(root, *webRoot, *gameRoot, *addedRoot, *saveRoot)
+		database, err := accountDatabasePath(root, *webRoot, *gameRoot, *addedRoot, *saveRoot, *certificateRoot)
 		if err != nil {
 			return err
 		}

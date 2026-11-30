@@ -478,6 +478,12 @@ starts, occupied save directories, and damaged checkpoints. A successful
 replacement using the same saves holds the directory claim through the
 original game's final writes.
 
+Startup tests cover the TLS key's resolved target and its renewal location
+across the web, personal and per-account save roots. Unix host tests check
+the permissions on fresh and existing per-account roots and on adjacent
+personal saves. The web account tests check redirect rejection on both
+password submissions.
+
 Account tests advance a test clock through every login cooldown, the
 15-minute cap, expiry and successful sign-in. Two stores on the same database
 exercise concurrent failures and restart. HTTP tests compare the complete

@@ -76,6 +76,59 @@ func TestSharedAccountFileMustBeOutsideServedRoots(t *testing.T) {
 	}
 }
 
+func TestSharedTLSKeyMustBeOutsideWebAndSaveRoots(t *testing.T) {
+	for _, tc := range []struct{ name, saves, tls string }{
+		{"web", "saves/custom", "web/tls"},
+		{"custom personal saves", "saves/custom", "saves/custom/owner"},
+		{"sibling platform", "saves/custom", "saves/lgt/owner"},
+		{"account saves", "saves/custom", "saves/users/player/ktf/owner"},
+		{"alternate account saves", "saves/users", "saves/.wfeature-users/player"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			flags := []string{"-multi", "-addr", "invalid", "-https", "off", "-web", "web", "-saves", tc.saves, "-tls", tc.tls}
+			err := run(flags, os.Stdout, os.Stderr)
+			if err == nil || !strings.Contains(err.Error(), "TLS private key") {
+				t.Fatalf("shared startup with -tls %q: %v", tc.tls, err)
+			}
+			if _, err := os.Stat("var/accounts.sqlite"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("account database after rejected startup: %v", err)
+			}
+		})
+	}
+}
+
+func TestSharedTLSKeyChecksBothLinkTargetAndRenewalLocation(t *testing.T) {
+	for _, tc := range []struct{ tls, target string }{{"private", "web"}, {"web", "private"}} {
+		t.Run(tc.tls, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			for _, dir := range []string{"web", "private"} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tc.target, "fixture"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("..", tc.target, "fixture"), filepath.Join(tc.tls, keyFile)); err != nil {
+				t.Skipf("file symlinks unavailable: %v", err)
+			}
+			err := run([]string{"-multi", "-addr", "invalid", "-web", "web", "-tls", tc.tls}, os.Stdout, os.Stderr)
+			if err == nil || !strings.Contains(err.Error(), "TLS private key") {
+				t.Fatalf("shared startup with linked key in %q: %v", tc.tls, err)
+			}
+		})
+	}
+}
+
+func TestSharedTLSKeyMayBeBesideServedDirectories(t *testing.T) {
+	t.Chdir(t.TempDir())
+	err := run([]string{"-multi", "-tls", ".", "-web", "web", "-saves", "saves/ktf", "-bind-personal-saves", "missing"}, os.Stdout, os.Stderr)
+	if !errors.Is(err, accounts.ErrIDNotFound) {
+		t.Fatalf("shared startup with a separate key did not reach account setup: %v", err)
+	}
+}
+
 func TestSharedAccountDatabaseUnixPathLimit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses a different SQLite VFS")
@@ -140,7 +193,7 @@ func TestSharedStorageLocations(t *testing.T) {
 		{"database in account saves", "saves/users/player/lgt/owner", "web", "games", "ext", "saves/custom", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := accountDatabasePath(tt.root, tt.web, tt.games, tt.added, tt.saves)
+			_, err := accountDatabasePath(tt.root, tt.web, tt.games, tt.added, tt.saves, "tls")
 			if (err == nil) != tt.ok {
 				t.Fatalf("expected valid=%v, got %v", tt.ok, err)
 			}
@@ -158,7 +211,7 @@ func TestSharedStorageResolvesDirectoryAliases(t *testing.T) {
 	if err := os.Symlink("../web", "saves/lgt"); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	if _, err := accountDatabasePath(".", "web", "games", "ext", "saves/custom"); err == nil {
+	if _, err := accountDatabasePath(".", "web", "games", "ext", "saves/custom", "tls"); err == nil {
 		t.Fatal("accepted a personal platform tree pointing to the public directory")
 	}
 }
@@ -177,7 +230,7 @@ func TestSharedPersonalAndAccountSaveRootsMustBeSeparate(t *testing.T) {
 			if err := os.Symlink(tc.target, filepath.Join("saves", tc.link)); err != nil {
 				t.Skipf("directory symlinks unavailable: %v", err)
 			}
-			if _, err := accountDatabasePath(".", "web", "games", "ext", "saves/custom"); err == nil {
+			if _, err := accountDatabasePath(".", "web", "games", "ext", "saves/custom", "tls"); err == nil {
 				t.Fatal("accepted a personal save root overlapping per-account storage")
 			}
 		})
@@ -192,11 +245,11 @@ func TestSharedStorageChecksUncreatedPathAliases(t *testing.T) {
 		{"future/Straße", "FUTURE/STRASSE"},
 		{"future/cafe\u0301", "future/CAFÉ"},
 	} {
-		if _, err := accountDatabasePath(tt.root, tt.web, "games", "ext", "saves/custom"); err == nil {
+		if _, err := accountDatabasePath(tt.root, tt.web, "games", "ext", "saves/custom", "tls"); err == nil {
 			t.Errorf("accepted ambiguous new directories %q and %q", tt.root, tt.web)
 		}
 	}
-	if _, err := accountDatabasePath("future/private", "FUTURE/public", "games", "ext", "saves/custom"); err != nil {
+	if _, err := accountDatabasePath("future/private", "FUTURE/public", "games", "ext", "saves/custom", "tls"); err != nil {
 		t.Fatal("refused disjoint new directories", err)
 	}
 	if children, err := os.ReadDir("."); err != nil || len(children) != 0 {
@@ -214,7 +267,7 @@ func TestSharedStorageUsesExistingDirectoryIdentity(t *testing.T) {
 	if err != nil && !alias {
 		t.Fatal(err)
 	}
-	_, err = accountDatabasePath("data/future", "DATA/FUTURE", "games", "ext", "saves/custom")
+	_, err = accountDatabasePath("data/future", "DATA/FUTURE", "games", "ext", "saves/custom", "tls")
 	if (err != nil) != alias {
 		t.Fatalf("existing directories alias=%v, path check returned %v", alias, err)
 	}
@@ -228,7 +281,7 @@ func TestSharedStorageResolvesLinksBeforeParentComponents(t *testing.T) {
 	if err := os.Symlink("real/child", "jump"); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	if _, err := accountDatabasePath(".", "real/web", "jump/../web/games", "ext", "saves/custom"); err == nil {
+	if _, err := accountDatabasePath(".", "real/web", "jump/../web/games", "ext", "saves/custom", "tls"); err == nil {
 		t.Fatal("accepted a library inside the public tree through a parent alias")
 	}
 }
@@ -240,7 +293,7 @@ func TestSharedStorageResolvesWorkingDirectoryAlias(t *testing.T) {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
 	t.Chdir(alias)
-	if _, err := accountDatabasePath(".", "web", filepath.Join(dir, "web", "games"), "ext", "saves/custom"); err == nil {
+	if _, err := accountDatabasePath(".", "web", filepath.Join(dir, "web", "games"), "ext", "saves/custom", "tls"); err == nil {
 		t.Fatal("accepted overlapping absolute and relative paths below the working directory")
 	}
 }

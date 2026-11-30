@@ -181,6 +181,9 @@ func New(options Options) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := root.prepareUsersRoot(); err != nil {
+			return nil, fmt.Errorf("prepare per-account save directory: %w", err)
+		}
 		options.SaveRoot = string(root)
 	}
 	server := &Server{

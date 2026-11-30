@@ -196,9 +196,10 @@ host. [Session control](session.md#retention-and-control)
 | `POST /api/logout` | Revokes the current login and clears its cookie. |
 | `/games.json`, `/games/`, `/api/session`, `/api/saves/`, `/api/savepack`, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
 
-Account changes require HTTPS. When a browser sends an origin, its scheme,
-hostname and effective port must match the public HTTPS address. A local TLS
-proxy must preserve the port in the Host header for non-default ports.
+Account changes require HTTPS. The browser rejects redirects when submitting
+a password for login or registration. When a browser sends an origin, its
+scheme, hostname and effective port must match the public HTTPS address. A
+local TLS proxy must preserve the port in the Host header for non-default ports.
 
 Shared startup creates or opens `accounts.sqlite` in the installation data
 root. On macOS and Linux, the resolved path to `accounts.sqlite` can use up
@@ -211,11 +212,17 @@ With the default paths, each account starts with empty ordinary saves and
 quick slots under `savedata/<profile>/users/<user_id>/<platform>/`. A custom
 `-saves` supplies the KTF directory name within that account tree and its
 parent supplies the base. If that directory is itself named `users`, the
-private trees occupy the sibling `.wfeature-users`. The configured directory
-must have a parent for these sibling trees. Shared startup checks the resolved
-public web, archive and save directories for overlap and requires the database
-to be outside those trees. Personal save roots and the per-account save root
-must also be disjoint. Existing directories are compared by filesystem
+private trees occupy the sibling `.wfeature-users`. On Unix, shared startup
+creates the per-account root with mode `0700` and removes group and other
+permissions from an existing per-account root. Startup stops if the filesystem
+cannot enforce those permissions. The configured directory must have a parent
+for these sibling trees. Shared startup checks the resolved public web,
+archive and save directories for overlap and requires the database to be
+outside those trees. Keep the TLS private key (`key.pem` in `-tls`)
+outside the public web and save trees, including when a proxy terminates TLS.
+Startup checks both the key's resolved target and its renewal location.
+Personal save roots and the per-account save root must also be disjoint.
+Existing directories are compared by filesystem
 identity. For directories yet to be created, choose names distinct under
 case folding and Unicode normalization. A dangling link in a configured path
 stops startup before SQLite opens. Keep targets of manually linked owner

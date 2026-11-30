@@ -4,9 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/movingwoo/wfeature/internal/accounts"
@@ -75,6 +78,41 @@ func (paths savePaths) usersRoot() string {
 		users = ".wfeature-users"
 	}
 	return filepath.Join(filepath.Dir(base), users)
+}
+
+func (paths savePaths) prepareUsersRoot() error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	users := paths.usersRoot()
+	// The parent also holds personal saves and keeps their usual permissions.
+	if err := os.MkdirAll(filepath.Dir(users), 0755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(users, 0700); err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(users)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	info, err := dir.Stat(".")
+	if err != nil || info.Mode().Perm()&0077 == 0 {
+		return err
+	}
+	// Older servers created this directory with ordinary save permissions.
+	if err := dir.Chmod(".", info.Mode()&^0077); err != nil {
+		return err
+	}
+	info, err = dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("filesystem did not apply owner-only permissions to %q", users)
+	}
+	return nil
 }
 
 // saveResponse is the shape the page reads: every entry of one owner, keyed by

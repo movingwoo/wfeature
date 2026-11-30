@@ -142,6 +142,7 @@ test("login and registration send only credentials and start a fresh page after 
     const request = page.requests.at(-1);
     assert.equal(request.path, "/api/" + action);
     assert.equal(request.method, "POST");
+    assert.equal(request.redirect, "error");
     assert.deepEqual(JSON.parse(request.body), { id: "second", password: "new password" });
     assert.equal(page.nodes["account-password"].value, "");
     assert.equal(page.localStore.getItem(accountOwnerKey), playerB.id);

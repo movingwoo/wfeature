@@ -58,7 +58,7 @@ func resolvedLocation(name string) (string, error) {
 	return filepath.Join(parent, base), nil
 }
 
-func accountDatabasePath(root, webRoot, gameRoot, addedRoot, saveRoot string) (string, error) {
+func accountDatabasePath(root, webRoot, gameRoot, addedRoot, saveRoot, tlsRoot string) (string, error) {
 	database, err := resolvedLocation(filepath.Join(root, "accounts.sqlite"))
 	if err != nil {
 		return "", err
@@ -72,18 +72,29 @@ func accountDatabasePath(root, webRoot, gameRoot, addedRoot, saveRoot string) (s
 	if err != nil {
 		return "", err
 	}
+	// Renewal replaces key.pem in its directory, even when the previous key was a link.
+	keyPath := filepath.Join(tlsRoot, keyFile)
+	keyDirectory, err := resolvedLocation(filepath.Dir(keyPath))
+	if err != nil {
+		return "", err
+	}
+	keyTarget, err := resolvedLocation(keyPath)
+	if err != nil {
+		return "", err
+	}
 	// The two archive flags may designate the same library, and a custom
 	// KTF save directory may already be one of the platform roots.
 	type location struct{ kind, path string }
 	checked := []location{{"account store", database}}
 	for _, group := range []struct {
-		kind  string
-		paths []string
+		kind          string
+		paths         []string
+		servesKeyFile bool
 	}{
-		{"public web directory", []string{webRoot}},
-		{"game archive directory", []string{gameRoot, addedRoot}},
-		{"personal save directory", personal},
-		{"per-account save directory", []string{users}},
+		{"public web directory", []string{webRoot}, true},
+		{"game archive directory", []string{gameRoot, addedRoot}, false},
+		{"personal save directory", personal, true},
+		{"per-account save directory", []string{users}, true},
 	} {
 		previous := checked
 		for _, name := range group.paths {
@@ -93,6 +104,9 @@ func accountDatabasePath(root, webRoot, gameRoot, addedRoot, saveRoot string) (s
 			path, err := resolvedLocation(name)
 			if err != nil {
 				return "", err
+			}
+			if group.servesKeyFile && (containsPath(path, keyTarget) || containsPath(path, keyDirectory)) {
+				return "", fmt.Errorf("TLS private key %q overlaps %s %q", keyPath, group.kind, path)
 			}
 			for _, other := range previous {
 				if containsPath(other.path, path) || containsPath(path, other.path) {

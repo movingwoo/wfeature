@@ -168,6 +168,7 @@ export const initAccounts = ({ document, window, localStore, sessionStore, fetch
     const turn = invalidate();
     const options = { method: "POST" };
     if (action !== "logout") {
+      options.redirect = "error";
       options.headers = { "Content-Type": "application/json" };
       options.body = JSON.stringify({ id: loginID.value, password: password.value });
     }
