@@ -385,7 +385,15 @@ func (client *Client) Frame() ([]byte, int, int, uint32) {
 			client.Log(client.platformName()+" screen conversion failed", "error", err)
 		}
 	}
-	return append([]byte(nil), client.FrameRGBA...), client.FrameWidth, client.FrameHeight, client.FlushCount
+	return append([]byte(nil), client.displayedFrame()...), client.FrameWidth, client.FrameHeight, client.FlushCount
+}
+
+// displayedFrame is called under the run lock, after conversion of the LCD.
+func (client *Client) displayedFrame() []byte {
+	if client.Runtime != nil && client.Runtime.Hooks.DisplayFrame != nil {
+		return client.Runtime.Hooks.DisplayFrame(client.FrameRGBA, client.FrameWidth, client.FrameHeight)
+	}
+	return client.FrameRGBA
 }
 
 // FrameDigest fingerprints the current screen. A route waits on what the
@@ -410,7 +418,7 @@ func (client *Client) FrameDigest() uint64 {
 	// FNV-1a over the frame bytes.
 	const offset64, prime64 = uint64(14695981039346656037), uint64(1099511628211)
 	digest := offset64
-	for _, value := range client.FrameRGBA {
+	for _, value := range client.displayedFrame() {
 		digest = (digest ^ uint64(value)) * prime64
 	}
 	return digest

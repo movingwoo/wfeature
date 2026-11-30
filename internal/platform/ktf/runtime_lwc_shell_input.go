@@ -34,7 +34,10 @@ const (
 // This is the rule a Host edit has always been held to;
 // relaxedShellTextComponent is the one consulted after it.
 func (client *Client) shellTextComponent() *jvm.Object {
-	shell := client.runtime.runtimeObjects[runtimeLWCShownShellObject]
+	return client.directShellTextComponent(client.runtime.runtimeObjects[runtimeLWCShownShellObject])
+}
+
+func (client *Client) directShellTextComponent(shell *jvm.Object) *jvm.Object {
 	if !componentShown(shell) {
 		return nil
 	}
@@ -133,6 +136,9 @@ func (client *Client) relaxedShellTextComponent() *jvm.Object {
 	shell := client.runtime.shownShell()
 	if shell == nil {
 		return nil
+	}
+	if form, ok := client.runtime.textButtonForm(); ok {
+		return form.textField(client.runtime)
 	}
 	fields := client.shellTextFields(shell)
 	if len(fields) == 0 {

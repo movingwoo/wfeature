@@ -595,6 +595,42 @@
         "lgt.null_page_memory"
       ],
       "evidence": "docs/history/lgt.md#lgt-null-read-2026-11-21"
+    },
+    {
+      "id": "ktf-card-cached-text-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "e71aa784e89a16514b4084c76fd3690d9ce56cab759c50f3a6dbdcf307ed4101"
+      },
+      "fixes": [
+        "ktf.card_cached_text"
+      ],
+      "evidence": "docs/native-text-input.md#card-cached-fields"
+    },
+    {
+      "id": "ktf-card-cached-text-002",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "f6563b50af116bba0544579667b6e9fcdcc9e1d42dff3b0d38660d4b3d95d84f"
+      },
+      "fixes": [
+        "ktf.card_cached_text"
+      ],
+      "evidence": "docs/native-text-input.md#card-cached-fields"
+    },
+    {
+      "id": "ktf-character-picker-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "16947fec055fd35f4a5c8cfe2a649ff719b37141b924f5df0c5e603cb15ba29d"
+      },
+      "fixes": [
+        "ktf.character_picker"
+      ],
+      "evidence": "docs/history/ktf.md#five-cell-name-selector"
     }
   ]
 }

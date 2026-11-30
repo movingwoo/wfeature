@@ -46,6 +46,12 @@ const KTFDialFailureNotice = "ktf.dial_failure_notice"
 // from the guest, for a capture whose file lists saves it does not carry.
 const KTFWithheldPrivateFile = "ktf.withheld_private_file"
 
+// KTFCharacterPicker exposes a live five-cell name selector.
+const KTFCharacterPicker = "ktf.character_picker"
+
+// KTFCardCachedText binds a focused component to the string its card displays.
+const KTFCardCachedText = "ktf.card_cached_text"
+
 // KTFSaveFileTime accepts a recognized client's comparison of the file time
 // its save records with the file's time now, for a save a capture carries.
 const KTFSaveFileTime = "ktf.save_file_time"
@@ -159,6 +165,8 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWPackagedCertificate:  {"ktf", NativeModule},
+	KTFCardCachedText:           {"ktf", NativeModule},
+	KTFCharacterPicker:          {"ktf", NativeModule},
 	KTFDialFailureNotice:        {"ktf", NativeModule},
 	KTFNullPageMemory:           {"ktf", NativeModule},
 	KTFSaveFileTime:             {"ktf", NativeModule},

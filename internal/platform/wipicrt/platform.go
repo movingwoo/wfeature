@@ -82,6 +82,12 @@ type ClientHooks struct {
 // platform's runtime. A hook left nil does what a platform with no Java side
 // does, which is what the SKT Clet engine is.
 type RuntimeHooks struct {
+	// DisplayFrame may composite platform widgets on the LCD image. It must
+	// leave the supplied pixels intact for the next partial LCD flush.
+	DisplayFrame func(rgba []byte, width, height int) []byte
+	// UICTextRead identifies the text component whose bytes the program read.
+	// The platform knows whether the read belongs to the visible card's paint.
+	UICTextRead func(handle uint32)
 	// Supervisor answers every supervisor call the platform's guest code
 	// makes, the WIPI-C ones among them. It is required.
 	Supervisor armcore.SupervisorCallHandler

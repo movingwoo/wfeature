@@ -431,11 +431,12 @@ func TestSessionCheckpointKeepsTheGraphicsContextItWasTakenWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := decodeSessionCheckpoint(checkpoint.Runtime)
+	record, err := decodeSessionCheckpoint(checkpoint.Runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Version != sessionCheckpointVersion || saved.GraphicsContext != graphicsContextHandset {
+	saved := record.Session
+	if record.Version != 4 || saved.Version != sessionCheckpointVersion || saved.GraphicsContext != graphicsContextHandset {
 		t.Fatalf("a new session's record is version %d with layout %d", saved.Version, saved.GraphicsContext)
 	}
 	earlier, err := backend.EncodeCheckpointRecord(sessionCheckpointStateV2{Version: 2, TimerLimit: saved.TimerLimit,
@@ -479,6 +480,42 @@ func TestSessionCheckpointKeepsTheGraphicsContextItWasTakenWith(t *testing.T) {
 	}
 }
 
+func TestSessionCheckpointKeepsTheVisibleUICTextField(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{Runnable: true})
+	fixture.start(t)
+	source := checkpointFixtureSession(t, fixture, backend.NewDirectorySaveStore(t.TempDir()))
+	runtime := source.Client.runtime
+	runtime.displayCards = append(runtime.displayCards, newWidget(jvm.ObjectClass))
+	field := newUICField(t, runtime, 12)
+	paintUICFields(t, runtime, field)
+	edit, err := source.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(t.Context(), "sample"); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := source.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, checkpoint, source.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Discard()
+	restored, err := prepared.session.TextInput(t.Context())
+	if err != nil || restored.Text != "sample" || restored.MaxLength != 12 || restored.Append {
+		t.Fatalf("restored UIC text = %+v, %v", restored, err)
+	}
+	if err := restored.Commit(t.Context(), "next"); err != nil {
+		t.Fatal(err)
+	}
+	if got := uicCall(t, prepared.session.Client.runtime, 36, field); got != 4 {
+		t.Fatalf("restored widget contains %d bytes", got)
+	}
+}
+
 // The flush the Host holds and the title's repaint request since travel with
 // a record, so a session saved between a whole-screen flush and the repaint
 // presents that repaint after a load as it would have. A version 3 record
@@ -502,10 +539,11 @@ func TestSessionCheckpointCarriesTheWholeScreenFlush(t *testing.T) {
 	}
 	prepared.Discard()
 
-	saved, err := decodeSessionCheckpoint(checkpoint.Runtime)
+	record, err := decodeSessionCheckpoint(checkpoint.Runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
+	saved := record.Session
 	third, err := backend.EncodeCheckpointRecord(sessionCheckpointStateV3{Version: 3, TimerLimit: saved.TimerLimit,
 		DisableAuthentication: saved.DisableAuthentication, Client: saved.Client, Adapters: saved.Adapters, GraphicsContext: saved.GraphicsContext})
 	if err != nil {

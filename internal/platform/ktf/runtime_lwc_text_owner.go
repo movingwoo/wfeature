@@ -70,7 +70,11 @@ func (client *Client) lwcTextOwnership(field *jvm.Object, relaxed bool) ([]lwcTe
 		parent, attached := node.Fields[componentHostParentField]
 		visibility, shell := node.Fields[componentShellVisibilityRevisionField]
 		chain = append(chain, lwcTextAncestor{node, parent, node.Fields[componentParentRevisionField], node.Fields[componentChildrenRevisionField], visibility})
-		if shell || client.lwcShellClass(node.ClassName) {
+		// GFormComponent doubles as a container attached to another
+		// shell. Its children follow that shell until it is shown or
+		// hidden independently.
+		embedded := node.ClassName == runtimeGFormComponentClass && attached
+		if shell || !embedded && client.lwcShellClass(node.ClassName) {
 			return chain, componentShown(node) && (relaxed || client.runtime.runtimeObjects[runtimeLWCShownShellObject] == node)
 		}
 		if !attached {

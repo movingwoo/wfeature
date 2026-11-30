@@ -3,6 +3,7 @@ package ktf
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -495,5 +496,103 @@ func TestVendorReleaseErrorClearsKeyOwner(t *testing.T) {
 	}
 	if handled, err := runtime.dispatchKeyToVendorForm(wipicrt.KeyPressed, wipicrt.KeyFire); handled || err != nil {
 		t.Fatalf("next card press handled=%v error=%v", handled, err)
+	}
+}
+
+func TestNestedVendorFieldFollowsItsContainerLifetime(t *testing.T) {
+	client, rt := newTestRuntime(t)
+	s := &Session{Client: client}
+	form, group, field := newWidget(runtimeGMenubarFormClass), newWidget(runtimeGFormComponentClass), newWidget(runtimeGTextFieldClass)
+	addVendorFormChild(t, s, group, field)
+	addVendorFormChild(t, s, form, group)
+	callVendorFormMethod(t, rt, client.vm, form, "show")
+	edit, err := s.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeComponentRemoveComponent(rt, client.vm, []jvm.Value{jvm.ReferenceValue(group), jvm.ReferenceValue(field)}); err != nil {
+		t.Fatal(err)
+	}
+	addVendorFormChild(t, s, group, field)
+	if err := edit.Commit(t.Context(), "old"); !errors.Is(err, backend.ErrTextInputChanged) {
+		t.Fatalf("reattached field accepted stale edit: %v", err)
+	}
+	addVendorFormChild(t, s, group, newWidget(runtimeGTextFieldClass))
+	if _, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("ambiguous embedded fields offered: %v", err)
+	}
+}
+
+func TestVendorContainerEventListenerCanConsumeAKeyBeforeTheField(t *testing.T) {
+	client, rt := newTestRuntime(t)
+	s := &Session{Client: client}
+	form, group, field := newWidget(runtimeGMenubarFormClass), newWidget(runtimeGFormComponentClass), newWidget(runtimeGTextFieldClass)
+	addVendorFormChild(t, s, group, field)
+	addVendorFormChild(t, s, form, group)
+	callVendorFormMethod(t, rt, client.vm, form, "show")
+	listener, data := newWidget("test/FormListener"), newWidget("test/EventData")
+	consume := true
+	if err := client.vm.RegisterNative(listener.ClassName, "eventNotify", "(IIIILjava/lang/Object;)Z", func(_ *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		if args[0] != jvm.ReferenceValue(listener) || args[3] != jvm.IntValue('2') || args[5] != jvm.ReferenceValue(data) {
+			t.Fatalf("listener received %v", args)
+		}
+		return javaBooleanValue(consume), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeComponentSetEventListener(rt, client.vm, []jvm.Value{jvm.ReferenceValue(form), jvm.ReferenceValue(listener), jvm.ReferenceValue(data)}); err != nil {
+		t.Fatal(err)
+	}
+	process := findRuntimeMethod(t, runtimeContainerComponentClass, "processEvent", "(IIII)Z").implementation
+	for _, want := range []string{"", "a"} {
+		result, err := process(rt, client.vm, []jvm.Value{jvm.ReferenceValue(form), jvm.IntValue(componentKeyNotifyEvent), jvm.IntValue(KeyPressed), jvm.IntValue('2'), jvm.IntValue(0)})
+		if err != nil || result != jvm.IntValue(1) || componentText(field) != want {
+			t.Fatalf("consumed=%t, result=%v, text=%q, error=%v", consume, result, componentText(field), err)
+		}
+		consume = false
+	}
+}
+
+func TestVendorFormDispatchesGuestVisibilityAndOwnedKey(t *testing.T) {
+	client, rt := newTestRuntime(t)
+	form := newWidget("test/EditorForm")
+	if err := client.vm.RegisterAOTClass(jvm.AOTClassMetadata{Address: 0x1000, Name: form.ClassName, SuperName: runtimeGMenubarFormClass, Methods: []jvm.AOTMethodMetadata{
+		{Address: 0x1100, Body: 0x1201, Name: "showNotify", Descriptor: "(Z)V"}, {Address: 0x1140, Body: 0x1241, Name: "processEvent", Descriptor: "(IIII)Z"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	var visibility []int32
+	if err := client.vm.RegisterNative(form.ClassName, "showNotify", "(Z)V", func(_ *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		shown, _ := args[1].Int32()
+		visibility = append(visibility, shown)
+		return jvm.VoidValue(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var keys [][4]int32
+	if err := client.vm.RegisterNative(form.ClassName, "processEvent", "(IIII)Z", func(_ *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		var event [4]int32
+		for i := range event {
+			event[i], _ = args[i+1].Int32()
+		}
+		keys = append(keys, event)
+		if event[2] == wipicrt.KeyFire {
+			callVendorFormMethod(t, rt, client.vm, form, "hide")
+		}
+		return jvm.IntValue(1), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callVendorFormMethod(t, rt, client.vm, form, "show")
+	for _, key := range []int32{'2', wipicrt.KeyFire} {
+		for _, kind := range []int32{wipicrt.KeyPressed, wipicrt.KeyReleased} {
+			owned, err := rt.dispatchKeyToVendorForm(kind, key)
+			if err != nil || !owned {
+				t.Fatalf("key %d/%d ownership=%t error=%v", kind, key, owned, err)
+			}
+		}
+	}
+	if !slices.Equal(visibility, []int32{1, 0}) || !slices.Equal(keys, [][4]int32{{3, wipicrt.KeyPressed, '2', 0}, {3, wipicrt.KeyReleased, '2', 0}, {3, wipicrt.KeyPressed, wipicrt.KeyFire, 0}}) {
+		t.Fatalf("visibility %v, key events %v", visibility, keys)
 	}
 }

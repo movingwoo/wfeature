@@ -114,10 +114,6 @@ func runtimeGTextListenerClassDefinition() runtimeJavaClass {
 // the lwc classes already publish, plus the one call the vendor added — a child
 // with the rectangle it goes in, which the lwc form makes a title compute for
 // itself.
-//
-// **The rectangle is dropped.** Nothing here lays a container out or draws one,
-// so where a child was asked to go decides nothing; what a title reads back is
-// the order of its children, and that is what the shell already keeps.
 func runtimeGFormComponentClassDefinition() runtimeJavaClass {
 	const class = runtimeGFormComponentClass
 	return runtimeJavaClass{
@@ -133,13 +129,17 @@ func runtimeGFormComponentClassDefinition() runtimeJavaClass {
 	}
 }
 
-// runtimeGFormAddComponent adds the child and drops the rectangle, then answers
-// the index the shell's own add would have.
+// The toolkit takes the child's rectangle when adding it to the form.
 func runtimeGFormAddComponent(runtime *initializationRuntime, vm *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	if len(arguments) != 6 {
 		return jvm.VoidValue(), fmt.Errorf("GFormComponent.addComponent expected receiver, child and four bounds, got %d arguments", len(arguments))
 	}
-	return runtimeComponentAddComponent(runtime, vm, arguments[:2])
+	index, err := runtimeComponentAddComponent(runtime, vm, arguments[:2])
+	if err == nil {
+		child, _ := arguments[1].Reference()
+		setComponentBounds(child, arguments[2:])
+	}
+	return index, err
 }
 
 // runtimeChoiceTextClassDefinition is the toolkit's list-of-strings widget: a
@@ -147,11 +147,7 @@ func runtimeGFormAddComponent(runtime *initializationRuntime, vm *jvm.VM, argume
 // one in a form beside the lwc components, holds it in a field of its own, and
 // works it through the component calls the form already answers.
 //
-// **It holds its choices and its selection and draws neither.** Nothing here
-// puts a list in front of anyone, for the same reason the dialog above does not
-// draw: there is no toolkit surface to draw it on. What a title can do is ask
-// which entry is chosen, and the answer is the first one, which is what a list
-// nobody has moved through is showing.
+// A positioned form displays the selection and changes it with left and right.
 func runtimeChoiceTextClassDefinition() runtimeJavaClass {
 	const class = runtimeChoiceTextClass
 	return runtimeJavaClass{
@@ -160,6 +156,7 @@ func runtimeChoiceTextClassDefinition() runtimeJavaClass {
 		accessFlags: 0x0021,
 		methods: []runtimeJavaMethod{
 			{class: class, name: "<init>", descriptor: "([Ljava/lang/String;)V", accessFlags: 0x0001, implementation: runtimeChoiceTextConstructor},
+			{class: class, name: "getSelectedIndex", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeCardIntField(choiceTextSelectedField, 0)},
 		},
 	}
 }
@@ -219,25 +216,31 @@ func runtimeGFormConstructor(_ *initializationRuntime, _ *jvm.VM, arguments []jv
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
+	switch len(arguments) {
+	case 5: // x, y, width, height
+		setComponentBounds(receiver, arguments[1:5])
+	case 6, 7: // Display, x, y, width, height, optional flag
+		setComponentBounds(receiver, arguments[2:6])
+	}
 	receiver.Fields[componentShownField] = jvm.IntValue(0)
 	return jvm.VoidValue(), nil
 }
 
-// runtimeGFormShow exposes only the vendor lifecycle observed in a non-modal
-// settings editor: one shown form directly contains one listened GTextField.
-// That field also owns the keypad while the form is shown; see
-// dispatchKeyToVendorForm. A form with no such field, or more than one, owns
-// no keys, and its Host-editable target, if any, is the one the form's
-// contents give when the Host asks; see relaxedVendorTextInput.
+// A shown non-modal form can own its visibility and key handling, or install
+// an event listener on its text field. Both run in the guest.
 func runtimeGFormShow(runtime *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("GForm.show", arguments, 1)
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
+	shown := componentShown(receiver)
 	receiver.Fields[componentShownField] = jvm.IntValue(1)
 	runtimeComponentIncrementRevision(receiver, componentKFCVisibilityRevisionField)
 	runtime.runtimeObjects[runtimeKFCShownFormObject] = receiver
 	runtime.runtimeObjects[runtimeKFCActiveFieldObject] = runtime.uniqueVendorTextField(receiver)
+	if !shown && runtime.vendorFormOverrides(receiver, "showNotify", "(Z)V") {
+		return jvm.VoidValue(), runtime.invokeShowNotify(receiver, true)
+	}
 	return jvm.VoidValue(), nil
 }
 
@@ -246,10 +249,25 @@ func runtimeGFormHide(runtime *initializationRuntime, _ *jvm.VM, arguments []jvm
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
+	shown := componentShown(receiver)
 	receiver.Fields[componentShownField] = jvm.IntValue(0)
 	runtimeComponentIncrementRevision(receiver, componentKFCVisibilityRevisionField)
 	runtime.clearActiveVendorForm(receiver)
+	if shown && runtime.vendorFormOverrides(receiver, "showNotify", "(Z)V") {
+		return jvm.VoidValue(), runtime.invokeShowNotify(receiver, false)
+	}
 	return jvm.VoidValue(), nil
+}
+
+// Runtime-supplied platform methods have a native body. Only an override in
+// the application's class hierarchy gives a form its own event handling.
+func (runtime *initializationRuntime) vendorFormOverrides(form *jvm.Object, name, descriptor string) bool {
+	class, ok := runtime.client.vm.AOTClass(form.ClassName)
+	if !ok {
+		return false
+	}
+	method, found, err := runtime.client.vm.FindAOTMethod(class.Address, name, descriptor)
+	return err == nil && found && method.Body != 0 && method.NativeBody == 0
 }
 
 func (runtime *initializationRuntime) clearActiveVendorForm(form *jvm.Object) {
@@ -300,6 +318,70 @@ func (runtime *initializationRuntime) eachVendorTextField(form *jvm.Object, visi
 	}
 }
 
+// A vendor form may delegate its work area to one embedded GFormComponent.
+// Its sole field has a definite owner all the way to the shown outer form.
+func (runtime *initializationRuntime) nestedVendorTextField(form *jvm.Object) (*jvm.Object, []lwcTextAncestor) {
+	children := runtimeComponentChildren(form)
+	if len(children) != 1 || children[0] == nil || children[0].ClassName != runtimeGFormComponentClass {
+		return nil, nil
+	}
+	fields := runtimeComponentChildren(children[0])
+	if len(fields) != 1 || fields[0] == nil || fields[0].ClassName != runtimeGTextFieldClass {
+		return nil, nil
+	}
+	owners, visible := runtime.client.lwcTextOwnership(fields[0], true)
+	if !visible || len(owners) != 3 || owners[1].object != children[0] || owners[2].object != form {
+		return nil, nil
+	}
+	return fields[0], owners
+}
+
+// A form subclass handles its own commands and delegates the remaining
+// events to its container. A registered listener gets the first chance to
+// consume an event. The single embedded text field owns ordinary keypad edits.
+func runtimeContainerProcessEvent(rt *initializationRuntime, vm *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+	form, err := runtimeComponentReceiver("ContainerComponent.processEvent", args, 5)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	event, ok := runtimeComponentEventListenerState(form)
+	if ok && event.listener != nil {
+		result, err := vm.InvokeVirtual(event.listener, "eventNotify", "(IIIILjava/lang/Object;)Z",
+			args[1], args[2], args[3], args[4], jvm.ReferenceValue(event.data))
+		if err != nil {
+			return jvm.VoidValue(), err
+		}
+		consumed, err := result.Int32()
+		if err != nil || consumed != 0 {
+			return result, err
+		}
+	}
+	kind, err := args[1].Int32()
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if kind != componentKeyNotifyEvent || rt.runtimeObjects[runtimeKFCShownFormObject] != form || !componentShown(form) {
+		return jvm.IntValue(0), nil
+	}
+	field, _ := rt.nestedVendorTextField(form)
+	if field == nil {
+		return jvm.IntValue(0), nil
+	}
+	before := field.Fields[componentTextField]
+	result, err := runtimeTextComponentKeyNotify(rt, vm, []jvm.Value{jvm.ReferenceValue(field), args[2], args[3]})
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if field.Fields[componentTextField] != before {
+		runtimeComponentIncrementRevision(field, componentKFCTextRevisionField)
+		rt.RepaintPending = true
+		rt.PostRepaintEvent()
+	}
+	// The keypad helper returns zero when it consumed the key.
+	unhandled, err := result.Int32()
+	return javaBooleanValue(unhandled == 0), err
+}
+
 // relaxedVendorTextInput is the vendor rule a Host snapshot falls back on once
 // every route under its first rules found nothing. The field is read off the
 // shown form as it stands, not as it stood when it was shown: a title that
@@ -308,11 +390,8 @@ func (runtime *initializationRuntime) eachVendorTextField(form *jvm.Object, visi
 // and without that the form is ambiguous. A form whose fields have no listener
 // is typed into at its only field, and with more than one it is ambiguous.
 //
-// The keypad does not follow this: dispatchKeyToVendorForm still hands keys
-// only to the field the form was shown with. Moving them to a field found here
-// would take presses the card beneath the form is waiting for, in a lifecycle
-// nothing here has observed. A Host commit writes the value and sends no key,
-// so it has no such cost.
+// Key events follow the shown form's guest override or the listener it held
+// at show time. A Host commit updates the selected field directly.
 func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputState, bool) {
 	if runtime == nil {
 		return vendorTextInputState{}, false
@@ -330,6 +409,7 @@ func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputS
 		return true
 	})
 	var field *jvm.Object
+	var ownership []lwcTextAncestor
 	switch focus := runtime.runtimeObjects["lwc:focus"]; {
 	case len(listened) == 1:
 		field = listened[0]
@@ -337,6 +417,8 @@ func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputS
 		field = focus
 	case len(listened) == 0 && len(fields) == 1:
 		field = fields[0]
+	case len(fields) == 0:
+		field, ownership = runtime.nestedVendorTextField(form)
 	}
 	if field == nil {
 		return vendorTextInputState{}, false
@@ -352,55 +434,53 @@ func (runtime *initializationRuntime) relaxedVendorTextInput() (vendorTextInputS
 		childrenRevision:   form.Fields[componentChildrenRevisionField],
 		textRevision:       field.Fields[componentKFCTextRevisionField],
 		event:              event,
+		ownership:          ownership,
 	}, true
 }
 
-// dispatchKeyToVendorForm gives a shown non-modal vendor form ownership of the
-// keypad while its one listened field is active. The listener sees the WIPI
-// Component event tuple. Its boolean only decides whether normal component
-// handling follows; this bounded path deliberately has no legacy keypad IME,
-// so the event never falls through into the covered game card.
-//
-// A press remains owned through its release even when the guest's press
-// callback hides the form. Delivering that release to the card underneath can
-// reopen the editor or activate the settings row that the form covered.
+// The guest form processes keys itself when it overrides processEvent. A
+// platform-managed form delegates to the listened field selected at show.
+// Keep the matching release with the press across a hide or replacement.
 func (runtime *initializationRuntime) dispatchKeyToVendorForm(eventType, key int32) (bool, error) {
-	owner := runtime.kfcOwnedKeys[key]
+	previous := runtime.kfcOwnedKeys[key]
 	if eventType == wipicrt.KeyReleased {
 		delete(runtime.kfcOwnedKeys, key)
 	}
-	if eventType != wipicrt.KeyPressed && owner.form == nil {
+	if eventType != wipicrt.KeyPressed && previous.form == nil {
 		return false, nil
 	}
-	state, active := runtime.activeVendorTextInput()
-	sameOwner := active && state.form == owner.form && state.visibilityRevision == owner.visibilityRevision &&
-		state.field == owner.field && state.childrenRevision == owner.childrenRevision &&
-		sameRuntimeComponentEventState(state.event, owner.event)
-	if !active || eventType != wipicrt.KeyPressed && !sameOwner {
-		if owner.form == nil {
-			return false, nil
+	form := runtime.runtimeObjects[runtimeKFCShownFormObject]
+	if !componentShown(form) {
+		return previous.form != nil, nil
+	}
+	owner := kfcKeyOwner{form: form, visibilityRevision: form.Fields[componentKFCVisibilityRevisionField]}
+	if !runtime.vendorFormOverrides(form, "processEvent", "(IIII)Z") {
+		state, ok := runtime.activeVendorTextInput()
+		if !ok {
+			return previous.form != nil, nil
 		}
-		if eventType == wipicrt.KeyReleased {
-			delete(runtime.kfcOwnedKeys, key)
-		}
-		return true, nil
+		owner.field, owner.childrenRevision, owner.event = state.field, state.childrenRevision, state.event
 	}
 	if eventType == wipicrt.KeyPressed {
 		if runtime.kfcOwnedKeys == nil {
 			runtime.kfcOwnedKeys = make(map[int32]kfcKeyOwner)
 		}
-		runtime.kfcOwnedKeys[key] = kfcKeyOwner{
-			form: state.form, visibilityRevision: state.visibilityRevision,
-			field: state.field, childrenRevision: state.childrenRevision, event: state.event,
+		runtime.kfcOwnedKeys[key] = owner
+	} else if owner.form != previous.form || owner.visibilityRevision != previous.visibilityRevision ||
+		owner.field != previous.field || owner.childrenRevision != previous.childrenRevision || !sameRuntimeComponentEventState(owner.event, previous.event) {
+		return true, nil
+	}
+	if owner.field == nil {
+		_, err := runtime.client.vm.InvokeVirtual(form, "processEvent", "(IIII)Z", jvm.IntValue(componentKeyNotifyEvent), jvm.IntValue(eventType), jvm.IntValue(key), jvm.IntValue(0))
+		if err != nil {
+			return true, fmt.Errorf("dispatch KTF vendor form %s key: %w", form.ClassName, err)
 		}
+		return true, nil
 	}
-	_, err := runtime.client.vm.InvokeVirtual(state.event.listener, "eventNotify", "(IIIILjava/lang/Object;)Z",
-		jvm.IntValue(componentKeyNotifyEvent), jvm.IntValue(eventType), jvm.IntValue(key), jvm.IntValue(0), jvm.ReferenceValue(state.event.data))
+	_, err := runtime.client.vm.InvokeVirtual(owner.event.listener, "eventNotify", "(IIIILjava/lang/Object;)Z",
+		jvm.IntValue(componentKeyNotifyEvent), jvm.IntValue(eventType), jvm.IntValue(key), jvm.IntValue(0), jvm.ReferenceValue(owner.event.data))
 	if err != nil {
-		return true, fmt.Errorf("notify KTF vendor text field listener %s: %w", state.event.listener.ClassName, err)
-	}
-	if eventType == wipicrt.KeyReleased {
-		delete(runtime.kfcOwnedKeys, key)
+		return true, fmt.Errorf("notify KTF vendor text field listener %s: %w", owner.event.listener.ClassName, err)
 	}
 	return true, nil
 }

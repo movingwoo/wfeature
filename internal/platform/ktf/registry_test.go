@@ -18,6 +18,7 @@ func TestRegistryMatchesRevisionTables(t *testing.T) {
 	}
 	slices.Sort(certificates)
 	for fix, digests := range map[string][]string{
+		compatibility.KTFCardCachedText:          slices.Sorted(maps.Keys(cachedTextLayouts)),
 		compatibility.KTFDialFailureNotice:       slices.Sorted(maps.Keys(dialFailureRewrites)),
 		compatibility.KTFSaveSubscriberIdentity:  slices.Sorted(maps.Keys(subscriberSites)),
 		compatibility.KTFSaveSubscriberKey:       slices.Sorted(maps.Keys(saveKeyCode)),

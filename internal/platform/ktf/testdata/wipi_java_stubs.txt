@@ -93,8 +93,6 @@ org/kwis/msp/lwc/FormComponent <init> ()V noop
 org/kwis/msp/lwc/FormComponent layout ()V noop
 org/kwis/msp/lwc/LabelComponent <init> ()V noop
 org/kwis/msp/lwc/ButtonComponent <init> ()V noop
-org/kwis/msp/lwc/ShellComponent <init> ()V noop
-org/kwis/msp/lwc/ShellComponent <init> (IIII)V noop
 org/kwis/msp/lwc/ShellComponent layout ()V noop
 
 # The vendor toolkit's form as a component, built with no geometry: the three

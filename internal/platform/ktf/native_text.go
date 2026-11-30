@@ -3,6 +3,7 @@ package ktf
 import (
 	"encoding/binary"
 	"fmt"
+	"image"
 	"image/color"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -275,27 +276,24 @@ func (platform *NativePlatform) drawText(thread *armcore.Thread) (uint32, error)
 	for _, character := range text {
 		bitmap := face.Render(character)
 		if character != ' ' && character != '\t' {
-			for row := range bitmap.Rows {
-				for column := 0; column < bitmap.Width; column++ {
-					coverage := bitmap.Coverage(row, column)
-					if coverage == 0 {
-						continue
-					}
-					// y is the top of the line and the glyph sits on the
-					// face's baseline inside it.
-					atX := int(cursor) + column
-					atY := int(y) + face.Ascent - bitmap.Ascent + row
-					if atX < bounds.Min.X || atY < bounds.Min.Y || atX >= bounds.Max.X || atY >= bounds.Max.Y {
-						continue
-					}
-					frame.SetRGBA(atX, atY, nativeBlendInk(frame.RGBAAt(atX, atY), ink, coverage))
-				}
-			}
+			drawFrameGlyph(frame, bounds, int(cursor), int(y)+face.Ascent, bitmap, ink)
 		}
 		cursor += int32(bitmap.Advance)
 	}
 	platform.screen.draws++
 	return 1, nil
+}
+
+func drawFrameGlyph(frame *image.RGBA, bounds image.Rectangle, x, baseline int, bitmap glyph.Bitmap, ink color.RGBA) {
+	for row := range bitmap.Rows {
+		for col := 0; col < bitmap.Width; col++ {
+			atX, atY := x+col, baseline-bitmap.Ascent+row
+			coverage := bitmap.Coverage(row, col)
+			if coverage != 0 && image.Pt(atX, atY).In(bounds) {
+				frame.SetRGBA(atX, atY, nativeBlendInk(frame.RGBAAt(atX, atY), ink, coverage))
+			}
+		}
+	}
 }
 
 // readText reads the run the caller named. A count of -1 is a terminator,

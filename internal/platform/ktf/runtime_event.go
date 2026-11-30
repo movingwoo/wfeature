@@ -353,6 +353,7 @@ func (runtime *initializationRuntime) dispatchKeyToCards(eventType, key int32) e
 		// A press the player made can bring a field up; see
 		// cInputState.unreached.
 		runtime.CInput.Unreached = false
+		runtime.confirmWaitingInputMethod(key)
 		runtime.javaInput.touched, runtime.javaInput.keyTaken = false, false
 		defer func() {
 			if !runtime.javaInput.touched {
@@ -387,6 +388,9 @@ func (runtime *initializationRuntime) dispatchKeyToCards(eventType, key int32) e
 		return nil
 	}
 	if handled, err := runtime.dispatchKeyToVendorForm(eventType, key); err != nil || handled {
+		return err
+	}
+	if handled, err := runtime.dispatchTextFormKey(eventType, key); err != nil || handled {
 		return err
 	}
 	// A handler can pop, remove or push cards before it asks for the event to

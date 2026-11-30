@@ -36,14 +36,15 @@ func (runtime *Runtime) publishIntermediateFrame() error {
 			return err
 		}
 	}
-	if bytes.Equal(client.LastSample, client.FrameRGBA) {
+	displayed := client.displayedFrame()
+	if bytes.Equal(client.LastSample, displayed) {
 		return nil
 	}
-	owned := append([]byte(nil), client.FrameRGBA...)
+	owned := append([]byte(nil), displayed...)
 	if client.FrameSink.Offer(backend.FrameUpdate{RGBA: owned, Width: client.FrameWidth, Height: client.FrameHeight}) {
 		// The receiver owns its copy and may modify it. The comparison image
 		// belongs to the runtime, independently of both receiver and converter.
-		client.LastSample = append(client.LastSample[:0], client.FrameRGBA...)
+		client.LastSample = append(client.LastSample[:0], displayed...)
 	}
 	return nil
 }

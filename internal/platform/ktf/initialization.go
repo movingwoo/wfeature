@@ -219,6 +219,7 @@ type initializationRuntime struct {
 	// activation, so a later overlay cannot inherit an old C editor merely by
 	// requesting a fresh Host snapshot. See cInputCard.
 	cInputCardOwner *jvm.Object
+	uicText         uicTextPaint
 	// collecting guards the collector against being entered from inside itself.
 	// It releases guest memory, and a release is not an allocation, so this only
 	// ever fires if a future edit makes one. See collect.go.
