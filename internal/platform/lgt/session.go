@@ -715,6 +715,7 @@ func (session *Session) Close(ctx context.Context) error {
 	if session == nil || session.client == nil {
 		return nil
 	}
+	session.client.dateKeypad = nil
 	// A Java title is told first, with its threads where they are and its
 	// files still open: destroyApp is where it writes its last state, and may
 	// wait for a thread of its own to finish, so it runs before either is
@@ -735,6 +736,9 @@ func (session *Session) Close(ctx context.Context) error {
 	session.client.flushOpenFiles()
 	err := session.client.DestroyClet(ctx)
 	session.client.flushOpenFiles()
+	if keypad := session.client.compiledKeypad; keypad != nil {
+		keypad.clear()
+	}
 	if err != nil && !errors.Is(err, ErrGuestExited) {
 		return err
 	}

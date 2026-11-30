@@ -10,6 +10,7 @@ This consolidation adds no execution or acceptance evidence.
 ## Contents
 
 - [Implementation record through 2026-09-17](#implementation-the-lgt-platform)
+- [A native keypad that accepts an eight-digit date (2026-11-30)](#lgt-date-keypad)
 - [What an LGT title is](#implementation-what-an-lgt-title-is)
 - [Loading](#implementation-loading)
 - [A title draws past the surface it was given, so pixels live apart](#implementation-a-title-draws-past-the-surface-it-was-given-so-pixels-live-apart)
@@ -67,6 +68,31 @@ This consolidation adds no execution or acceptance evidence.
 - [A one-time authentication the title gives up after five failures — 2026-11-21](#lgt-authentication-allowance-2026-11-21)
 - [A weapon key that reads an empty equipment slot — 2026-11-21](#lgt-null-read-2026-11-21)
 - [Translucent overlays, save dates and CLI checkpoint recovery — 2026-11-26](#lgt-overlay-date-cli-2026-11-26)
+- [Card-owned names and a compiled keypad — 2026-11-30](#lgt-compiled-keypad)
+
+<a id="lgt-date-keypad"></a>
+
+## A native keypad that accepts an eight-digit date (2026-11-30)
+
+Two Clets draw a birth-date field, perform calendar checks on each digit and
+calculate a result on OK. The guest stores the year, month and day in three
+byte arrays, with the most significant digit at the highest index and
+`0xff` for an empty position. Watching ordinary keypad entry identified the
+stores at `0xa7d4` and `0x1cca6`. The two binaries use different globals
+and cursor widths. The `lgt.date_keypad` registry entries select the verified
+layout and key handler for each module.
+
+Host input is available while the guest dispatches keys to that date screen,
+with its result flag clear and the cursor in the edit. It reads the current
+digits and passes CLR and digits to the same guest handler used by handset
+keypresses. The player can replace a partial or complete date. OK remains the
+guest's own confirmation. A keypad press spends an outstanding Host edit.
+
+Both games accepted `19900228` from an empty save root, and `19880229`
+from a second process on the same root. The guest displayed the date,
+advanced to the result on OK and stopped offering the editor. Set
+`WFEATURE_LGT_DATE_ARCHIVES` to the two archive paths separated by the OS
+path-list separator to run `TestLocalCompiledDateInput`.
 
 <a id="implementation-the-lgt-platform"></a>
 
@@ -9346,3 +9372,58 @@ second launch completed all 17 input checkpoints in about 305 seconds on each
 build, with identical frames. The separate acceptance sweep covered 3,675
 archive-stage results. Three KTF input probes reached the same 90-second limit
 seen on the preceding builds.
+
+<a id="lgt-compiled-keypad"></a>
+
+## Card-owned names and a compiled keypad — 2026-11-30
+
+A Java title in archive `f2639ba8e868` focuses a parentless LWC TextBox and
+reads it on every paint of the name dialog. Confirming opens the story on the
+same Card. The game releases the field and paints an opaque full-screen
+background. The platform kept the focused object alive indefinitely and
+accepted changes to its old contents throughout the story.
+
+The Host now retires that edit when the card covers the whole surface and
+omits the field. Partial paints can leave a field visible. The collector
+follows guest references for title-drawn fields and continues to retain a
+shown Shell and its child graph. The real title accepted two Korean syllables,
+wrote them to its ordinary database and refused another edit on the first
+story frame. The route continued into its rhythm minigame.
+
+Archive `b7699c10dfd1` builds a profile with separate given-name and surname
+fields. Its runtime is a native Clet containing compiled Java classes. A
+physical 3, 7 and 9 produced D, P and W in its own UTF-16 StringBuffer.
+The Clet queried the handset's input modes but never routed a key to
+`MC_imHandleInput`. Its earlier Host dialog sent a carrier and reported that
+the field had changed.
+
+The keypad's draw routine polls the clock on both name rows. The clock
+caller's frame supplies the object reference and the ten-character limit
+checked by the append branch. The recognizer verifies the compiler's call
+sequence, the field's length check and the StringBuffer capacity and length
+operations. A presented frame publishes the observation. A key or a new
+frame can invalidate an open edit. The game keeps its original character
+buffer and allocation policy. An ordinary checkpoint already contains the
+buffer, and the next keypad paint establishes the active field on restore.
+
+On an empty save root, the Host replaced both names in Korean and the game
+accepted the club contract. Its ordinary profile held both UTF-16BE names
+at offsets 2 and 6. On Continue in a second process, `MC_fsRead` copied
+that 60-byte record into guest memory. The saved stadium and team roster
+opened. The date selector beside the names closed the Host editor. Set
+`WFEATURE_LGT_COMPILED_KEYPAD_ARCHIVE` to the archive path to run
+`TestLocalCompiledKeypadProfile`. It also checks a ten-character replacement,
+quick load on the given-name field, a stale edit after selecting surname and
+retirement on the date row.
+
+The inventory covered 154 distinct local archives containing an LGT module.
+Twenty-nine carried recognizable input API or class strings, including ten
+with Java LWC imports. First-launch navigation sampled all 29 and repeated
+the first-run setup exits with the saves they wrote. Two native revisions,
+`619d98bc8f64` and `b90d4f003201`, accepted Korean on both character name
+screens through their existing C input-method path. A third Clet,
+`134f7d239772`, accepted a Korean character name and advanced into the story.
+Only `b7699c10dfd1` contained the compiled keypad signature. Four additional
+call sites in that module share its input routine. Their screens and the
+response-dependent Java branch described in the text-input reference remain
+unverified.

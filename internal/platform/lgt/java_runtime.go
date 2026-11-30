@@ -161,14 +161,14 @@ type javaRuntime struct {
 	focusedWidget    uint32
 	widgetGeneration uint64
 	// paintTextReads collects the text components the card reads while it
-	// paints. paintedText is that set from the last paint that read any, and
-	// paintedTextCard the card that painted it: a field the title draws
-	// itself is read there, which is the evidence a Host edit offers such a
-	// field on. None of it is part of a checkpoint; the next paint fills it.
+	// paints. A card publishes its reads when it draws a field or replaces
+	// its whole surface. Partial animations can leave a field on screen.
+	// The next paint reestablishes these observations after a checkpoint.
 	// See javaTextInputTarget.
 	painting          bool
 	paintTextReads    []uint32
 	paintTextOverflow bool
+	paintReplaced     bool
 	paintedText       []uint32
 	paintedTextCard   uint32
 	// dates is the instant each java/util/Date stands for.

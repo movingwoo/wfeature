@@ -561,9 +561,10 @@ func javaFillRect(
 	client *Client, _ context.Context, _ *armcore.Thread, arguments []uint32,
 ) (uint32, error) {
 	return 0, client.javaDraw(arguments[0], func(context *graphicsContext, state *javaGraphics) error {
-		context.fill(
-			int(int32(arguments[1]))+state.translateX, int(int32(arguments[2]))+state.translateY,
-			int(int32(arguments[3])), int(int32(arguments[4])), state.color)
+		x, y := int(int32(arguments[1]))+state.translateX, int(int32(arguments[2]))+state.translateY
+		w, h := int(int32(arguments[3])), int(int32(arguments[4]))
+		context.fill(x, y, w, h, state.color)
+		client.javaRun.noteCardCover(arguments[0], context, x, y, w, h)
 		return nil
 	})
 }
@@ -763,8 +764,12 @@ func javaDrawImage(
 		left, top := javaAnchorOrigin(
 			int(int32(arguments[2])), int(int32(arguments[3])),
 			source.width, source.height, int(int32(arguments[4])))
+		left, top = left+state.translateX, top+state.translateY
+		if source.opaque == nil && !source.colorKeyed {
+			client.javaRun.noteCardCover(arguments[0], context, left, top, source.width, source.height)
+		}
 		return client.drawImage(context, []int32{
-			int32(left + state.translateX), int32(top + state.translateY),
+			int32(left), int32(top),
 			int32(source.width), int32(source.height), int32(source.handle), 0, 0})
 	})
 }

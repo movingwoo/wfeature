@@ -412,10 +412,12 @@ func (client *Client) markJavaPlatformRoots(mark func(uint32)) {
 	mark(runtime.card)
 	mark(runtime.screenGraphics)
 	mark(runtime.mainThread)
-	// The focused component can be handed to the Host as an editor, and a
-	// shown shell remains owned by the display even if guest code drops its
-	// local reference. Parent and child edges are followed below.
-	mark(runtime.focusedWidget)
+	// The display owns a shown shell and its children. A card owns the text
+	// fields it draws itself and can drop the last reference without telling
+	// the platform that focus changed.
+	if field := runtime.focusedWidget; !javaTextComponent(runtime.widgets[field]) || runtime.javaTextPlacement(field) != javaTextDrawnByTitle {
+		mark(field)
+	}
 	for object, widget := range runtime.widgets {
 		if widget != nil && widget.kind == javaWidgetShell && widget.shown {
 			mark(object)
@@ -663,6 +665,10 @@ func (client *Client) releaseJavaPayloads(dead []uint32, stats *CollectionStats)
 		delete(runtime.dates, object)
 		delete(runtime.databases, object)
 		delete(runtime.widgets, object)
+		if runtime.focusedWidget == object {
+			runtime.focusedWidget = 0
+			runtime.widgetGeneration++
+		}
 	}
 	runtime.forgetTextReads(dead)
 	for _, handle := range surfaces {

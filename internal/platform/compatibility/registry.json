@@ -573,6 +573,30 @@
       "evidence": "docs/history/lgt.md#lgt-authentication-allowance-2026-11-21"
     },
     {
+      "id": "lgt-date-keypad-001",
+      "platform": "lgt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "1315151d360b66cbd6a8c303b2d35e3fba6b763b98e08f5fb32c96c48baae8f0"
+      },
+      "fixes": [
+        "lgt.date_keypad"
+      ],
+      "evidence": "docs/history/lgt.md#lgt-date-keypad"
+    },
+    {
+      "id": "lgt-date-keypad-002",
+      "platform": "lgt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "5a0fc974f21b927e1ed9a8fd3172c5f94c7a8363e59d84642441c3b1bcb74833"
+      },
+      "fixes": [
+        "lgt.date_keypad"
+      ],
+      "evidence": "docs/history/lgt.md#lgt-date-keypad"
+    },
+    {
       "id": "lgt-null-page-001",
       "platform": "lgt",
       "match": {

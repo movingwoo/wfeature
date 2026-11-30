@@ -30,6 +30,14 @@ func (session *Session) TextInput(ctx context.Context) (*backend.TextInput, erro
 		return nil, err
 	}
 	if session.client.javaRun == nil {
+		if k := session.client.compiledKeypad; k != nil && k.active.buffer != 0 {
+			return k.editor(session)
+		}
+		if k := session.client.dateKeypad; k != nil {
+			if field := k.editor(session); field != nil {
+				return field, nil
+			}
+		}
 		edit := session.cTextInput()
 		if edit == nil {
 			return nil, backend.ErrNoTextInput
@@ -113,6 +121,9 @@ const maxCTextInputLength = 64
 func (session *Session) cTextInput() *backend.TextInput {
 	client := session.client
 	state := &client.cTextInput
+	if client.compiledKeypad != nil && state.calls == 0 {
+		return nil
+	}
 	if !state.used || state.unreached || client.clet.HandleEvent == 0 {
 		return nil
 	}
@@ -281,16 +292,19 @@ func validateCTextInput(text string) ([]byte, error) {
 // where the player is, and the question goes on.
 func (client *Client) javaTextInputTarget() uint32 {
 	runtime := client.javaRun
+	drawn := runtime.paintedTextCard != 0 && runtime.paintedTextCard == runtime.card
 	if focused := runtime.focusedWidget; focused != 0 {
 		state := runtime.widgets[focused]
-		if client.javaTextInputAvailable(focused, state) {
-			return focused
-		}
-		if javaTextComponent(state) && client.javaTextPlacement(focused) != javaTextUnplaced {
+		place := runtime.javaTextPlacement(focused)
+		visible := place == javaTextUnderShownShell || place == javaTextDrawnByTitle &&
+			(runtime.paintedTextCard == 0 || drawn && slices.Contains(runtime.paintedText, focused))
+		if visible && javaTextComponent(state) {
+			if client.javaTextInputAvailable(focused, state) {
+				return focused
+			}
 			return 0
 		}
 	}
-	drawn := runtime.paintedTextCard != 0 && runtime.paintedTextCard == runtime.card
 	// Level 0 is under a shown shell and level 1 drawn by the title: one
 	// candidate of each, and how many each level had.
 	var candidate [2]uint32
@@ -300,7 +314,7 @@ func (client *Client) javaTextInputTarget() uint32 {
 			continue
 		}
 		level := 1
-		if client.javaTextPlacement(object) == javaTextUnderShownShell {
+		if runtime.javaTextPlacement(object) == javaTextUnderShownShell {
 			level = 0
 		} else if !drawn || !slices.Contains(runtime.paintedText, object) {
 			continue
@@ -331,8 +345,7 @@ const (
 	javaTextDrawnByTitle
 )
 
-func (client *Client) javaTextPlacement(object uint32) javaTextPlace {
-	runtime := client.javaRuntimeState()
+func (runtime *javaRuntime) javaTextPlacement(object uint32) javaTextPlace {
 	seen := map[uint32]bool{}
 	for depth := 0; object != 0 && depth < maxWidgetDepth; depth++ {
 		if seen[object] {
@@ -365,22 +378,35 @@ const maxPaintTextReads = 16
 // beginTextReads starts collecting the text components a card paint reads.
 func (runtime *javaRuntime) beginTextReads() {
 	runtime.painting = true
-	runtime.paintTextReads, runtime.paintTextOverflow = nil, false
+	runtime.paintTextReads, runtime.paintTextOverflow, runtime.paintReplaced = nil, false, false
 }
 
-// endTextReads publishes what a paint of card read once it returned. A paint
-// that failed says nothing, and neither does one that read no text: a frame
-// that does not draw a field is no evidence the frame before did not. A paint
-// that read more than a name screen does empties the set.
+// A complete opaque replacement removes the old field from the screen.
+// Partial paints leave the previous observation valid until a new one.
 func (runtime *javaRuntime) endTextReads(card uint32, painted bool) {
-	switch {
-	case painted && runtime.paintTextOverflow:
-		runtime.paintedText, runtime.paintedTextCard = nil, 0
-	case painted && len(runtime.paintTextReads) > 0:
+	if painted && (runtime.paintReplaced || runtime.paintTextOverflow || len(runtime.paintTextReads) != 0) {
+		if runtime.paintTextOverflow {
+			runtime.paintTextReads = nil
+		}
+		for _, old := range runtime.paintedText {
+			if !slices.Contains(runtime.paintTextReads, old) && runtime.javaTextPlacement(old) == javaTextDrawnByTitle {
+				runtime.widgets[old].revision++
+			}
+		}
 		runtime.paintedText, runtime.paintedTextCard = runtime.paintTextReads, card
 	}
 	runtime.painting = false
 	runtime.paintTextReads, runtime.paintTextOverflow = nil, false
+}
+
+func (runtime *javaRuntime) noteCardCover(graphics uint32, draw *graphicsContext, x, y, width, height int) {
+	if !runtime.painting || graphics != runtime.screenGraphics || runtime.paintReplaced || draw.xor ||
+		len(runtime.paintedText) == 0 && runtime.focusedWidget == 0 {
+		return
+	}
+	w, h := int64(draw.target.width), int64(draw.target.height)
+	runtime.paintReplaced = x <= 0 && y <= 0 && int64(x)+int64(width) >= w && int64(y)+int64(height) >= h &&
+		draw.clipX <= 0 && draw.clipY <= 0 && int64(draw.clipX)+int64(draw.clipWidth) >= w && int64(draw.clipY)+int64(draw.clipHeight) >= h
 }
 
 // noteTextRead records a text component read while the card paints.
@@ -414,7 +440,7 @@ func javaTextComponent(state *javaWidget) bool {
 // safely from a Host commit, so such a field is refused instead of updated
 // without the callback the guest requested.
 func (client *Client) javaTextInputAvailable(target uint32, state *javaWidget) bool {
-	if !javaTextComponent(state) || client.javaTextPlacement(target) == javaTextUnplaced {
+	if !javaTextComponent(state) || client.javaRun.javaTextPlacement(target) == javaTextUnplaced {
 		return false
 	}
 	if state.inputHandler == 0 {

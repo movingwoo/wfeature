@@ -114,6 +114,9 @@ const LGTWideGraphicsContext = "lgt.wide_graphics_context"
 // LGTRecordTableTerminator ends a recognized record table its search runs off.
 const LGTRecordTableTerminator = "lgt.record_table_terminator"
 
+// LGTDateKeypad exposes a native date controller through its own key handler.
+const LGTDateKeypad = "lgt.date_keypad"
+
 // LGTDataServiceLock answers a recognized module that its handset has wireless
 // internet locked, for a title that leaves its own notice for that answer and
 // has no way out of a dial that fails.
@@ -183,6 +186,7 @@ var fixScopes = map[string]fixScope{
 	LGTNullPageMemory:           {"lgt", NativeModule},
 	LGTPackagedCertificate:      {"lgt", NativeModule},
 	LGTRecordTableTerminator:    {"lgt", NativeModule},
+	LGTDateKeypad:               {"lgt", NativeModule},
 	LGTSaveSubscriberIdentity:   {"lgt", NativeModule},
 	LGTScreenStripConstant:      {"lgt", NativeModule},
 	LGTVisibleFramebufferOrigin: {"lgt", NativeModule},

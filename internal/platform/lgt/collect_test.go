@@ -234,6 +234,34 @@ func TestJavaCollectorKeepsTheFocusedShownTextWidgetGraph(t *testing.T) {
 	}
 }
 
+func TestJavaCollectorReleasesTitleDrawnFocusWhenTheGameDropsIt(t *testing.T) {
+	client := fixtureClient(t)
+	runtime := client.javaRuntimeState()
+	field := newCollectableObject(t, client, "org/kwis/msp/lwc/TextBoxComponent")
+	*client.javaWidgetState(field) = javaWidget{kind: javaWidgetTextBox, focused: true}
+	runtime.focusedWidget = field
+	root, err := client.allocate(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.writeWord(root, field); err != nil {
+		t.Fatal(err)
+	}
+	collect(t, client)
+	collect(t, client)
+	if !tracked(client, field) {
+		t.Fatal("the guest still holds its field")
+	}
+	if err := client.writeWord(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	collect(t, client)
+	collect(t, client)
+	if tracked(client, field) || runtime.focusedWidget != 0 {
+		t.Fatalf("released field tracked=%v focus=%#x", tracked(client, field), runtime.focusedWidget)
+	}
+}
+
 // The third: a wrapper stands for another object's sink, and a stream for the
 // File it was opened on. Neither relationship is a word in guest memory.
 func TestJavaCollectorFollowsWrapperAndFileBindings(t *testing.T) {

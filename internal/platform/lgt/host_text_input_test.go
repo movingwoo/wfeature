@@ -402,6 +402,49 @@ func TestTextInputOffersAFieldInNoShellOnlyWhenThePaintReadsIt(t *testing.T) {
 	_ = helper
 }
 
+func TestTextInputRetiresTitleDrawnFocusWhenTheCardReplacesTheScreen(t *testing.T) {
+	session, shell, _ := focusedJavaTextFixture(t, javaWidgetTextField, javaTextConstraintAny, "")
+	client := session.client
+	runtime := client.javaRun
+	if _, err := javaComponentShow(false)(client, t.Context(), client.thread, []uint32{shell}); err != nil {
+		t.Fatal(err)
+	}
+	field := newJavaTextField(t, client, "name")
+	if _, err := javaComponentSetFocus(client, t.Context(), client.thread, []uint32{field}); err != nil {
+		t.Fatal(err)
+	}
+	paintJavaTextReads(t, client, field)
+	frame, err := client.javaScreenGraphics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paint := func(width, height int) {
+		t.Helper()
+		runtime.beginTextReads()
+		if _, err := javaFillRect(client, t.Context(), client.thread,
+			[]uint32{frame.graphics, 0, 0, uint32(width), uint32(height)}); err != nil {
+			t.Fatal(err)
+		}
+		runtime.endTextReads(runtime.card, true)
+	}
+	paint(1, 1)
+	edit, err := session.TextInput(t.Context())
+	if err != nil || edit.Text != "name" {
+		t.Fatalf("editor after a partial paint = %+v, %v", edit, err)
+	}
+	paint(client.screen.width, client.screen.height)
+	if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("editor after its screen was replaced = %v", err)
+	}
+	paintJavaTextReads(t, client, field)
+	if err := edit.Commit(t.Context(), "stale"); !errors.Is(err, backend.ErrTextInputChanged) {
+		t.Fatalf("old edit after the same field reopened = %v", err)
+	}
+	if reopened, err := session.TextInput(t.Context()); err != nil || reopened.Text != "name" {
+		t.Fatalf("reopened editor = %+v, %v", reopened, err)
+	}
+}
+
 // A focused field on the screen that cannot take a Host edit keeps the edit
 // from any field beside it; a focus left behind a hidden shell does not.
 func TestTextInputDoesNotPassAFocusedFieldOverForAnother(t *testing.T) {

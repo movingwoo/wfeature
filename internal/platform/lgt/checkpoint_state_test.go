@@ -864,7 +864,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			// and its commit.
 			"restoredStorage": boundary,
 			"traceLive":       host, "traceOut": host, "tmStorage": recorded, "cRandom": recorded, "strtokScan": recorded,
-			"inputMode": recorded, "inputModeTableAddress": recorded, "cTextInput": recorded,
+			"inputMode": recorded, "inputModeTableAddress": recorded, "cTextInput": recorded, "compiledKeypad": rebuilt, "dateKeypad": rebuilt,
 			"javaApplication": recorded, "javaClasses": diagnostic, "javaLink": recorded, "javaRun": recorded,
 			"javaMediaEvents": recorded,
 			"javaTry":         boundary, "javaTryBuffers": recorded, "javaCallDepth": boundary, "javaVirtualNesting": boundary,
@@ -892,7 +892,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"databaseModified": rebuilt,
 			// A checkpoint is never taken inside a paint, and the text the
 			// last paint read is read again by the next one.
-			"painting": boundary, "paintTextReads": boundary, "paintTextOverflow": boundary,
+			"painting": boundary, "paintTextReads": boundary, "paintTextOverflow": boundary, "paintReplaced": boundary,
 			"paintedText": rebuilt, "paintedTextCard": rebuilt,
 			// In the screen record (checkpoint_java_screen.go).
 			"fontRequest": recorded, "cardBounds": recorded, "cardSurface": recorded, "cardSurfaceOwner": recorded,
