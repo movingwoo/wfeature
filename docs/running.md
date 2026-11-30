@@ -180,7 +180,7 @@ Logging out or reaching that login's expiry disconnects its sockets. A server
 using the same database checks the login before each game command and polls
 idle sockets every five seconds. Another device signed in to the same account
 can resume the game. Each account has one
-game slot. A parked game keeps its ordinary saves claimed for 30 minutes, then
+game slot. A parked game keeps its ordinary saves claimed for 5 minutes, then
 closes even if the server receives no requests. Shared hosting serves the
 operator's archives in the library root and its immediate groups read-only.
 For shared hosting, use relative symlinks for groups and archives. Every link

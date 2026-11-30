@@ -55,7 +55,10 @@ file, a raw ARM module and the title's resource files. Its signature chain
 identifies it as a BREW module, so BREW, not WIPI, is the specification to
 consult ([history](history/ktf.md#implementation-it-is-not-wipi-at-all-this-package-is-brew)).
 It has its own loader and platform interfaces inside the same package, and its
-saves belong to the decimal ClassID from the information file. One local
+saves belong to the decimal ClassID from the information file. When no frame,
+timer, sound poll or deliverable event is pending, the host waits 16 ms between
+ticks. A key wakes the host as soon as it arrives. Posted events and overdue
+frames request an immediate tick. One local
 native archive still stops on its loading screen: it blits from a surface its
 start-up filled and that nothing later writes
 ([watch evidence](history/ktf.md#implementation-what-writes-this-for-a-title-nothing-is-unanswered-for)).

@@ -153,13 +153,17 @@ func (platform *NativePlatform) postEvent(thread *armcore.Thread) (uint32, error
 	return 1, nil
 }
 
+func (platform *NativePlatform) hasDeliverableEvents() bool {
+	return platform.application != 0 && len(platform.posted) > 0
+}
+
 // deliverPosted hands the title back what it posted to itself, in order.
 //
 // The queue is taken whole before anything is delivered: a handler that posts
 // while it is being run is asking to be run again, and running it inside this
 // loop would be a frame that never ends rather than a title that carries on.
 func (platform *NativePlatform) deliverPosted(ctx context.Context) error {
-	if len(platform.posted) == 0 || platform.application == 0 {
+	if !platform.hasDeliverableEvents() {
 		return nil
 	}
 	queued := platform.posted
@@ -429,7 +433,7 @@ func (platform *NativePlatform) Tick(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if platform.frame == nil || platform.frame.function == 0 {
-		return heard || ended || len(platform.posted) > 0, nil
+		return heard || ended || platform.hasDeliverableEvents(), nil
 	}
 	// The schedule is read after those two and not before: both run the
 	// title's own listeners, and a listener that re-arms replaces the schedule
@@ -506,9 +510,13 @@ func (platform *NativePlatform) NextFrame() (time.Time, bool) {
 // is what is left of the interval the title asked for, and never negative: a
 // frame that is already due is what a tick is for.
 func (platform *NativePlatform) UntilNextFrame() time.Duration {
+	if platform.hasDeliverableEvents() {
+		return 0
+	}
 	due, ok := platform.NextFrame()
 	if !ok {
-		return 0
+		// Host input wakes the wait. An empty schedule needs no immediate tick.
+		return 16 * time.Millisecond
 	}
 	if wait := due.Sub(platform.clock.Now()); wait > 0 {
 		return platform.pace.SourceDuration(wait)

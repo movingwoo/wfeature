@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,6 +169,63 @@ func TestCanceledThreadCheckpointReleasesAlreadyParkedWorkers(t *testing.T) {
 		t.Fatal("canceled barrier still owns the VM")
 	}
 	waitCheckpointCount(t, vm, spinner, checkpointTicks(t, vm, spinner))
+}
+
+func TestSuspendedThreadsSurviveCanceledAndReleasedCheckpoints(t *testing.T) {
+	blocked, unblock := make(chan struct{}), make(chan struct{})
+	releaseNative := sync.OnceFunc(func() { close(unblock) })
+	defer releaseNative()
+	vm := newThreadCheckpointVM(t, func(_ *Invocation, args []Value) (Value, error) {
+		thread, _ := args[0].Reference()
+		delay, _ := thread.Fields["ThreadCheckpointProbe.delay:J"].Int64()
+		if delay == 1 {
+			close(blocked)
+			<-unblock
+		}
+		return VoidValue(), nil
+	})
+	spinner := startCheckpointThread(t, vm, -1)
+	native := startCheckpointThread(t, vm, 1)
+	select {
+	case <-blocked:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not enter native call")
+	}
+	waitCheckpointCount(t, vm, spinner, 0)
+	resume := vm.SuspendThreads(0)
+	defer resume()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := vm.PauseThreads(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("checkpoint inside blocked native call: %v", err)
+	}
+	if vm.checkpointPause.Load() == nil {
+		t.Fatal("canceled checkpoint released the Host suspension")
+	}
+	releaseNative()
+	late := startCheckpointThread(t, vm, -1)
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	snapshot, err := vm.PauseThreads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.calls) != 3 {
+		t.Errorf("checkpoint captured %d workers, want 3", len(snapshot.calls))
+	}
+	before := checkpointTicks(t, vm, spinner)
+	snapshot.Resume()
+	if _, err := snapshot.CaptureState(nil, HeapCodec{}); err == nil {
+		t.Fatal("released checkpoint could still capture the suspended VM")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := checkpointTicks(t, vm, spinner); got != before || checkpointTicks(t, vm, native) != 0 || checkpointTicks(t, vm, late) != 0 {
+		t.Fatalf("worker advanced while suspended: spinner %d -> %d, native %d, new %d", before, got, checkpointTicks(t, vm, native), checkpointTicks(t, vm, late))
+	}
+	resume()
+	waitCheckpointCount(t, vm, spinner, before)
+	waitCheckpointCount(t, vm, native, 0)
+	waitCheckpointCount(t, vm, late, 0)
 }
 
 func TestThreadCheckpointRestoresHeapSleepAndNestedMonitors(t *testing.T) {

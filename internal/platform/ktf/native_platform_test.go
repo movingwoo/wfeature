@@ -663,6 +663,34 @@ func TestNativeTimedServiceReportsItsEnd(t *testing.T) {
 	}
 }
 
+func TestNativeWaitWithNoDeadlineOrPostedEvents(t *testing.T) {
+	clock := wipicrt.NewManualClock(time.Time{})
+	platform := newTestNativePlatformOn(t, nil, clock)
+	if wait := platform.UntilNextFrame(); wait != 16*time.Millisecond {
+		t.Fatalf("empty queue wait = %v, want 16ms", wait)
+	}
+	platform.posted = []nativePostedEvent{{}}
+	if ran, err := platform.Tick(t.Context()); err != nil || ran || platform.UntilNextFrame() != 16*time.Millisecond {
+		t.Fatalf("queued event before application creation: ran %t, wait %v, error %v", ran, platform.UntilNextFrame(), err)
+	}
+	platform.application = nativeRecordingApplication(t, platform)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("posted event wait = %v, want immediate delivery", wait)
+	}
+	nativeCall(t, platform.schedule, 0, 7, 0x1000, 0)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("posted event behind a future frame waited %v", wait)
+	}
+	platform.posted = nil
+	if wait := platform.UntilNextFrame(); wait != 7*time.Millisecond {
+		t.Fatalf("scheduled frame wait = %v, want 7ms", wait)
+	}
+	clock.Advance(8 * time.Millisecond)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("overdue frame waited %v", wait)
+	}
+}
+
 // TestNativeSpeedMovesTheTitlesOwnClock covers the setting a Host offers a
 // person. The title paces itself by reading the clock, so what a multiplier
 // has to change is that clock — and what a Host waits between callbacks has to

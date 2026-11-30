@@ -26,7 +26,7 @@ picker.
 
 On a shared server the page checks the login before opening the picker or
 reconnecting. The account can resume its parked game on any signed-in device
-for 30 minutes. Account changes clear the displayed game, picker and resume
+for 5 minutes. Account changes clear the displayed game, picker and resume
 token. [Shared hosting](../docs/running.md#shared-hosting)
 
 The `account.*` entries in `text.properties` supply the signup hint and each
