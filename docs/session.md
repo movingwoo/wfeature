@@ -85,6 +85,11 @@ seconds ends the connection. Each pass of the session loop starts guest rounds
 for up to 32 ms (`tickBudget`) before it reads input again; a round already
 running is not cut short.
 
+The server inspects the selected archive once per start and uses that metadata
+to claim its save directory, start the runtime or restore its quick save. The
+prepared archive belongs to the current request. Restoration also checks the
+checkpoint identity against the archive bytes.
+
 ## Retention and control
 
 The personal server retains up to four active and parked games together. A game can

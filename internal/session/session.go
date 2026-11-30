@@ -83,6 +83,24 @@ type Summary struct {
 	Clet bool `json:"-"`
 }
 
+// PreparedArchive ties the Host's save-owner decision to the bytes it will
+// launch. It borrows those bytes; the caller must keep them unchanged.
+type PreparedArchive struct {
+	data    []byte
+	summary Summary
+}
+
+// PrepareArchive inspects a game for admission before starting or restoring it.
+func PrepareArchive(data []byte) (PreparedArchive, error) {
+	summary, err := Inspect(data)
+	if err != nil {
+		return PreparedArchive{}, err
+	}
+	return PreparedArchive{data: data, summary: summary}, nil
+}
+
+func (a PreparedArchive) Summary() Summary { return a.summary }
+
 // Inspect reads an archive far enough to name the game and the directory its
 // saves belong in. A broken archive still reports its platform: "this is a KTF
 // archive and it is damaged" is a different problem from "I cannot tell what
@@ -100,6 +118,10 @@ func Inspect(archive []byte) (Summary, error) {
 		}
 		return Summary{}, err
 	}
+	return inspectPlatform(archive, platform)
+}
+
+func inspectPlatform(archive []byte, platform detect.Platform) (Summary, error) {
 	summary := Summary{Platform: string(platform), ScreenWidth: DefaultWidth, ScreenHeight: DefaultHeight}
 	switch platform {
 	case detect.KTF:
@@ -318,26 +340,28 @@ type Session struct {
 // it had already started. That is a bounded loss per refused archive, against
 // a process that used to end.
 func Start(ctx context.Context, archive []byte, options Options) (*Session, error) {
-	started, err := func() (started *Session, err error) {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				started, err = nil, backend.GuestPanic(options.Logger, "session start", recovered)
-			}
-		}()
-		return start(ctx, archive, options)
-	}()
-	return started, err
+	return (PreparedArchive{data: archive}).Start(ctx, options)
 }
 
-func start(ctx context.Context, archive []byte, options Options) (*Session, error) {
-	platform, err := detect.Archive(archive)
-	if err != nil {
-		return nil, err
+// Start launches the archive whose metadata the Host used for admission.
+func (a PreparedArchive) Start(ctx context.Context, options Options) (started *Session, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			started, err = nil, backend.GuestPanic(options.Logger, "session start", recovered)
+		}
+	}()
+	if a.summary.Platform == "" {
+		platform, err := detect.Archive(a.data)
+		if err != nil {
+			return nil, err
+		}
+		a.summary, err = inspectPlatform(a.data, platform)
+		if err != nil {
+			return nil, err
+		}
 	}
-	summary, err := Inspect(archive)
-	if err != nil {
-		return nil, err
-	}
+	archive, summary := a.data, a.summary
+	platform := detect.Platform(summary.Platform)
 	// The repeat clock takes the speed the same way SetSpeed gives it to it: a
 	// session started at a multiplier is a guest already running at that pace.
 	options.Speed = backend.ClampSpeed(options.Speed)
