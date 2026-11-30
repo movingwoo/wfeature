@@ -85,7 +85,7 @@ func TestTextInputStaleCommitCannotBecomeCurrentAgain(t *testing.T) {
 	runner.textInput = &backend.TextInput{Commit: func(context.Context, string) error {
 		calls++
 		if calls == 1 {
-			return backend.ErrTextInputChanged
+			return fmt.Errorf("%w: component getter failed", backend.ErrTextInputChanged)
 		}
 		return nil
 	}}

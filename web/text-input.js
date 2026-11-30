@@ -1,6 +1,10 @@
 // The OS owns composition. Only an explicit submission sends complete text.
 import { phrase } from "./text.js";
 
+// The same UTF-8 limit is enforced by backend.ValidateTextInput.
+const maxTextBytes = 64 * 1024;
+const encoder = new TextEncoder();
+
 export const createTextInputDialog = ({ document, getSession, releaseInput }) => {
   const node = name => document.getElementById(`text-input-${name}`);
   const dialog = node("dialog"), status = node("status"), single = node("value"), multi = node("multiline");
@@ -69,15 +73,20 @@ export const createTextInputDialog = ({ document, getSession, releaseInput }) =>
       if (current === generation) showError(error);
     }
   };
-  apply.addEventListener("click", async () => {
+  const submit = async () => {
     if (edit == null || busy || composing || field.readOnly) return;
+    const value = field.value;
+    if (value.length > maxTextBytes || encoder.encode(value).length > maxTextBytes) {
+      showStatus("error");
+      return;
+    }
     const current = generation;
     busy = true;
     apply.disabled = true;
     field.disabled = true;
     showStatus("checking");
     try {
-      await owner.commitTextInput(edit, field.value);
+      await owner.commitTextInput(edit, value);
       if (current === generation) { edit = null; close(); }
     } catch (error) {
       if (current === generation) {
@@ -86,7 +95,8 @@ export const createTextInputDialog = ({ document, getSession, releaseInput }) =>
         field.disabled = false;
       }
     }
-  });
+  };
+  apply.addEventListener("click", submit);
   cancel.addEventListener("click", close);
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
@@ -95,7 +105,14 @@ export const createTextInputDialog = ({ document, getSession, releaseInput }) =>
   dialog.addEventListener("compositionstart", () => { composing = true; });
   dialog.addEventListener("compositionend", () => { composing = false; });
   // Keep dialog buttons and IME keys out of the emulator's document listener.
-  dialog.addEventListener("keydown", event => event.stopPropagation());
+  dialog.addEventListener("keydown", event => {
+    event.stopPropagation();
+    if (event.target === single && event.key === "Enter" && !event.repeat &&
+        !composing && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      return submit();
+    }
+  });
   dialog.addEventListener("keyup", event => event.stopPropagation());
   return { open, close };
 };
