@@ -153,8 +153,9 @@ pause boundary. After the pause callback, SKT Java gives workers up to 100 ms
 to exit, then suspends remaining workers at bytecode and wait boundaries. A
 worker inside a native call joins them when it returns. Capturing or restoring
 a parked checkpoint preserves this suspension. Reconnection and shutdown wake
-workers before calling back into the game. The SKT Java clock continues to
-reflect elapsed wall time.
+workers before calling back into the game. On the two SKT Java revisions that
+restart a loop through `startApp`, reconnect waits for the old workers to
+finish. The SKT Java clock continues to reflect elapsed wall time.
 Resuming reattaches presentation and sends the current picture.
 
 Stopping the server ends every game it holds. A parked game is closed on a

@@ -74,34 +74,48 @@ func (vm *VM) SuspendThreads(grace time.Duration) func() {
 		return func() {}
 	}
 	if grace > 0 {
-		vm.waitForWorkers(grace)
+		_ = vm.WaitForWorkers(grace)
 	}
 	barrier := vm.holdThreadBarrier()
 	return sync.OnceFunc(func() { vm.releaseThreadBarrier(barrier) })
 }
 
-// A single deadline covers all workers, including ones in a native call.
-func (vm *VM) waitForWorkers(grace time.Duration) {
-	vm.threadMu.Lock()
-	workers := make([]<-chan struct{}, 0, len(vm.threads))
-	for _, thread := range vm.threads {
-		workers = append(workers, thread.done)
+// WaitForWorkers waits until every JVM-owned worker has finished, including
+// children started by an exiting worker. The caller excludes new host starts.
+func (vm *VM) WaitForWorkers(limit time.Duration) error {
+	if vm.config.GuestThreadStarter != nil {
+		return nil
 	}
-	vm.threadMu.Unlock()
-	if len(workers) == 0 {
-		return
+	done := vm.nextRunningWorker()
+	if done == nil {
+		return nil
 	}
-	timer := time.NewTimer(grace)
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
-	for _, done := range workers {
+	for done != nil {
 		select {
 		case <-done:
+			done = vm.nextRunningWorker()
 		case <-timer.C:
-			return
+			return context.DeadlineExceeded
 		case <-vm.closed:
-			return
+			return ErrClosed
 		}
 	}
+	return nil
+}
+
+func (vm *VM) nextRunningWorker() <-chan struct{} {
+	vm.threadMu.Lock()
+	defer vm.threadMu.Unlock()
+	for _, worker := range vm.threads {
+		select {
+		case <-worker.done: // A completed run may still be unregistering itself.
+		default:
+			return worker.done
+		}
+	}
+	return nil
 }
 
 // PauseThreads stops running bytecode at instruction boundaries and wakes

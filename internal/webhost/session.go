@@ -610,6 +610,9 @@ func (r *sessionRunner) drainCommands(ctx context.Context, wait time.Duration) {
 				return
 			}
 			r.handle(ctx, message)
+			// The command can present a frame or change the next deadline.
+			// Finish the queued batch, then tick with the new guest state.
+			wait = 0
 			continue
 		default:
 		}
