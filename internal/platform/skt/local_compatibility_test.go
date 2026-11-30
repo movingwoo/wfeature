@@ -125,3 +125,38 @@ func TestLocalTutorialCompatibilityFingerprint(t *testing.T) {
 		t.Fatal("changed revision adapted")
 	}
 }
+
+func TestLocalWorkerIdleFingerprints(t *testing.T) {
+	for _, tc := range []struct {
+		name, variable string
+		mapWorker      bool
+	}{
+		{"map", "WFEATURE_SKT_IDLE_MAP_ARCHIVE", true},
+		{"save-list", "WFEATURE_SKT_IDLE_LIST_ARCHIVE", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile(testlocal.Value(t, tc.variable, "the local SKT worker archive"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive, err := Open(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixes := archive.classSetFixes()
+			if fixes.mapYieldWait != tc.mapWorker || fixes.saveListYieldWait == tc.mapWorker {
+				t.Fatal("class set does not select its worker")
+			}
+			for name, class := range archive.Entries {
+				if strings.HasSuffix(name, ".class") {
+					archive.Entries[name] = append(bytes.Clone(class), 0)
+					break
+				}
+			}
+			fixes = archive.classSetFixes()
+			if fixes.mapYieldWait || fixes.saveListYieldWait {
+				t.Fatal("changed class set still selects an idle worker")
+			}
+		})
+	}
+}
