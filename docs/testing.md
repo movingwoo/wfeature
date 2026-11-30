@@ -464,7 +464,7 @@ each needs an explicit route and observation.
 
 ### Shared hosting review
 
-Chromium and WebKit each passed all 12 `multi.mjs` checks on the release
+Chromium and WebKit each passed all 13 `multi.mjs` checks on the release
 build. Both resumed the original game after its proposed replacement was
 removed, kept the game hidden across reloads after an interrupted logout,
 and recovered the same open tab after the server restarted.
@@ -476,6 +476,19 @@ owner's tree exceeds the entry or byte budget. Session tests cover competing
 starts, occupied save directories, and damaged checkpoints. A successful
 replacement using the same saves holds the directory claim through the
 original game's final writes.
+
+Account tests advance a test clock through every login cooldown, the
+15-minute cap, expiry and successful sign-in. Two stores on the same database
+exercise concurrent failures and restart. HTTP tests compare the complete
+responses for registered and unregistered IDs, including the remaining
+`Retry-After` value. The browser suite submits both kinds of failed login
+and signs in a different player during the wait.
+
+The previous server created an account in a version 1 database. Two updated
+servers shared its retry deadline and kept its session valid. After rollback,
+the previous server accepted sessions from both versions and issued another
+login. Reopening the updated server preserved the deadline, original password
+hash and all three sessions.
 
 Two new accounts each played a local SKT archive twice on the implicit
 handset, starting with empty saves. Both accepted keypad input, displayed

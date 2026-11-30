@@ -36,7 +36,7 @@ var (
 	ErrPasswordTooShort = errors.New("password too short")
 	ErrPasswordTooLong  = errors.New("password too long")
 	ErrPasswordBlank    = errors.New("password contains only whitespace")
-	ErrWrongPassword    = errors.New("incorrect password")
+	ErrInvalidLogin     = errors.New("incorrect login ID or password")
 )
 
 // Registration limits count Unicode code points. Existing logins keep the
@@ -71,6 +71,7 @@ type Login struct {
 type Store struct {
 	db        *sql.DB
 	hashSlots chan struct{}
+	now       func() time.Time
 }
 
 const schema = `
@@ -90,6 +91,12 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 	expires_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS login_expiry ON login_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS login_attempts (
+	id_digest BLOB PRIMARY KEY CHECK (length(id_digest) = 32),
+	failures INTEGER NOT NULL CHECK (failures BETWEEN 1 AND 10),
+	last_failed_ns INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS login_attempt_expiry ON login_attempts(last_failed_ns);
 PRAGMA user_version = 1;`
 
 const credentialsQuery = `SELECT id, algorithm, iterations, salt, password_hash
@@ -131,7 +138,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open account database: %w", err)
 	}
-	return &Store{db: db, hashSlots: make(chan struct{}, 4)}, nil
+	return &Store{db: db, hashSlots: make(chan struct{}, 4), now: time.Now}, nil
 }
 
 func initialize(db *sql.DB, file *os.File) error {
@@ -181,6 +188,15 @@ func initialize(db *sql.DB, file *os.File) error {
 		return err
 	}
 	if _, err := tx.Exec(schema); err != nil {
+		return err
+	}
+	// The attempt table is additive to version 1. Validate it after an
+	// existing installation has had the chance to create it.
+	stmt, err := tx.Prepare(loginAttemptsQuery)
+	if err != nil {
+		return err
+	}
+	if err := stmt.Close(); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -235,7 +251,7 @@ type passwordHash struct {
 	salt, key  []byte
 }
 
-func (s *Store) derive(ctx context.Context, password string, h passwordHash) ([]byte, error) {
+func (s *Store) derive(ctx context.Context, password string, h passwordHash, loginKey []byte) ([]byte, error) {
 	if h.name != algorithm || h.iterations < 1 || h.iterations > 4*iterations || len(h.salt) != saltBytes {
 		return nil, errors.New("unsupported stored password hash")
 	}
@@ -246,6 +262,13 @@ func (s *Store) derive(ctx context.Context, password string, h passwordHash) ([]
 		defer func() { <-s.hashSlots }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	// A different request may have started a cooldown while this login
+	// waited for a hash slot. Registration passes no login key.
+	if loginKey != nil {
+		if _, err := s.loginFailures(ctx, s.db, loginKey); err != nil {
+			return nil, err
+		}
 	}
 	return pbkdf2.Key(sha256.New, password, h.salt, h.iterations, sha256.Size)
 }
@@ -264,7 +287,7 @@ func (s *Store) Register(ctx context.Context, id, password string) (Login, error
 	h := passwordHash{name: algorithm, iterations: iterations, salt: make([]byte, saltBytes)}
 	rand.Read(h.salt)
 	var err error
-	h.key, err = s.derive(ctx, password, h)
+	h.key, err = s.derive(ctx, password, h, nil)
 	if err != nil {
 		return Login{}, err
 	}
@@ -277,15 +300,35 @@ func (s *Store) Login(ctx context.Context, id, password string) (Login, error) {
 		return Login{}, ErrIDRequired
 	case password == "":
 		return Login{}, ErrPasswordRequired
-	case !validStoredID(id):
-		return Login{}, ErrIDNotFound
-	case len(password) > 128*utf8.UTFMax || !utf8.ValidString(password):
-		return Login{}, ErrWrongPassword
 	}
-	user := User{LoginID: id}
+	loginKey := sha256.Sum256([]byte(id))
+	if _, err := s.loginFailures(ctx, s.db, loginKey[:]); err != nil {
+		return Login{}, err
+	}
+	// Bound the derivation input while still accounting for rejected
+	// credentials, including those submitted to older accounts.
+	if len(password) > 128*utf8.UTFMax || !utf8.ValidString(password) {
+		password = ""
+	}
+	for {
+		login, err := s.verifyLogin(ctx, id, password, loginKey[:])
+		if err != errRegisteredDuringLogin {
+			return login, err
+		}
+		// Registration can make this ID appear once. Verify against its
+		// immutable credentials after the concurrent registration commits.
+	}
+}
+
+func (s *Store) verifyLogin(ctx context.Context, id, password string, loginKey []byte) (Login, error) {
+	var user User
 	var h passwordHash
-	err := s.db.QueryRowContext(ctx, credentialsQuery, id).
-		Scan(&user.ID, &h.name, &h.iterations, &h.salt, &h.key)
+	err := sql.ErrNoRows
+	if validStoredID(id) {
+		user.LoginID = id
+		err = s.db.QueryRowContext(ctx, credentialsQuery, id).
+			Scan(&user.ID, &h.name, &h.iterations, &h.salt, &h.key)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		// An unknown login incurs the same password derivation as a wrong one.
@@ -295,26 +338,25 @@ func (s *Store) Login(ctx context.Context, id, password string) (Login, error) {
 	case len(h.key) != sha256.Size:
 		return Login{}, errors.New("invalid stored password hash length")
 	}
-	key, err := s.derive(ctx, password, h)
+	key, err := s.derive(ctx, password, h, loginKey)
 	if err != nil {
 		return Login{}, err
 	}
 	match := subtle.ConstantTimeCompare(key, h.key)
-	if user.ID == "" {
-		return Login{}, ErrIDNotFound
-	}
-	if match != 1 {
-		return Login{}, ErrWrongPassword
+	if user.ID == "" || password == "" || match != 1 {
+		return Login{}, s.recordLoginFailure(ctx, loginKey, user)
 	}
 	return s.issue(ctx, user, nil)
 }
 
 func (s *Store) issue(ctx context.Context, user User, newPassword *passwordHash) (Login, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return Login{}, err
 	}
 	defer tx.Rollback()
+	now := s.now().UTC()
+	loginKey := sha256.Sum256([]byte(user.LoginID))
 	if h := newPassword; h != nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO users (id, login_id, algorithm, iterations, salt, password_hash)
 			VALUES (?, ?, ?, ?, ?, ?)`, user.ID, user.LoginID, h.name, h.iterations, h.salt, h.key)
@@ -324,11 +366,21 @@ func (s *Store) issue(ctx context.Context, user User, newPassword *passwordHash)
 		if err != nil {
 			return Login{}, err
 		}
-	} else if err := tx.QueryRowContext(ctx, "SELECT legacy_owner FROM users WHERE id = ?", user.ID).Scan(&user.Legacy); err != nil {
+	} else {
+		// Another server may have counted a failure during the password
+		// check. Decide admission and issue the session under one write lock.
+		if _, err := s.loginFailures(ctx, tx, loginKey[:]); err != nil {
+			return Login{}, err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT legacy_owner FROM users WHERE id = ?", user.ID).Scan(&user.Legacy); err != nil {
+			return Login{}, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM login_attempts WHERE id_digest = ? OR last_failed_ns <= ?",
+		loginKey[:], now.Add(-loginRetryReset).UnixNano()); err != nil {
 		return Login{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Second)
-	login := Login{User: user, Token: randomHex(tokenBytes), Expires: now.Add(loginLife)}
+	login := Login{User: user, Token: randomHex(tokenBytes), Expires: now.Truncate(time.Second).Add(loginLife)}
 	digest := sha256.Sum256([]byte(login.Token))
 	if _, err := tx.ExecContext(ctx, "DELETE FROM login_sessions WHERE expires_at <= ?", now.Unix()); err != nil {
 		return Login{}, err
@@ -358,7 +410,7 @@ func (s *Store) Lookup(ctx context.Context, token string) (Login, error) {
 	if err != nil {
 		return Login{}, err
 	}
-	if expires <= time.Now().Unix() {
+	if expires <= s.now().Unix() {
 		return Login{}, ErrCredentials
 	}
 	return Login{User: user, Token: token, Expires: time.Unix(expires, 0).UTC()}, nil

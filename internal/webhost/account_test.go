@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/accounts"
@@ -54,13 +56,18 @@ func accountRequest(server *Server, method, path string, body []byte, cookie *ht
 	return response
 }
 
-func signIn(t *testing.T, s *Server, action, id string) *http.Cookie {
+func accountCredentials(t *testing.T, s *Server, action, id, password string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]string{"id": id, "password": "test password"})
+	body, err := json.Marshal(map[string]string{"id": id, "password": password})
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer := accountRequest(s, "POST", "/api/"+action, body, nil)
+	return accountRequest(s, http.MethodPost, "/api/"+action, body, nil)
+}
+
+func signIn(t *testing.T, s *Server, action, id string) *http.Cookie {
+	t.Helper()
+	answer := accountCredentials(t, s, action, id, "test password")
 	if answer.Code/100 != 2 {
 		t.Fatalf("%s %s: %d %s", action, id, answer.Code, answer.Body.String())
 	}
@@ -93,8 +100,6 @@ func TestAccountFormWarnings(t *testing.T) {
 	}{
 		{"login", "", good, 400, "account.id-required"},
 		{"login", "player", "", 400, "account.password-required"},
-		{"login", "unregistered", good, 401, "account.id-not-found"},
-		{"login", "player", "bad", 401, "account.wrong-password"},
 		{"register", "player", good, 409, "account.id-taken"},
 		{"register", "   ", good, 400, "account.id-required"},
 		{"register", "ab", good, 400, "account.id-too-short"},
@@ -109,11 +114,7 @@ func TestAccountFormWarnings(t *testing.T) {
 	limits := []string{"idMin", "3", "idMax", "20", "passwordMin", "8", "passwordMax", "32"}
 	for _, tc := range tests {
 		t.Run(tc.key, func(t *testing.T) {
-			body, err := json.Marshal(map[string]string{"id": tc.id, "password": tc.password})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := accountRequest(s, "POST", "/api/"+tc.action, body, nil)
+			got := accountCredentials(t, s, tc.action, tc.id, tc.password)
 			if got.Code != tc.status || got.Body.String() != pageSentence(t, tc.key, limits...) || got.Header().Get("Set-Cookie") != "" {
 				t.Errorf("status %d, message %q, expected %d and %s", got.Code, got.Body.String(), tc.status, tc.key)
 			}
@@ -132,6 +133,44 @@ func TestAccountFormWarnings(t *testing.T) {
 	if body := get(t, s, "/").Body.String(); !strings.Contains(body, pageSentence(t, "account.signup-rules", limits...)) {
 		t.Error("entry does not show the current registration limits")
 	}
+}
+
+func TestLoginFailureResponsesAndCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store, err := accounts.Open(filepath.Join(t.TempDir(), "accounts.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		s := newTestServer(t, Options{Accounts: store})
+		signIn(t, s, "register", "player")
+		signIn(t, s, "register", "other")
+		wantFailure := func(password string, status int, key, retry string) {
+			t.Helper()
+			known := accountCredentials(t, s, "login", "player", password)
+			unknown := accountCredentials(t, s, "login", "unregistered", password)
+			if known.Code != unknown.Code || known.Body.String() != unknown.Body.String() ||
+				!reflect.DeepEqual(known.Header(), unknown.Header()) {
+				t.Fatal("known and unknown login IDs received different failure responses")
+			}
+			if known.Header().Get("Set-Cookie") != "" || known.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("failed login set a cookie or allowed its response to be cached")
+			}
+			if got := known.Header().Get("Retry-After"); got != retry || known.Code != status ||
+				known.Body.String() != pageSentence(t, key, "seconds", retry) {
+				t.Fatalf("HTTP %d, Retry-After %q, body %q, expected %d, %q, %s", known.Code, got, known.Body.String(), status, retry, key)
+			}
+		}
+		for range 4 {
+			wantFailure("wrong password", http.StatusUnauthorized, "account.invalid-login-credentials", "")
+		}
+		wantFailure("wrong password", http.StatusTooManyRequests, "account.login-retry-after", "30")
+		signIn(t, s, "login", "other")
+		time.Sleep(30*time.Second - time.Millisecond)
+		wantFailure("test password", http.StatusTooManyRequests, "account.login-retry-after", "1")
+		time.Sleep(time.Millisecond)
+		signIn(t, s, "login", "player")
+	})
 }
 
 func TestAccountChangesUsePublicHTTPSOrigin(t *testing.T) {

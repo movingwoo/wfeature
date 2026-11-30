@@ -48,8 +48,7 @@ var accountErrors = []struct {
 	key    string
 }{
 	{accounts.ErrCredentials, http.StatusUnauthorized, "account.login-required"},
-	{accounts.ErrIDNotFound, http.StatusUnauthorized, "account.id-not-found"},
-	{accounts.ErrWrongPassword, http.StatusUnauthorized, "account.wrong-password"},
+	{accounts.ErrInvalidLogin, http.StatusUnauthorized, "account.invalid-login-credentials"},
 	{accounts.ErrIDTaken, http.StatusConflict, "account.id-taken"},
 	{accounts.ErrIDRequired, http.StatusBadRequest, "account.id-required"},
 	{accounts.ErrIDTooShort, http.StatusBadRequest, "account.id-too-short"},
@@ -64,6 +63,13 @@ var accountErrors = []struct {
 }
 
 func (s *Server) accountError(w http.ResponseWriter, err error) {
+	var retry *accounts.RetryAfterError
+	if errors.As(err, &retry) {
+		seconds := strconv.Itoa(retry.Seconds)
+		w.Header().Set("Retry-After", seconds)
+		writeError(w, http.StatusTooManyRequests, s.phrase("account.login-retry-after", "seconds", seconds))
+		return
+	}
 	for _, problem := range accountErrors {
 		if errors.Is(err, problem.cause) {
 			writeError(w, problem.status, s.phrase(problem.key))

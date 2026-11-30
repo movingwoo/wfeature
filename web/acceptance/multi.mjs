@@ -160,6 +160,22 @@ const submitAccount = async (page, operation, id, password) => {
   await form.locator("#account-password").fill(password);
   await form.locator(`[value="${operation}"]`).click();
 };
+const accountMessage = (page, text) => page.waitForFunction(
+  expected => document.querySelector("#account-message").textContent === expected, text);
+const refusedLogin = async (page, id, password, status) => {
+  const received = page.waitForResponse(`${origin}/api/login`);
+  await submitAccount(page, "login", id, password);
+  const response = await received;
+  assert.equal(response.status(), status);
+  const seconds = await response.headerValue("retry-after");
+  if (status === 429) assert.match(seconds, /^[1-9]\d*$/);
+  else assert.equal(seconds, null);
+  const message = status === 429 ? phrase("account.login-retry-after", { seconds })
+    : phrase("account.invalid-login-credentials");
+  assert.equal((await response.text()).trim(), message);
+  await accountMessage(page, message);
+  return seconds;
+};
 const signIn = async (page, id, operation) => {
   await submitAccount(page, operation, id, `fixture-password-${id}`);
   await ready(page);
@@ -242,18 +258,38 @@ try {
   assert.equal(await rules.textContent(), phrase("account.signup-rules", { idMin: 3, idMax: 20, passwordMin: 8, passwordMax: 32 }));
   for (const [operation, id, password, key, values] of [
     ["login", "", "", "account.id-required"],
-    ["login", "nobody", "wrong", "account.id-not-found"],
-    ["login", "first", "wrong", "account.wrong-password"],
+    ["login", "first", "", "account.password-required"],
     ["register", "first", "another password", "account.id-taken"],
-    ["login", "first", "x".repeat(128), "account.wrong-password"],
     ["register", "second", "x".repeat(33), "account.password-too-long", { passwordMax: 32 }],
   ]) {
     await submitAccount(b, operation, id, password);
-    await b.waitForFunction(text => document.querySelector("#account-message").textContent === text, phrase(key, values));
+    await accountMessage(b, phrase(key, values));
   }
-  check("account form distinguishes missing fields, unknown IDs, incorrect passwords, duplicate registration and the signup length limit");
+  check("the account form identifies missing fields, duplicate registration and the signup length limit");
+
+  const known = "retry-player", missing = "unregistered";
+  const registration = await newPlayer();
+  await registration.goto(origin);
+  await signIn(registration, known, "register");
+  await registration.context().close();
+  for (const id of [known, missing]) {
+    for (let attempt = 1; attempt < 5; attempt++) {
+      await refusedLogin(b, id, attempt === 1 ? "x".repeat(128) : "wrong", 401);
+    }
+    assert.equal(await refusedLogin(b, id, "wrong", 429), "30");
+  }
+  await delay(1100);
+  for (const id of [known, missing]) {
+    const remaining = Number(await refusedLogin(b, id, `fixture-password-${id}`, 429));
+    assert.ok(remaining > 0 && remaining < 30);
+  }
   const bob = await signIn(b, "second", "register");
   assert.notEqual(alice.id, bob.id);
+  const unaffected = await newPlayer();
+  await unaffected.goto(origin);
+  await signIn(unaffected, "second", "login");
+  await unaffected.context().close();
+  check("known and unknown IDs show the same login failure, then the remaining retry delay while another player signs up and logs in");
   for (const page of [a, b]) {
     const list = await page.request.get(`${origin}/games.json`);
     assert.match(list.headers()["cache-control"], /no-store/);

@@ -159,10 +159,23 @@ New login IDs use 3–20 Unicode letters, decimal digits, underscores or
 hyphens and are case-sensitive. New passwords use 8–32 Unicode characters
 and must contain a non-whitespace character. Spaces count and are preserved.
 The limits count Unicode code points. Existing players can sign in with their
-original credentials and use their original ID for save binding. Each device receives
-a separate 30-day login. The page hides the game during an account lookup
-outage and retries. An interrupted logout keeps the page locked across reloads
-and offers a retry until the server acknowledges revocation.
+original credentials and use their original ID for save binding.
+For each new account, the server derives a 32-byte password hash using a random
+16-byte salt and 600,000 rounds of PBKDF2-HMAC-SHA256. SQLite stores the
+algorithm, iteration count, salt and hash.
+
+The server tracks consecutive login failures for each case-sensitive ID,
+including unregistered IDs. The first four failures return HTTP 401 with the
+same message. The fifth starts a 30-second wait. Each failed password check
+after a wait increases the next wait to 1, 2, 4, 8 and then at most 15 minutes.
+The failure that starts a wait and requests during it return HTTP 429 with
+the remaining seconds rounded up in `Retry-After`. Requests during a wait
+leave its deadline in place. A successful login or 30 minutes since the last
+counted failure resets the count.
+
+Each device receives a separate 30-day login. The page hides the game during
+an account lookup outage and retries. An interrupted logout keeps the page
+locked across reloads and offers a retry until the server acknowledges revocation.
 Logging out or reaching that login's expiry disconnects its sockets. A server
 using the same database checks the login before each game command and polls
 idle sockets every five seconds. Another device signed in to the same account
@@ -189,6 +202,9 @@ proxy must preserve the port in the Host header for non-default ports.
 
 Shared startup opens `accounts.sqlite` in the installation data root. An
 unreadable database stops startup. The personal host never opens this file.
+Retry state is stored in an additional table in the version 1 database.
+Install the updated server on every instance sharing this file so all login
+endpoints enforce the same wait after a restart or a change of device.
 With the default paths, each account starts with empty ordinary saves and
 quick slots under `savedata/<profile>/users/<user_id>/<platform>/`. A custom
 `-saves` supplies the KTF directory name within that account tree and its

@@ -47,10 +47,10 @@ func TestAccountsAndIndependentLoginsSurviveRestart(t *testing.T) {
 	if _, err := s.Register(t.Context(), first.User.LoginID, "other password"); !errors.Is(err, ErrIDTaken) {
 		t.Fatalf("duplicate registration: %v", err)
 	}
-	if _, err := s.Login(t.Context(), first.User.LoginID, "wrong password"); !errors.Is(err, ErrWrongPassword) {
+	if _, err := s.Login(t.Context(), first.User.LoginID, "wrong password"); !errors.Is(err, ErrInvalidLogin) {
 		t.Fatalf("incorrect password: %v", err)
 	}
-	if _, err := s.Login(t.Context(), "unknown", "wrong password"); !errors.Is(err, ErrIDNotFound) {
+	if _, err := s.Login(t.Context(), "unknown", "wrong password"); !errors.Is(err, ErrInvalidLogin) {
 		t.Fatalf("unknown login ID: %v", err)
 	}
 	device, err := s.Login(t.Context(), first.User.LoginID, "a long password")
@@ -210,7 +210,7 @@ func TestRegistrationCountsUnicodeCharactersAndPreservesSpacesInPasswords(t *tes
 			t.Fatalf("cannot use registered credentials: %v", err)
 		}
 		if trimmed := strings.TrimSpace(credentials.password); trimmed != credentials.password {
-			if _, err := s.Login(t.Context(), credentials.id, trimmed); !errors.Is(err, ErrWrongPassword) {
+			if _, err := s.Login(t.Context(), credentials.id, trimmed); !errors.Is(err, ErrInvalidLogin) {
 				t.Fatalf("trimmed password: %v", err)
 			}
 		}
@@ -222,7 +222,7 @@ func TestEarlierCredentialsStillSignInAndBindPersonalSaves(t *testing.T) {
 	long := strings.Repeat("x", 128)
 	h := passwordHash{name: algorithm, iterations: iterations, salt: make([]byte, saltBytes)}
 	var err error
-	h.key, err = s.derive(t.Context(), long, h)
+	h.key, err = s.derive(t.Context(), long, h, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestEarlierCredentialsStillSignInAndBindPersonalSaves(t *testing.T) {
 		if again, err := s.Login(t.Context(), id, long); err != nil || again.User.ID != user.ID {
 			t.Fatalf("existing login: %v", err)
 		}
-		if _, err := s.Login(t.Context(), id, long[:32]); !errors.Is(err, ErrWrongPassword) {
+		if _, err := s.Login(t.Context(), id, long[:32]); !errors.Is(err, ErrInvalidLogin) {
 			t.Fatalf("truncated password: %v", err)
 		}
 	}
@@ -272,6 +272,60 @@ func TestOpenRejectsAnIncompleteAccountSchema(t *testing.T) {
 	if opened, err := Open(path); err == nil {
 		opened.Close()
 		t.Fatal("startup accepted a store that cannot verify credentials")
+	}
+}
+
+func TestOpenAddsLoginAttemptsToVersionOneStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.sqlite")
+	store := openStore(t, path)
+	original := registered(t, store, "owner")
+	if err := store.BindLegacy(t.Context(), original.User.LoginID); err != nil {
+		t.Fatal(err)
+	}
+	// A version-one installation predating retry tracking has only the user
+	// and session tables. Keep a live token and a bound owner in that layout.
+	if _, err := store.db.Exec("DROP TABLE IF EXISTS login_attempts"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = openStore(t, path)
+	owner, err := store.Lookup(t.Context(), original.Token)
+	if err != nil || owner.User.ID != original.User.ID || !owner.User.Legacy {
+		t.Fatalf("existing session or save ownership lost on upgrade: %v", err)
+	}
+	wantInvalidLogin(t, store, original.User.LoginID)
+	var tracked int
+	if err := store.db.QueryRow("SELECT count(*) FROM login_attempts").Scan(&tracked); err != nil || tracked != 1 {
+		t.Fatalf("retry entries after upgrading the store = %d, %v", tracked, err)
+	}
+	issued, err := store.Login(t.Context(), original.User.LoginID, "a long password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier server checks this version and reads the same token and user
+	// columns after rollback, including tokens issued by the newer server.
+	old, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var version int
+	if err := old.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("database version after upgrade = %d, %v", version, err)
+	}
+	digest := sha256.Sum256([]byte(issued.Token))
+	var id, name string
+	var legacy bool
+	var expiry int64
+	err = old.QueryRow(`SELECT users.id, login_id, legacy_owner, expires_at FROM login_sessions
+		JOIN users ON users.id = login_sessions.user_id WHERE token_digest = ?`, digest[:]).Scan(&id, &name, &legacy, &expiry)
+	if err != nil || id != original.User.ID || name != original.User.LoginID || !legacy || expiry != issued.Expires.Unix() {
+		t.Fatalf("version-one session lookup: %v", err)
 	}
 }
 
