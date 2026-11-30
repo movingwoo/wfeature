@@ -2,6 +2,30 @@
   "version": 1,
   "entries": [
     {
+      "id": "skt-map-yield-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "c46ab38c21cee1dd0ec409832a032e4850557999170d0d909396e97eea4a7216"
+      },
+      "fixes": [
+        "skt.map_yield_wait"
+      ],
+      "evidence": "docs/jvm.md#worker-yield-waits"
+    },
+    {
+      "id": "skt-save-list-yield-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "51c5db4d4827df7baf46047078056285891e6ac5f4ac3e5e839f1c26ae12a755"
+      },
+      "fixes": [
+        "skt.save_list_yield_wait"
+      ],
+      "evidence": "docs/jvm.md#worker-yield-waits"
+    },
+    {
       "id": "skt-resume-001",
       "platform": "skt",
       "match": {

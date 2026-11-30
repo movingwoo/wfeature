@@ -61,6 +61,11 @@ const SKTInclusiveSetClip = "skt.inclusive_set_clip"
 // SKTTutorialNameCache clears a stale name cache at a tutorial transition.
 const SKTTutorialNameCache = "skt.tutorial_name_cache"
 
+// SKTMapYieldWait and SKTSaveListYieldWait select verified stationary
+// Runnable loops at specific bytecode offsets in two Java class sets.
+const SKTMapYieldWait = "skt.map_yield_wait"
+const SKTSaveListYieldWait = "skt.save_list_yield_wait"
+
 // SKTResumeWithoutStart preserves a live game whose start callback recreates it.
 const SKTResumeWithoutStart = "skt.resume_without_start"
 
@@ -180,6 +185,8 @@ var fixScopes = map[string]fixScope{
 	LGTVisibleFramebufferOrigin: {"lgt", NativeModule},
 	LGTWideExclusiveClip:        {"lgt", NativeModule},
 	LGTWideGraphicsContext:      {"lgt", NativeModule},
+	SKTMapYieldWait:             {"skt", JavaClassSet},
+	SKTSaveListYieldWait:        {"skt", JavaClassSet},
 	SKTInclusiveSetClip:         {"skt", JavaClassSet},
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},

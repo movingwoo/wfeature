@@ -104,6 +104,12 @@ MIDlet-Vendor: wfeature
 
 ## Execution and checkpoints
 
+`src/IdleYieldMIDlet.java` and `idle-yield.jar` exercise a Canvas with an idle
+worker. The worker paints a new colour after a key arrives. The test pauses
+and resumes the MIDlet and restores its checkpoint before delivering the key.
+Compile against the MIDP signatures and package the two fixture classes with
+`IdleYieldMIDlet` as `MIDlet-1`.
+
 `src/BytecodeCheckpointMIDlet.java` and `bytecode-checkpoint.jar` exercise
 restoration of an active bytecode call chain inside a lifecycle callback. The
 JAR contains only `BytecodeCheckpointMIDlet.class` and the authored

@@ -33,6 +33,8 @@ type classSetFixes struct {
 	// second start (resumeStarted) and gets the language's refusal. See
 	// docs/history/skt.md#skt-resume-2026-11-10.
 	resumeThroughStart bool
+	mapYieldWait       bool
+	saveListYieldWait  bool
 }
 
 func (archive *Archive) classSetFixes() classSetFixes {
@@ -41,6 +43,8 @@ func (archive *Archive) classSetFixes() classSetFixes {
 		return compatibility.HasFix("skt", compatibility.JavaClassSet, digest, fix)
 	}
 	return classSetFixes{
+		mapYieldWait:       selects(compatibility.SKTMapYieldWait),
+		saveListYieldWait:  selects(compatibility.SKTSaveListYieldWait),
 		inclusiveSetClip:   selects(compatibility.SKTInclusiveSetClip),
 		tutorialNameCache:  selects(compatibility.SKTTutorialNameCache),
 		resumeWithoutStart: selects(compatibility.SKTResumeWithoutStart),

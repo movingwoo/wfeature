@@ -402,6 +402,12 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 		}
 	}
 	fixes := archive.classSetFixes()
+	switch {
+	case fixes.mapYieldWait:
+		options.JVM.WorkerIdle = mapWorkerIdle
+	case fixes.saveListYieldWait:
+		options.JVM.WorkerIdle = saveListWorkerIdle
+	}
 	if adapted := prepareTutorialCompatibility(archive, fixes); len(adapted) != 0 {
 		source = append(jvm.ClassSources{adapted}, source...)
 	}

@@ -48,6 +48,9 @@ func (vm *VM) interruptThread(thread *Object) {
 	default:
 	}
 	state.mu.Unlock()
+	if vm.config.WorkerIdle != nil {
+		vm.wakeIdleYields()
+	}
 }
 
 func (vm *VM) consumeThreadInterrupt(thread *Object) bool {

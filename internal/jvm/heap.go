@@ -247,6 +247,10 @@ func (object *Object) SetFieldValue(key string, value Value) {
 		object.Fields = make(map[string]Value)
 	}
 	object.Fields[key] = value
+	if object.yieldSignal != nil {
+		object.yieldSignal.wake()
+		object.yieldSignal = nil
+	}
 }
 
 // ArrayRange copies count elements of a guest array starting at offset. It is
