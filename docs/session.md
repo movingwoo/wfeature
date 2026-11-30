@@ -90,6 +90,30 @@ to claim its save directory, start the runtime or restore its quick save. The
 prepared archive belongs to the current request. Restoration also checks the
 checkpoint identity against the archive bytes.
 
+## Active session measurements
+
+The shared-server comparison used separate authenticated TLS WebSockets on an
+Apple M1 and the release PGO build. Each archive first started with the implicit
+handset and an empty save directory, then started again with its own saves.
+During play, four clients sent keypad transitions every 250 ms. Acknowledgements
+of interleaved control requests measure time through the session queue. Guest
+clock speed and frame counts show how much work finished during the sample.
+
+- Across six paired rounds on four runtime variants, reusing the inspected
+  archive reduced first-launch server CPU by 9–23% and allocation by 10–25%.
+  All 48 pairs produced identical first full pictures, including relaunches.
+- With one Go execution slot, two stationary SKT Java screens previously
+  kept a worker runnable. Each verified yield woke for a guest key write and
+  for checkpoint capture, and qualified again after startup restoration.
+  See [worker yield waits](jvm.md#worker-yield-waits).
+- The LGT dungeon comparison also used a fixed guest workload. After the same
+  input sequence, 160 ticks retired 399,879,818 instructions, presented 64
+  frames and advanced the guest clock by 3.722 s. The first, field and final
+  images matched the interpreter. See [ARM execution](armcore.md#execution-and-threads).
+
+The [paired measurements](https://github.com/movingwoo/wfeature/pull/296) include
+the lighter and demanding four-player mixes, process CPU and p95 control latency.
+
 ## Retention and control
 
 The personal server retains up to four active and parked games together. A game can
