@@ -11,6 +11,7 @@ type Descriptor struct {
 	Name       string
 	MainClass  string
 	Properties map[string]string
+	EZJava     bool // Installed LGT MIDP suite.
 }
 
 func ParseDescriptor(data []byte) (Descriptor, error) {

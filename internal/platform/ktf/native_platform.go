@@ -46,7 +46,9 @@ type NativePlatform struct {
 	// that clock, subtracts a saved reading and loops while the difference is
 	// below a bound, so what it needs is a monotonic millisecond count rather
 	// than a date.
-	started time.Time
+	started       time.Time
+	lastClockRead time.Time
+	clockPolls    uint32
 	// application is the object the module's factory built, which the module
 	// asks the platform to hand back rather than threading through its own
 	// calls.
@@ -74,8 +76,8 @@ type NativePlatform struct {
 	// timedDue is when the service the title is waiting on finishes.
 	timedDue     time.Time
 	timedRunning bool
-	// frame is the callback the title registered for its own stepping.
-	frame *nativeSchedule
+	// timers are pending one-shot callbacks, in expiry order.
+	timers []nativeSchedule
 	// opens records every open the module asked for.
 	opens []NativeFileOpen
 	// written holds what the title has written this session, by the key
@@ -279,8 +281,16 @@ func (platform *NativePlatform) SetScreen(width, height int) {
 // in for whatever was not chosen.
 func (platform *NativePlatform) screenSize() (int, int) {
 	width, height := wipicrt.RuntimeDisplayPixelWidth, wipicrt.RuntimeDisplayPixelHeight
-	if platform != nil && platform.screenWidth > 0 && platform.screenHeight > 0 {
-		width, height = platform.screenWidth, platform.screenHeight
+	if platform != nil {
+		if platform.archive != nil && platform.archive.compactDisplay {
+			width, height = 120, 160
+		}
+		if platform.screenWidth > 0 && platform.screenHeight > 0 {
+			width, height = platform.screenWidth, platform.screenHeight
+		}
+		if platform.client != nil && platform.client.directDisplay {
+			width, height = min(width, nativeDisplayWidth), min(height, nativeDisplayHeight)
+		}
 	}
 	return width, height
 }
@@ -322,6 +332,10 @@ func (platform *NativePlatform) Install() error {
 	memory := nativeInterfaceSurface(nativeInterfaceMemory)
 	client.Serve(memory, nativeMemoryFits, platform.memoryFits)
 	client.Serve(memory, nativeMemoryFree, platform.memoryFree)
+	platform.installMemoryStream()
+	platform.installDatabase()
+	platform.installTextControl()
+	platform.installPictures()
 	platform.installLibrary()
 	platform.images = map[uint32]*nativeImage{}
 	platform.installScreen()
@@ -384,7 +398,22 @@ func (platform *NativePlatform) activeApplet(*armcore.Thread) (uint32, error) {
 
 // milliseconds answers the module's clock.
 func (platform *NativePlatform) milliseconds(*armcore.Thread) (uint32, error) {
-	return uint32(platform.clock.Now().Sub(platform.started) / time.Millisecond), nil
+	now := platform.clock.Now()
+	if manual, ok := platform.source.(*wipicrt.ManualClock); ok {
+		// A polling applet can remain inside one callback until elapsed time
+		// changes. The host normally advances this clock between callbacks.
+		if !now.Equal(platform.lastClockRead) {
+			platform.clockPolls = 0
+		}
+		platform.clockPolls++
+		if platform.clockPolls == 128 {
+			manual.Advance(platform.pace.SourceDuration(time.Millisecond))
+			now = platform.clock.Now()
+			platform.clockPolls = 0
+		}
+		platform.lastClockRead = now
+	}
+	return uint32(now.Sub(platform.started) / time.Millisecond), nil
 }
 
 // nativeEpoch is where BREW counts its seconds from: the 6th of January 1980,
@@ -439,10 +468,13 @@ func (platform *NativePlatform) date(thread *armcore.Thread) (uint32, error) {
 
 // currentApplication hands back the object the module's factory built.
 func (platform *NativePlatform) currentApplication(*armcore.Thread) (uint32, error) {
-	if platform.application == 0 {
-		return 0, fmt.Errorf("KTF native module asked for the current application before it created one")
+	if platform.application != 0 {
+		return platform.application, nil
 	}
-	return platform.application, nil
+	// AEEApplet_New publishes its object through the factory's out parameter
+	// before calling the module's initializer. That initializer can call
+	// GET_APP_INSTANCE while CreateApplication is still on the guest stack.
+	return platform.client.ReadWord(nativeApplicationOut)
 }
 
 // nativeDisplayRecordSize covers the halfwords the module reads out of the

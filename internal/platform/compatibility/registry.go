@@ -23,6 +23,15 @@ const NativeModule = "native_module"
 // ScriptImage identifies the SHA-256 digest of a complete SGS script image.
 const ScriptImage = "script_image"
 
+// KTFBREWCompactDisplay selects the fixed 120 by 160 layout of an early BREW applet.
+const KTFBREWCompactDisplay = "ktf.brew_compact_display"
+
+// KTFBREWDirectDisplay maps the captured handset framebuffer used by a native module.
+const KTFBREWDirectDisplay = "ktf.brew_direct_display"
+
+// KTFBREWMissingAppletInfo restores the factory ClassID for a module missing its MIF.
+const KTFBREWMissingAppletInfo = "ktf.brew_missing_applet_info"
+
 // KTFBREWPackagedCertificate identifies a BREW module with a known packaged certificate.
 const KTFBREWPackagedCertificate = "ktf.brew_packaged_certificate"
 
@@ -154,6 +163,13 @@ const SKTNativeCertSubscriber = "skt.native_cert_subscriber"
 // application certificate, which can establish the session's handset identity.
 const SKTNativePairedCertificate = "skt.native_paired_certificate"
 
+// SKTNativePointerEvents identifies a Clet that receives handset touch events.
+const SKTNativePointerEvents = "skt.native_pointer_events"
+
+// SKTNativePackagedSubscriber identifies a reader of a handset number in a
+// packaged installation record.
+const SKTNativePackagedSubscriber = "skt.native_packaged_subscriber"
+
 // SKTNativeCertDataSubscriber accepts a recognized native executable's packaged
 // CERTIDATA record subscriber comparison, the one that stops the title on a
 // blank screen.
@@ -175,6 +191,9 @@ type fixScope struct {
 }
 
 var fixScopes = map[string]fixScope{
+	KTFBREWCompactDisplay:       {"ktf", NativeModule},
+	KTFBREWDirectDisplay:        {"ktf", NativeModule},
+	KTFBREWMissingAppletInfo:    {"ktf", NativeModule},
 	KTFBREWPackagedCertificate:  {"ktf", NativeModule},
 	KTFCardCachedText:           {"ktf", NativeModule},
 	KTFCharacterPicker:          {"ktf", NativeModule},
@@ -211,6 +230,8 @@ var fixScopes = map[string]fixScope{
 	SKTNativeCertSubscriber:     {"skt", NativeModule},
 	SKTNativeDiscardOwnerState:  {"skt", NativeModule},
 	SKTNativePairedCertificate:  {"skt", NativeModule},
+	SKTNativePointerEvents:      {"skt", NativeModule},
+	SKTNativePackagedSubscriber: {"skt", NativeModule},
 	SKTNativeSaveIdentity:       {"skt", NativeModule},
 	SKTNativeServiceAllowance:   {"skt", NativeModule},
 	SKTScriptInstallIdentity:    {"skt", ScriptImage},

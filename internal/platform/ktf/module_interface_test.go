@@ -205,6 +205,27 @@ func TestModuleHandlerRecordOffsetsDifferFromTheCurrentGeneration(t *testing.T) 
 	}
 }
 
+func TestModuleCatchReceivesTheThrownReferenceInItsSavedFrame(t *testing.T) {
+	client := loadSyntheticModule(t)
+	if _, err := client.ExecuteModuleEntry(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	runtime := client.runtime
+	handler, err := runtime.Allocate(javaExceptionHandler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const thrown = 0x12345678
+	if err := runtime.storeCaughtException(handler, thrown); err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []uint32{12, 56} {
+		if got := binary.LittleEndian.Uint32(readTestBytes(t, client, handler+offset, 4)); got != thrown {
+			t.Fatalf("caught reference at +%d = %#x, want %#x", offset, got, thrown)
+		}
+	}
+}
+
 // The equal case is what a module's records make common, and answering it the
 // way the current generation does resumes a catch block inside the call that
 // threw rather than inside the one that catches.

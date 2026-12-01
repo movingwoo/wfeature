@@ -290,7 +290,7 @@ func TestNativeSaveFixtureStartsThroughTheOrdinaryLoader(t *testing.T) {
 			if !form.frame {
 				// Nothing is scheduled, so a tick runs nothing however far the
 				// clock has moved.
-				if platform.frame != nil || session.SkipToNextDeadline() {
+				if len(platform.timers) != 0 || session.SkipToNextDeadline() {
 					t.Fatal("the form without a frame callback registered one")
 				}
 				fixture.clock.Advance(time.Second)

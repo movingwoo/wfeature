@@ -15,8 +15,9 @@ import (
 
 // SKVM file modes from com.xce.io.XFile.
 const (
-	xFileRead  int32 = 1
-	xFileWrite int32 = 2
+	xFileRead         int32 = 1
+	xFileWrite        int32 = 2
+	xFileReadResource int32 = 8
 )
 
 // WIPI file modes from org.kwis.msp.io.File. They are an enumeration rather
@@ -389,6 +390,15 @@ func (runtime *Runtime) initXFileHandle(_ *jvm.VM, arguments []jvm.Value) (jvm.V
 	return jvm.VoidValue(), nil
 }
 
+func (runtime *Runtime) xFileResource(key string) (*xFileNode, error) {
+	name := strings.TrimPrefix(key, xFileSaveScope)
+	data, ok := runtime.packagedFile(name)
+	if !ok {
+		return nil, newGuestException("java/io/IOException", "no such resource: "+name)
+	}
+	return &xFileNode{data: data, present: true, borrowed: true}, nil
+}
+
 func (runtime *Runtime) initXFileName(_ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := referenceArgument(arguments, 0)
 	if err != nil {
@@ -405,6 +415,14 @@ func (runtime *Runtime) initXFileName(_ *jvm.VM, arguments []jvm.Value) (jvm.Val
 	key, err := xFileKey(name)
 	if err != nil {
 		return jvm.VoidValue(), err
+	}
+	if mode == xFileReadResource {
+		node, err := runtime.xFileResource(key)
+		if err != nil {
+			return jvm.VoidValue(), err
+		}
+		receiver.Native = &xFileData{name: name, mode: mode, open: true, node: node}
+		return jvm.VoidValue(), nil
 	}
 	runtime.fileMu.Lock()
 	defer runtime.fileMu.Unlock()
@@ -611,7 +629,7 @@ func (runtime *Runtime) xFileRead(vm *jvm.VM, arguments []jvm.Value) (jvm.Value,
 			fmt.Sprintf("read range %d..%d of %d", offset, offset+length, len(values)))
 	}
 	runtime.fileMu.Lock()
-	if !file.open || file.mode&xFileRead == 0 {
+	if !file.open || file.mode&xFileRead == 0 && file.mode != xFileReadResource {
 		runtime.fileMu.Unlock()
 		return jvm.IntValue(-1), nil
 	}

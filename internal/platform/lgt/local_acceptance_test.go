@@ -1,7 +1,6 @@
-package lgt
+package lgt_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/movingwoo/wfeature/internal/platform/lgt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
 
@@ -47,31 +47,15 @@ func TestLocalLGTArchivesBootAndPaint(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read archive: %v", err)
 			}
-			ctx := context.Background()
-			session, err := StartSession(ctx, data, SessionOptions{
-				// Saves go to the test's own directory: a probe must not read
-				// or write the progress a person made playing.
-				SaveRoot: t.TempDir(),
-				TraceSVC: 16,
-			})
-			if err != nil {
-				if errors.Is(err, ErrJavaAppUnsupported) {
-					t.Skip("LGT Java app, which this platform does not support")
-				}
-				var failure *StartFailure
-				if errors.As(err, &failure) && len(failure.Trace) > 0 {
-					t.Fatalf("start: %v\n\n%s", err, FormatSVCTrace(failure.Trace))
-				}
-				t.Fatalf("start: %v", err)
-			}
-			defer session.Close(ctx)
+			ctx := t.Context()
+			session := startLGTLadderSession(t, data, t.TempDir())
 
 			for tick := 0; tick < localAcceptanceTicks; tick++ {
 				if err := session.Tick(ctx); err != nil {
-					if errors.Is(err, ErrGuestExited) {
+					if errors.Is(err, lgt.ErrGuestExited) {
 						break
 					}
-					t.Fatalf("tick %d: %v\n\n%s", tick, err, FormatSVCTrace(session.SVCTrace()))
+					t.Fatalf("tick %d: %v\n\n%s", tick, err, lgt.FormatSVCTrace(session.SVCTrace()))
 				}
 			}
 			if session.Flushes() == 0 {

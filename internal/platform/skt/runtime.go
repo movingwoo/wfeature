@@ -472,7 +472,7 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 		options.JVM.Clock = runtime.clockMillis
 	}
 	machine := jvm.New(source, options.JVM)
-	if err := midp.Define(machine); err != nil {
+	if err := midp.DefineWithCanvasKeys(machine, archive.canvasKeys()); err != nil {
 		return nil, err
 	}
 	if err := skvm.Define(machine); err != nil {
@@ -515,6 +515,11 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 		runtime.framebuffer = runtime.checkpointSurface
 	}
 
+	if archive.Descriptor.EZJava {
+		if err := runtime.defineMMPPMedia(); err != nil {
+			return runtime, runtime.fail("register MMPP media", err)
+		}
+	}
 	isMIDlet, err := machine.IsSubclassOf(archive.Descriptor.MainClass, midp.MIDletClass)
 	if err != nil {
 		return runtime, runtime.fail("validate", fmt.Errorf("main class: %w", err))
@@ -978,6 +983,8 @@ func (runtime *Runtime) registerMIDletNatives() error {
 		{midp.GraphicsClass, "setColor", "(I)V", runtime.setGraphicsColor},
 		{midp.GraphicsClass, "setColor", "(III)V", runtime.setGraphicsColorRGB},
 		{midp.GraphicsClass, "setGrayScale", "(I)V", runtime.setGraphicsGrayScale},
+		{midp.GraphicsClass, "setStrokeStyle", "(I)V", runtime.setGraphicsStrokeStyle},
+		{midp.GraphicsClass, "getStrokeStyle", "()I", runtime.getGraphicsStrokeStyle},
 		{midp.GraphicsClass, "getColor", "()I", runtime.getGraphicsColor},
 		{midp.GraphicsClass, "getFont", "()Ljavax/microedition/lcdui/Font;", runtime.getGraphicsFont},
 		{midp.GraphicsClass, "setFont", "(Ljavax/microedition/lcdui/Font;)V", runtime.setGraphicsFont},
@@ -997,10 +1004,10 @@ func (runtime *Runtime) registerMIDletNatives() error {
 		// The curve pairs. A MIDlet reaching one of these used to fail to
 		// resolve the method at all, which ends the title rather than drawing
 		// the wrong shape.
-		{midp.GraphicsClass, "fillRoundRect", "(IIIIII)V", runtime.graphicsCurve(curve.FillRoundRectWithin)},
-		{midp.GraphicsClass, "drawRoundRect", "(IIIIII)V", runtime.graphicsCurve(curve.DrawRoundRectWithin)},
-		{midp.GraphicsClass, "fillArc", "(IIIIII)V", runtime.graphicsCurve(curve.FillArcWithin)},
-		{midp.GraphicsClass, "drawArc", "(IIIIII)V", runtime.graphicsCurve(curve.DrawArcWithin)},
+		{midp.GraphicsClass, "fillRoundRect", "(IIIIII)V", runtime.graphicsCurve(curve.FillRoundRectWithin, false)},
+		{midp.GraphicsClass, "drawRoundRect", "(IIIIII)V", runtime.graphicsCurve(curve.DrawRoundRectWithin, true)},
+		{midp.GraphicsClass, "fillArc", "(IIIIII)V", runtime.graphicsCurve(curve.FillArcWithin, false)},
+		{midp.GraphicsClass, "drawArc", "(IIIIII)V", runtime.graphicsCurve(curve.DrawArcWithin, true)},
 		{midp.GraphicsClass, "drawImage", "(Ljavax/microedition/lcdui/Image;III)V", runtime.drawGraphicsImage},
 		{midp.GraphicsClass, "drawRegion", "(Ljavax/microedition/lcdui/Image;IIIIIIII)V", runtime.drawGraphicsRegion},
 		{midp.GraphicsClass, "drawRGB", "([IIIIIIIZ)V", runtime.drawGraphicsRGB},

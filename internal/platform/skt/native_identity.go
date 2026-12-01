@@ -7,6 +7,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/platform/compatibility"
+	"github.com/movingwoo/wfeature/internal/wipic"
 )
 
 // A native package is a handset's installed directory, so what the title wrote
@@ -122,7 +123,8 @@ func (archive *NativeArchive) ApplyIdentityCompatibility(code []byte, configured
 		return "", "", fmt.Errorf("executable is not parsed")
 	}
 	executable := archive.Executable
-	if configuredNumber != "" && (len(executable.registeredFixes()) != 0 || executable.readsPairedCertificate()) {
+	usesRecord := compatibility.HasFix("skt", compatibility.NativeModule, hex.EncodeToString(executable.Digest[:]), compatibility.SKTNativePackagedSubscriber)
+	if configuredNumber != "" && (usesRecord || len(executable.registeredFixes()) != 0 || executable.readsPairedCertificate()) {
 		return backend.AuthenticationGuestManaged, configuredNumber, nil
 	}
 	status, err := executable.ApplyIdentityCompatibility(code)
@@ -132,7 +134,25 @@ func (archive *NativeArchive) ApplyIdentityCompatibility(code []byte, configured
 	if paired := archive.PairedCertificateSubscriber(); paired != "" {
 		return backend.AuthenticationSKTNativeCertificate, paired, nil
 	}
+	if usesRecord {
+		if number := packagedSubscriber(archive.Files["mmm.sav"]); number != "" {
+			return backend.AuthenticationSKTNativeSaveSubscriber, number, nil
+		}
+	}
 	return status, "", nil
+}
+
+// The reader compares MIN with the NUL-padded string in the first 16
+// bytes. Byte 16 is a separate guest field.
+func packagedSubscriber(record []byte) string {
+	if len(record) != 17 {
+		return ""
+	}
+	digits, padding, ok := bytes.Cut(record[:16], []byte{0})
+	if !ok || len(bytes.Trim(padding, "\x00")) != 0 || wipic.ValidateSubscriberNumber(string(digits)) != nil {
+		return ""
+	}
+	return string(digits)
 }
 
 // representativeStatus picks the one status the session reports for a set of

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
+	"github.com/movingwoo/wfeature/internal/platform/detect"
 )
 
 // An earlier KTF download package carries no descriptor and no JAR. Where the
@@ -124,10 +126,12 @@ func nativeFields(section []byte) []NativeField {
 
 // NativeArchive is an opened earlier-generation KTF package.
 type NativeArchive struct {
-	Info       NativeInfo
-	ModuleName string
-	Module     []byte
-	Files      map[string][]byte
+	Info             NativeInfo
+	ModuleName       string
+	recoveredClassID uint32
+	compactDisplay   bool
+	Module           []byte
+	Files            map[string][]byte
 }
 
 // GuestFiles composes the guest filesystem view. Unlike the descriptor package
@@ -155,24 +159,7 @@ func IsNativePackage(files map[string][]byte) bool {
 	for name := range files {
 		names = append(names, name)
 	}
-	return isNativeShape(names)
-}
-
-// isNativeShape reports whether a set of unwrapped entry names is this
-// package's. The pair is the discriminator and it has to be a pair: a lone
-// `.mod` is a common enough extension that claiming an archive for it would be
-// a guess, while a `.mif` beside exactly one `.mod` is this package's shape.
-func isNativeShape(names []string) bool {
-	info, module := 0, 0
-	for _, name := range names {
-		switch strings.ToLower(path.Ext(name)) {
-		case nativeInfoExtension:
-			info++
-		case nativeModuleExtension:
-			module++
-		}
-	}
-	return info == 1 && module == 1
+	return detect.IsKTFNativePackage(names)
 }
 
 // OpenNative reads an earlier-generation KTF package.
@@ -215,11 +202,23 @@ func OpenNative(data []byte) (*NativeArchive, error) {
 			archive.Files[name] = contents
 		}
 	}
+	revision := compatibility.IdentifyNative("ktf", archive.Module)
+	archive.compactDisplay = revision.Has(compatibility.KTFBREWCompactDisplay) || revision.Has(compatibility.KTFBREWDirectDisplay)
 	if infoName == "" {
-		return nil, fmt.Errorf("KTF native package has no %s", nativeInfoExtension)
+		if !IsNativePackage(files) || !revision.Has(compatibility.KTFBREWMissingAppletInfo) {
+			return nil, fmt.Errorf("KTF native package has no %s", nativeInfoExtension)
+		}
+		// This factory compares its class argument against this literal before
+		// constructing the applet. Use it for save ownership when no MIF was preserved.
+		archive.recoveredClassID = 0x010135cc
+		archive.Info.ApplicationID = archive.recoveredClassID
+		archive.Info.Name = strings.TrimSuffix(path.Base(archive.ModuleName), path.Ext(archive.ModuleName))
 	}
 	if archive.ModuleName == "" {
 		return nil, fmt.Errorf("KTF native package has no %s", nativeModuleExtension)
+	}
+	if revision.Has(compatibility.KTFWithheldPrivateFile) {
+		archive.Files = withholdPrivateFiles(archive.Files, revision.Digest())
 	}
 	return archive, nil
 }

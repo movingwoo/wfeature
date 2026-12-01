@@ -835,10 +835,10 @@ encoded names.
 ## Input, compatibility, and limits
 
 The Host owns held-key repeat timing and releases held input when control is
-lost. Pointer support is reported per game in `can_touch`: a KTF WIPI Java title
-whose classes declare a pointer callback takes it, while SKT, LGT and the
-earlier KTF native package do not. Keypad layouts and sizing are browser
-preferences; supported IME composition stays local until a complete text commit.
+lost. The `can_touch` flag enables the game's touch surface for KTF WIPI
+classes that declare a pointer callback and SKT Clets with a recognized
+touch handler. Keypad layout and sizing are browser preferences. Supported
+IME composition stays local until a complete text commit.
 
 Recognized offline authentication is selected automatically for new sessions.
 The page has no authentication switch, and an `authentication` field from an

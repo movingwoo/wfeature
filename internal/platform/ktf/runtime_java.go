@@ -529,6 +529,14 @@ func init() {
 				{class: "java/lang/Integer", name: "doubleValue", descriptor: "()D", accessFlags: 0x0001},
 			},
 		},
+		jvm.FloatClass: {
+			name: jvm.FloatClass, superName: jvm.ObjectClass, accessFlags: 0x0031,
+			methods: []runtimeJavaMethod{
+				{class: jvm.FloatClass, name: "<init>", descriptor: "(F)V", accessFlags: 0x0001},
+				{class: jvm.FloatClass, name: "floatValue", descriptor: "()F", accessFlags: 0x0001},
+				{class: jvm.FloatClass, name: "intValue", descriptor: "()I", accessFlags: 0x0001},
+			},
+		},
 		// java/lang/Boolean is the fourth box, and the one nothing published
 		// until a title asked for it. TRUE and FALSE are the two instances the
 		// specification names; they come from the core library's own class
@@ -2231,7 +2239,7 @@ func runtimeImageCreateFromResource(runtime *initializationRuntime, _ *jvm.VM, a
 	if !ok {
 		return jvm.VoidValue(), fmt.Errorf("Image.createImage name is not a string")
 	}
-	data, exists := runtime.client.Resources[strings.TrimPrefix(name, "/")]
+	data, exists := runtime.client.Resources[jarResourceName(strings.TrimPrefix(name, "/"))]
 	if !exists {
 		return jvm.VoidValue(), &jvm.GuestException{
 			Object:  &jvm.Object{ClassName: "java/io/IOException", Native: "image not found: " + name},
@@ -2638,10 +2646,10 @@ func runtimeClassGetResourceAsStream(runtime *initializationRuntime, vm *jvm.VM,
 	if !ok {
 		return jvm.VoidValue(), fmt.Errorf("Class.getResourceAsStream name is not a string")
 	}
-	resourceName := name
+	resourceName := jarResourceName(name)
 	if strings.HasPrefix(resourceName, "/") {
 		resourceName = strings.TrimPrefix(resourceName, "/")
-	} else if packageEnd := strings.LastIndex(className, "/"); packageEnd >= 0 {
+	} else if packageEnd := strings.LastIndex(className, "/"); resourceName == name && packageEnd >= 0 {
 		resourceName = className[:packageEnd+1] + resourceName
 	}
 	cleaned := path.Clean(resourceName)

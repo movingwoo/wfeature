@@ -30,6 +30,16 @@ public final class DisplayMIDlet extends MIDlet {
     protected void destroyApp(boolean unconditional) {
     }
 
+    public static int displayColors() {
+        return display.isColor() ? display.numColors() : 0;
+    }
+
+    public static boolean hasStartupMemory() {
+        Runtime runtime = Runtime.getRuntime();
+        long available = runtime.freeMemory();
+        return available > 300000 && available <= runtime.totalMemory();
+    }
+
     public static int displayState() {
         int state = 0;
         if (stableDisplay) {

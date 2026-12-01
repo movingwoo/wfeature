@@ -9,6 +9,55 @@ import (
 	"github.com/movingwoo/wfeature/internal/backend"
 )
 
+func TestVisiblePaintingShellReceivesRepaints(t *testing.T) {
+	client := fixtureClient(t)
+	writeJavaClassFixture(t, client)
+	class, err := client.prepareJavaClass(t.Context(), client.thread, fixtureClassHandle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	class.Record.Methods = append(class.Record.Methods, javaMember{Name: "paint", Descriptor: "(Lorg/kwis/msp/lcdui/Graphics;)V", Body: installThumb(t, client, 0x4770)})
+	const shell = "org/kwis/msp/lwc/ShellComponent"
+	var previous uint32
+	for range 2 {
+		object, err := client.allocateJavaInstance(class.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustJavaCall(t, client, shell+".<init>()V", object)
+		mustJavaCall(t, client, shell+".show()V", object)
+		if previous != 0 {
+			mustJavaCall(t, client, shell+".hide()V", previous)
+		}
+		if rt := client.javaRuntimeState(); rt.card != object || !rt.cardDirty {
+			t.Fatalf("display shows %#x, dirty %v; want %#x", rt.card, rt.cardDirty, object)
+		}
+		previous = object
+	}
+	mustJavaCall(t, client, shell+".hide()V", previous)
+	if client.javaRuntimeState().card != 0 {
+		t.Fatal("hidden shell retained the display")
+	}
+}
+
+func TestShellComponentReportsConstructedSize(t *testing.T) {
+	client := fixtureClient(t)
+	const shell = "org/kwis/msp/lwc/ShellComponent"
+	const component = "org/kwis/msp/lwc/Component"
+	object, err := newTestObject(t, client, shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustJavaCall(t, client, shell+".<init>()V", object)
+	if w, h := mustJavaCall(t, client, component+".getWidth()I", object), mustJavaCall(t, client, component+".getHeight()I", object); int(w) != client.screen.width || int(h) != client.screen.height {
+		t.Fatalf("default shell = %dx%d", w, h)
+	}
+	mustJavaCall(t, client, shell+".<init>(IIII)V", object, 2, 3, 40, 30)
+	if w, h := mustJavaCall(t, client, component+".getWidth()I", object), mustJavaCall(t, client, component+".getHeight()I", object); w != 40 || h != 30 {
+		t.Fatalf("explicit shell = %dx%d", w, h)
+	}
+}
+
 // A text component holds what it was built with, and the calls that edit it are
 // the half a title can use without a widget being drawn: the handset's own
 // input method drives them there, and a title that edits its own box drives

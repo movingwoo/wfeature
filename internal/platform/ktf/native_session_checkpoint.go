@@ -81,6 +81,13 @@ func (session *NativeSession) CaptureCheckpointWithSession(ctx context.Context, 
 	if session.options.disablesPackagedCertificate(session.Archive) {
 		runtime = nativeNoAuthenticationRecord{Runtime: shapes}
 	}
+	if timers := session.platform.timers; len(timers) > 1 {
+		extra := make([]nativeFrameState, 0, len(timers)-1)
+		for _, timer := range timers[1:] {
+			extra = append(extra, nativeFrameState{timer.interval, timer.due.Sub(now), timer.function, timer.context})
+		}
+		runtime = nativeTimersRecord{Version: 1, Runtime: shapes, Extra: extra, DisableAuthentication: session.options.disablesPackagedCertificate(session.Archive)}
+	}
 	record, err := backend.EncodeCheckpointRecord(runtime)
 	if err != nil {
 		return backend.Checkpoint{}, err
@@ -95,7 +102,15 @@ func (session *NativeSession) CaptureCheckpointWithSession(ctx context.Context, 
 // on a placeholder store that answers nothing. Its open files have no bytes
 // yet. Commit reads them from the live store, binds the session to that store
 // and adopts it without running guest code; it replaces no save.
+type nativeTimersRecord struct {
+	Version               uint32
+	Runtime               nativeShapesRecord
+	Extra                 []nativeFrameState
+	DisableAuthentication bool
+}
+
 type PreparedNativeSession struct {
+	extraTimers []nativeFrameState
 	session     *NativeSession
 	state       nativeState
 	placeholder *backend.DetachedSaveStore
@@ -134,19 +149,49 @@ func PrepareNativeSessionCheckpoint(archive []byte, checkpoint backend.Checkpoin
 	if err != nil {
 		return nil, err
 	}
-	saved, shapes, err := decodeNativeRecord(checkpoint.Runtime, options.disablesPackagedCertificate(opened))
+	disabled := options.disablesPackagedCertificate(opened)
+	saved, shapes, err := decodeNativeRecord(checkpoint.Runtime, disabled)
+	var extra []nativeFrameState
 	if err != nil {
-		return nil, err
+		var timers nativeTimersRecord
+		if backend.DecodeCheckpointRecord(checkpoint.Runtime, &timers) != nil {
+			return nil, err
+		}
+		if timers.Version != 1 || timers.Runtime.Version != nativeShapesRecordVersion || timers.DisableAuthentication != disabled ||
+			len(timers.Extra) == 0 || len(timers.Extra) >= nativeMaxTimers || timers.Runtime.State.Frame == nil {
+			return nil, fmt.Errorf("KTF native checkpoint has invalid timers")
+		}
+		saved, shapes, extra = timers.Runtime.State, timers.Runtime.Shapes, timers.Extra
+		if err := shapes.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if saved.Version != nativeStateVersion {
 		return nil, fmt.Errorf("KTF native checkpoint record is version %d and this build reads %d: %w", saved.Version, nativeStateVersion, backend.ErrCheckpointVersion)
 	}
-	prepared := &PreparedNativeSession{state: saved, placeholder: backend.NewDetachedSaveStore()}
+	prepared := &PreparedNativeSession{state: saved, extraTimers: extra, placeholder: backend.NewDetachedSaveStore()}
 	detached := options
 	detached.SaveStore, detached.AudioSink = prepared.placeholder, nil
 	prepared.session, err = restoreNativeState(opened, saved, detached)
 	if err != nil {
 		return nil, err
+	}
+	if len(extra) > 0 {
+		platform := prepared.session.platform
+		now := platform.clock.Now()
+		keys := map[[2]uint32]bool{{saved.Frame.Function, saved.Frame.Context}: true}
+		last := saved.Frame.Remaining
+		for _, timer := range extra {
+			key := [2]uint32{timer.Function, timer.Context}
+			if keys[key] || timer.Remaining < last {
+				return nil, fmt.Errorf("KTF native checkpoint has duplicate or unordered timers")
+			}
+			if err := timer.validate(platform.client.core.Memory(), saved.Speed); err != nil {
+				return nil, err
+			}
+			last, keys[key] = timer.Remaining, true
+			platform.timers = append(platform.timers, nativeSchedule{timer.Interval, timer.Function, timer.Context, now.Add(timer.Remaining)})
+		}
 	}
 	prepared.session.platform.shapes = shapes.restore()
 	prepared.session.archiveIdentity = identity
@@ -248,7 +293,10 @@ func (prepared *PreparedNativeSession) Commit(ctx context.Context, previous *Nat
 	platform.started, session.started = now.Add(-saved.Elapsed), now.Add(-saved.SessionElapsed)
 	platform.timedDue = saved.TimedDue.restore(now)
 	if saved.Frame != nil {
-		platform.frame.due = now.Add(saved.Frame.Remaining)
+		platform.timers[0].due = now.Add(saved.Frame.Remaining)
+		for index, timer := range prepared.extraTimers {
+			platform.timers[index+1].due = now.Add(timer.Remaining)
+		}
 	}
 	platform.audio.ActivateOutputClock()
 	platform.audio.SetSink(session.options.AudioSink)

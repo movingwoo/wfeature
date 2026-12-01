@@ -14,9 +14,13 @@ const (
 	certificateStandard certificateMessageLayout = iota
 	certificateModelOnly
 	certificateExtendedHello
+	certificateFlaggedHandset
 )
 
 const certificateExtendedHelloSize = 108
+
+// Stage 2 closes either exchange. Stage 3 follows the separate backup hello.
+const certificateBackupQueryStage = 3
 
 // certificateMessageRevision is one recognized native revision of the
 // exchange: the fields its client writes that the session does not supply, and
@@ -27,6 +31,7 @@ type certificateMessageRevision struct {
 	layout                certificateMessageLayout
 	helloCode             [2]byte
 	unassignedCertificate string
+	backupApplication     string
 	// code is bytes 6 and 7 of the second request, and product the field that
 	// follows the model and its one-byte flag there. One revision sends no
 	// product.
@@ -59,6 +64,10 @@ var certificateMessageRevisions = map[string]certificateMessageRevision{
 	"ca3f14e043fcd1659b894144d31053042d7f8f0f8d2a4c07b3aff8ab8879f8e4": {
 		version: "1.0.2", layout: certificateExtendedHello, code: [2]byte{4, 0x12}, product: "0002CB6A",
 		dial: 0x2dc81, socket: 0x2db21, address: 0xfc4273d3, port: 0x1d3b,
+	},
+	"fa464d6704a340877fd29c40ebb236bfe29cc0b4a39b53a808a3cc4c0e41aae1": {
+		version: "CHOTA.v.1.0.1", layout: certificateFlaggedHandset, code: [2]byte{4, 3}, product: "0002898D", backupApplication: "CHOTA",
+		dial: 0x474f9, socket: 0x473f9, address: 0xfa4273d3, port: 0x1d3b,
 	},
 	"f11086c249b305152625674c4accba4fd705d59ade956824b4c45ea3cea7576f": {
 		version: "1.0.1", helloCode: [2]byte{4, 0x2c}, code: [2]byte{4, 0x2c}, product: "01042875",
@@ -112,30 +121,72 @@ func certificateMessageNetwork(revision certificateMessageRevision, identity, mo
 	} else {
 		copy(handset[59:79], revision.product)
 	}
+	if revision.layout == certificateFlaggedHandset {
+		// The hello carries two NUL-terminated "0" strings. The handset
+		// request uses operation 18 and sets the flag before the product.
+		hello[47], hello[63] = '0', '0'
+		handset[5], handset[58] = 18, 1
+
+		if len(revision.backupApplication) == 0 || len(revision.backupApplication) >= 30 {
+			return nil
+		}
+		n.backupHello = make([]byte, 103)
+		copy(n.backupHello, hello)
+		n.backupHello[1], n.backupHello[6], n.backupHello[10] = 103, 0xee, 8
+		copy(n.backupHello[73:], revision.backupApplication)
+	}
 	n.unassignedCertificate = revision.unassignedCertificate
 	n.certificateRequests = [2][]byte{hello, handset}
 	return n
 }
 
 func (n *notificationNetwork) writeCertificateMessageRequest(s *notificationSocketState, data []byte) bool {
-	if s.failed || s.stage >= 2 || len(s.response) != 0 || len(s.pendingResponse) != 0 {
+	if s.failed || len(s.response) != 0 || len(s.pendingResponse) != 0 {
 		return false
 	}
-	expected := n.certificateRequests[s.stage]
-	if len(expected) == 0 || len(data) > len(expected)-len(s.request) {
+	var expected []byte
+	switch s.stage {
+	case 0, 1:
+		expected = n.certificateRequests[s.stage]
+	case certificateBackupQueryStage:
+		if len(n.backupHello) == 0 {
+			return false
+		}
+		expected = []byte{0, 7, 0, 207, 0, 7, 208}
+	default:
+		return false
+	}
+	limit := len(expected)
+	if s.stage == 0 {
+		limit = max(limit, len(n.backupHello))
+	}
+	if limit == 0 || len(data) > limit-len(s.request) {
 		return false
 	}
 	s.request = append(s.request, data...)
-	if !bytes.HasPrefix(expected, s.request) {
+	backupHello := s.stage == 0 && len(n.backupHello) != 0 && bytes.HasPrefix(n.backupHello, s.request)
+	if backupHello {
+		expected = n.backupHello
+	} else if !bytes.HasPrefix(expected, s.request) {
 		return false
 	}
 	if len(s.request) != len(expected) {
 		return true
 	}
 	s.request = nil
-	if s.stage == 0 {
+	switch s.stage {
+	case 0:
 		s.pendingResponse = []byte{0, 5, 0, 0, 0}
-	} else {
+		s.stage = 1
+		if backupHello {
+			s.stage = certificateBackupQueryStage
+		}
+	case certificateBackupQueryStage:
+		// Opcode 207 reads a byte, the four-byte backup length, then a
+		// short. The empty local store has zero bytes to download.
+		s.pendingResponse = []byte{0, 12, 0, 207, 0, 0, 0, 0, 0, 0, 0, 0}
+		s.stage = 2
+	case 1:
 		message := []byte(localNotificationMessage)
 		response := make([]byte, 8+len(message))
 		binary.BigEndian.PutUint16(response, uint16(len(response)))
@@ -143,9 +194,9 @@ func (n *notificationNetwork) writeCertificateMessageRequest(s *notificationSock
 		binary.BigEndian.PutUint16(response[6:], uint16(len(message)))
 		copy(response[8:], message)
 		s.pendingResponse = response
+		s.stage = 2
 	}
 	// Delivery at the next service boundary avoids reentering the guest's
 	// response parser before its send routine finishes changing UI state.
-	s.stage++
 	return true
 }

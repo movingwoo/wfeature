@@ -28,6 +28,7 @@ type notificationNetwork struct {
 	identity              string
 	authenticationRequest []byte
 	certificateRequests   [2][]byte
+	backupHello           []byte
 	unassignedCertificate string
 	active                bool
 	next                  uint32
@@ -211,7 +212,7 @@ func (client *Client) notificationSocketCall(thread *armcore.Thread, slot uint32
 		s.write = notificationCallback{args[1], args[2], n.serial}
 		return 0
 	case slotNetSocketWrite:
-		if !s.connected || s.failed || args[2] > uint32(max(100, len(n.certificateRequests[0]))) {
+		if !s.connected || s.failed || args[2] > uint32(max(100, len(n.certificateRequests[0]), len(n.backupHello))) {
 			return wipiError
 		}
 		if args[2] == 0 {

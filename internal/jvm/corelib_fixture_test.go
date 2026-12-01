@@ -49,6 +49,7 @@ func TestCompiledCodeReachesTheRestOfTheSharedCLDCLibrary(t *testing.T) {
 		{"writers", "h/i!/abc/cde/,true,SIOOBE,NPE,NPE|true,true,true,c3a9f09f9880,IOE,UEE,NPE,NPE"},
 		{"utf", "hié가,hié가,hié가,20,1,UTFDFE,UTFDFE,EOF,NPE"},
 		{"classes", "LibraryMembers$Made,1,InstantiationException,InstantiationException,IllegalAccessException,IllegalStateException:refused,InstantiationException,InstantiationException,java.util.Vector"},
+		{"floats", "-3,true,0,2147483647"},
 	} {
 		result, err := vm.InvokeStatic("LibraryMembers", line.method, "()Ljava/lang/String;")
 		if err != nil {

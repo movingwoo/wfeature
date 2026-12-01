@@ -8,7 +8,7 @@ import "github.com/movingwoo/wfeature/internal/jvm"
 // itself. A method with no body here is either abstract, or a native the
 // platform registers because its answer depends on the Host.
 
-func definitions() []jvm.ClassDefinition {
+func definitions(keys CanvasKeys) []jvm.ClassDefinition {
 	classes := []jvm.ClassDefinition{
 		{
 			Name:      "javax/microedition/io/Connection",
@@ -261,7 +261,7 @@ func definitions() []jvm.ClassDefinition {
 				{Name: "repaint", Descriptor: "()V", Access: jvm.AccessPublic | jvm.AccessFinal, Body: canvasRepaint},
 				{Name: "repaint", Descriptor: "(IIII)V", Access: jvm.AccessPublic | jvm.AccessFinal | jvm.AccessNative},
 				{Name: "serviceRepaints", Descriptor: "()V", Access: jvm.AccessPublic | jvm.AccessFinal | jvm.AccessNative},
-				{Name: "getGameAction", Descriptor: "(I)I", Access: jvm.AccessPublic, Body: canvasGameAction},
+				{Name: "getGameAction", Descriptor: "(I)I", Access: jvm.AccessPublic, Body: keys.gameAction},
 				{Name: "getKeyCode", Descriptor: "(I)I", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "getKeyName", Descriptor: "(I)Ljava/lang/String;", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "setFullScreenMode", Descriptor: "(Z)V", Access: jvm.AccessPublic | jvm.AccessNative},
@@ -382,6 +382,8 @@ func definitions() []jvm.ClassDefinition {
 			Access:    jvm.AccessPublic,
 			Methods: []jvm.MethodDefinition{
 				{Name: "getDisplay", Descriptor: "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessNative},
+				{Name: "isColor", Descriptor: "()Z", Access: jvm.AccessPublic, Body: answerBool(true)},
+				{Name: "numColors", Descriptor: "()I", Access: jvm.AccessPublic, Body: answerInt(1 << 24)},
 				{Name: "getCurrent", Descriptor: "()Ljavax/microedition/lcdui/Displayable;", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "setCurrent", Descriptor: "(Ljavax/microedition/lcdui/Displayable;)V", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "callSerially", Descriptor: "(Ljava/lang/Runnable;)V", Access: jvm.AccessPublic | jvm.AccessNative},
@@ -468,6 +470,8 @@ func definitions() []jvm.ClassDefinition {
 			SuperName: "java/lang/Object",
 			Access:    jvm.AccessPublic | jvm.AccessFinal,
 			Fields: []jvm.FieldDefinition{
+				{Name: "SOLID", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(0)},
+				{Name: "DOTTED", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(1)},
 				{Name: "HCENTER", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(1)},
 				{Name: "VCENTER", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(2)},
 				{Name: "LEFT", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(4)},
@@ -477,6 +481,8 @@ func definitions() []jvm.ClassDefinition {
 				{Name: "BASELINE", Descriptor: "I", Access: jvm.AccessPublic | jvm.AccessStatic | jvm.AccessFinal, Constant: jvm.IntValue(64)},
 			},
 			Methods: []jvm.MethodDefinition{
+				{Name: "setStrokeStyle", Descriptor: "(I)V", Access: jvm.AccessPublic | jvm.AccessNative},
+				{Name: "getStrokeStyle", Descriptor: "()I", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "getFont", Descriptor: "()Ljavax/microedition/lcdui/Font;", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "setFont", Descriptor: "(Ljavax/microedition/lcdui/Font;)V", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "setColor", Descriptor: "(I)V", Access: jvm.AccessPublic | jvm.AccessNative},

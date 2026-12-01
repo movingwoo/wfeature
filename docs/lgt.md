@@ -8,6 +8,14 @@ are in [LGT history](history/lgt.md).
 
 ## Packages and loading
 
+An installed ezJava MIDP suite has a `DESC.jad` beside `0.jar`. Its CLDC and
+MIDP declarations and carrier download path identify the package. The session
+loads the local JAR using the MIDP engine and keeps its LGT identity for the
+picker, save ownership and quick saves. The JAD can supply the automatic LCD
+size and request a canvas without a command strip. The observed suite uses a
+176 × 200 canvas. Its `mmpp.media` calls use the shared audio and vibration
+services.
+
 A descriptor-based archive contains `app_info` beside a JAR whose `binary.mod` entry is
 the ELF module. The descriptor supplies AID, PID, and the main class; unknown keys are
 kept. Descriptor-named JARs take precedence. If that match is absent, a single
@@ -578,7 +586,7 @@ session-only adapter. These runs verify file handling. The origin of the
 saved success word and a carrier enrollment response are unverified.
 See the [file formats and offline services](authentication.md).
 
-Five recognized native revisions complete their two-stage certificate exchange
+Six recognized native revisions complete their two-stage certificate exchange
 through the same bounded local socket service. Requests must match the session
 identity, model and the revision's observed protocol fields (client field, code
 word and product field). The nonempty local message lets
@@ -588,6 +596,20 @@ Unknown exchanges still fail, and the authentication diagnostic opt-out disables
 this behavior. See the [protocol evidence](history/lgt.md#lgt-qa-2026-09-21-certificate-message-compatibility),
 [second revision](history/lgt.md#lgt-new-archives-2026-10-19-certificate-message),
 and [later request layouts](history/lgt.md#lgt-puzzle-archives-2026-11-18).
+
+<a id="lgt-certificate-message-flagged-handset"></a>
+
+The sixth revision sends a 73-byte greeting with two NUL-terminated zero
+strings. Its 79-byte handset request sets the flag before the product field.
+The guest accepts the local informational message and writes its own receipt.
+It then checks for an existing backup on a separate connection. That greeting
+is 103 bytes and includes the application, version and session subscriber.
+The guest's seven-byte query selects operation 207 and requests up to 2,000
+bytes. Its response parser reads a byte, a four-byte data length and a
+two-byte field. The local store answers with an empty result. The guest
+starts a new game, writes its own preferences, and accepts the first puzzle
+move on both a clean launch and a relaunch. The exchange serves only the
+observed lookup.
 
 Two more recognized native modules get a packaged file adjusted, by exact
 fingerprint. One is served the certificate its archive ships under a directory

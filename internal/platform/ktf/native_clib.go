@@ -54,7 +54,8 @@ const (
 	// are the same. Its two call sites are what name it: the module reads the
 	// first bytes of a sound resource and compares four of them against the
 	// literals "MMMD" and "cmid", which are the two formats it can play.
-	nativeSlotCompare = 0xcc
+	nativeSlotCompare    = 0xcc
+	nativeSlotStringFind = 0xd8
 	// nativeSlotMemoryOrder is BREW's memcmp, where 0xcc is its strncmp. A
 	// later title searches a sound it has loaded for a run of bytes with it,
 	// and a trap's zero found the run at the first place it looked. The 2005
@@ -92,6 +93,7 @@ func (platform *NativePlatform) installLibrary() {
 	client.Serve(NativePlatformTable, nativeSlotFloatCompare, platform.laterOnly(platform.floatCompare))
 	client.Serve(NativePlatformTable, nativeSlotBoundedCopy, platform.memoryCopy)
 	client.Serve(NativePlatformTable, nativeSlotCompare, platform.memoryCompare)
+	client.Serve(NativePlatformTable, nativeSlotStringFind, platform.stringFind)
 	client.Serve(NativePlatformTable, nativeSlotMemoryOrder, platform.laterOnly(platform.memoryCompare))
 	client.Serve(NativePlatformTable, nativeSlotWiden, platform.laterOnly(platform.widen))
 }
@@ -267,6 +269,27 @@ func (platform *NativePlatform) stringOrder(thread *armcore.Thread) (uint32, err
 		return 0, err
 	}
 	return uint32(int32(bytes.Compare(left, right))), nil
+}
+
+// stringFind returns the guest address of the first matching substring.
+func (platform *NativePlatform) stringFind(thread *armcore.Thread) (uint32, error) {
+	args, err := nativeArguments(thread, 2)
+	if err != nil {
+		return 0, err
+	}
+	text, err := platform.readString(args[0])
+	if err != nil {
+		return 0, err
+	}
+	needle, err := platform.readString(args[1])
+	if err != nil {
+		return 0, err
+	}
+	at := bytes.Index(text, needle)
+	if at < 0 {
+		return 0, nil
+	}
+	return args[0] + uint32(at), nil
 }
 
 // decimal reads a signed decimal number the way C's atoi does: leading white

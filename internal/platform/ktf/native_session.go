@@ -12,6 +12,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/cheat"
+	"github.com/movingwoo/wfeature/internal/platform/detect"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
@@ -97,7 +98,7 @@ func IsNativeArchive(data []byte) bool {
 			return false
 		}
 	}
-	return isNativeShape(names)
+	return detect.IsKTFNativePackage(names)
 }
 
 // NativeSaveOwner names the directory a title's saves belong in. The earlier

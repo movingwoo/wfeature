@@ -241,6 +241,13 @@ func (heap *checkpointHeap) rebuildCheckpointFiles(charge func(int64) error, rem
 		if err != nil {
 			return fail(err)
 		}
+		if file.mode == xFileReadResource {
+			file.node, err = runtime.xFileResource(key)
+			if err != nil {
+				return fail(err)
+			}
+			continue
+		}
 		fresh := runtime.files[key] == nil
 		node, err := runtime.xFileNodeLocked(key)
 		if err != nil {

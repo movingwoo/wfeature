@@ -588,10 +588,16 @@ public final class LibraryMembers {
         return out.toString();
     }
 
+    public static String floats() {
+        Float coordinate = new Float(-3.75f);
+        return coordinate.intValue() + "," + (coordinate.floatValue() == -3.75f) + ","
+                + new Float(Float.NaN).intValue() + "," + new Float(Float.POSITIVE_INFINITY).intValue();
+    }
+
     /** Every line, in the order the methods above are written. */
     public static String report() throws IOException, ClassNotFoundException {
         return text() + "\n" + buffer() + "\n" + collections() + "\n" + readers() + "\n" + writers() + "\n"
-                + utf() + "\n" + classes();
+                + utf() + "\n" + classes() + "\n" + floats();
     }
 
     private static String made(String name) throws ClassNotFoundException {

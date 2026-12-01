@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/platform/detect"
 	"golang.org/x/text/encoding/korean"
 )
 
@@ -89,7 +91,26 @@ func unpackArchiveWithin(data []byte, limits archiveLimits) (Descriptor, []byte,
 		}
 	}
 	if msdName == "" {
-		return Descriptor{}, nil, nil, nil
+		jad, file := detect.EZJavaPackage(reader)
+		if file == nil {
+			return Descriptor{}, nil, nil, nil
+		}
+		if uint64(len(jad)) > limits.entry {
+			return Descriptor{}, nil, nil, fmt.Errorf("LGT JAD exceeds %d bytes", limits.entry)
+		}
+		if err := spent.spend(uint64(len(jad))); err != nil {
+			return Descriptor{}, nil, nil, err
+		}
+		if !utf8.Valid(jad) {
+			jad = decodeArchiveText(jad)
+		}
+		descriptor, err := ParseDescriptor(jad)
+		if err != nil {
+			return Descriptor{}, nil, nil, fmt.Errorf("parse LGT JAD: %w", err)
+		}
+		descriptor.EZJava = true
+		jar, err := readArchiveEntry(reader, file.Name, spent)
+		return descriptor, jar, nil, err
 	}
 	msd, err := readArchiveEntry(reader, msdName, spent)
 	if err != nil {

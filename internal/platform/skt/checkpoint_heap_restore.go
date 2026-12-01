@@ -58,7 +58,7 @@ func (heap *checkpointHeap) restoreNative(p jvm.HeapExternalPayload) (any, error
 		if err != nil {
 			return nil, err
 		}
-		n := &graphicsContext{width: s.Width, height: s.Height, deviceClip: device, clip: clip, translateX: s.TranslateX, translateY: s.TranslateY, color: s.Color, alpha: s.Alpha, active: s.Active, font: refs[1]}
+		n := &graphicsContext{width: s.Width, height: s.Height, deviceClip: device, clip: clip, translateX: s.TranslateX, translateY: s.TranslateY, color: s.Color, alpha: s.Alpha, dotted: s.Dotted, active: s.Active, font: refs[1]}
 		heap.fixups = append(heap.fixups, func() error {
 			if _, err := checkpointNative[fontData](n.font); err != nil {
 				return err

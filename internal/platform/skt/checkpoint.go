@@ -139,7 +139,14 @@ func (runtime *Runtime) CaptureCheckpointWithSession(ctx context.Context, captur
 	if err = ctx.Err(); err != nil {
 		return backend.Checkpoint{}, err
 	}
-	return backend.Checkpoint{Identity: runtime.Archive.identity, Variant: backend.CheckpointSKTJava, Session: shared, Runtime: data}, nil
+	return backend.Checkpoint{Identity: runtime.Archive.identity, Variant: runtime.Archive.midpCheckpointVariant(), Session: shared, Runtime: data}, nil
+}
+
+func (archive *Archive) midpCheckpointVariant() uint16 {
+	if archive.Descriptor.EZJava {
+		return backend.CheckpointLGTEZJava
+	}
+	return backend.CheckpointSKTJava
 }
 
 type PreparedJavaSession struct {
@@ -179,7 +186,7 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	if checkpoint.Identity != backend.SaveIdentity(archive) {
 		return nil, backend.ErrCheckpointIdentity
 	}
-	if checkpoint.Variant != backend.CheckpointSKTJava {
+	if checkpoint.Variant != backend.CheckpointSKTJava && checkpoint.Variant != backend.CheckpointLGTEZJava {
 		return nil, backend.ErrCheckpointVersion
 	}
 	var saved javaCheckpointState
@@ -193,7 +200,7 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	if err != nil {
 		return nil, err
 	}
-	if opened.Script != nil {
+	if opened.Script != nil || opened.midpCheckpointVariant() != checkpoint.Variant {
 		return nil, backend.ErrCheckpointVersion
 	}
 	w, h := saved.Platform.dimensions()

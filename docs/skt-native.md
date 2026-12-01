@@ -70,7 +70,11 @@ entry says, so both regions are relocatable and a loader can place them
 anywhere. `Load` places the code at the KTF image base and the data at the same
 distance from it they were linked at, adding the base to every code and data
 address the table lists and leaving the self-relative words alone; it zero-fills
-the BSS after the data. Out-of-range or misaligned entries are refused.
+the BSS after the data. Two revisions place an absolute code relocation in
+the first word of BSS. The linked value of that zero-filled word is address
+zero. The loader materializes the BSS prefix through the last absolute
+relocation and leaves the remaining BSS demand-zero. Data relocations must
+fit wholly within the combined data and BSS mapping and be word-aligned.
 
 The resource archive opens `{0x10, 1, 0x10, "KO", directory size, 0, count}`,
 then `count` pairs of offset and size, then `count` NUL-terminated names; the
@@ -90,12 +94,12 @@ slots and their meaning, read off the local examples' call sites:
 | slot | table | notes |
 |---|---|---|
 | 0 | kernel | numbered as the KTF kernel interface on every slot through 31 a title calls. Handset additions include 37 (a setting by name, accepted), [45 (arm a timer with a zero option)](history/skt.md#skt-native-timer-2026-11-30), 50 (a browser launch, refused) and 63 (a text whose digits one title compares with 11000, refused so the title keeps its default). |
-| 1 | graphics | the KTF graphics table through `MC_grpPostEvent` at 36, then the input-method functions and the handset's own additions, among them 54, a title's list of font faces, refused: there is one face and no name for it, and the title keeps the font it has |
+| 1 | graphics | the KTF graphics table through `MC_grpPostEvent` at 36, then the input-method functions and the handset's own additions, among them 54, a title's list of font faces, refused: there is one face and no name for it, and the title keeps the font it has. The graphics table extends through handset property functions 78 and 79, so a read at offset 0x138 or 0x13c reaches the graphics handler |
 | 3 | filesystem | the specification's `MC_fs*` order, with `MC_fsIsExist` and `MC_fsTell` at 15 and 16 exchanged from the KTF table |
 | 4 | misc | `MC_miscBackLight` at 0 |
 | 5 | network | the specification's order, refused the way a KTF title's is |
 | 6 | utility | byte-order and address conversion |
-| 7 | media | named by its callers, a different numbering from both the specification and the KTF table; 31 is the default volume of a category named by text (`"GENERAL"`), answered with the device volume |
+| 7 | media | named by its callers, a different numbering from both the specification and the KTF table; 11 rewinds a clip when its time argument is zero, 20 sets the device volume and 31 is the default volume of a category named by text (`"GENERAL"`), answered with the device volume |
 | 9 | serial | refused |
 | 10 | phone | refused |
 | 11 | terminal resources | the phonebook; refused |
@@ -203,6 +207,17 @@ is untouched; the WIPI-C engine beneath it is the one KTF's C titles run on
 only guest bytes the loader changes, and only for the exact executables the
 registry names (see Identity compatibility).
 
+<a id="skt-native-pointer-events"></a>
+
+### Touch events
+
+One verified Clet uses handset events 23 for press, 24 for release and 25
+for drag. Its event entry reads two 32-bit screen coordinates from the
+address in the first parameter and copies them into its own event record.
+The registry marks this executable for the page's touch surface. Each touch
+borrows its coordinate record for the duration of the call. Other Clets
+retain their keypad controls.
+
 <a id="skt-native-identity"></a>
 
 ## Identity compatibility
@@ -307,6 +322,18 @@ A quick save made with the earlier
 comparison patch for this revision needs a new session because the checkpoint
 identifies the patched executable image. See the
 [evidence and replay](history/skt.md#skt-new-archives-2026-11-18-certificates)
+
+<a id="skt-native-identity-packaged-subscriber"></a>
+
+### Packaged subscriber record (`skt.native_packaged_subscriber`)
+
+One native reader loads a 17-byte installation record, reads the handset's
+`MIN` property, and compares its string against the record's first 16 bytes.
+For this executable revision, the implicit handset takes its subscriber number
+from that NUL-padded field. The final byte belongs to the guest. An explicit
+handset supplies its own number, and a missing or malformed field leaves the
+default handset in place. The guest performs its original record and identity
+checks. Its separate network prompts offer an offline path through the title.
 
 <a id="skt-native-quick-save"></a>
 

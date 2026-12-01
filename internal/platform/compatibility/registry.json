@@ -342,6 +342,18 @@
       "evidence": "docs/history/lgt.md#lgt-puzzle-archives-2026-11-18"
     },
     {
+      "id": "lgt-certificate-message-006",
+      "platform": "lgt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "fa464d6704a340877fd29c40ebb236bfe29cc0b4a39b53a808a3cc4c0e41aae1"
+      },
+      "fixes": [
+        "lgt.certificate_message"
+      ],
+      "evidence": "docs/lgt.md#lgt-certificate-message-flagged-handset"
+    },
+    {
       "id": "lgt-record-table-terminator-001",
       "platform": "lgt",
       "match": {
@@ -439,6 +451,30 @@
       "evidence": "docs/skt-native.md#skt-native-identity-paired-certificate"
     },
     {
+      "id": "skt-native-pointer-001",
+      "platform": "skt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "aed938aa7c0430d591b4fc2c3e66644f400c5b9191508a9439603ae61fb884fe"
+      },
+      "fixes": [
+        "skt.native_pointer_events"
+      ],
+      "evidence": "docs/skt-native.md#skt-native-pointer-events"
+    },
+    {
+      "id": "skt-native-subscriber-001",
+      "platform": "skt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "6bf506d1e1b7d515ad2178e725a0244724ee02c8e5d0a9b24797f2643fe8db87"
+      },
+      "fixes": [
+        "skt.native_packaged_subscriber"
+      ],
+      "evidence": "docs/skt-native.md#skt-native-identity-packaged-subscriber"
+    },
+    {
       "id": "skt-native-save-001",
       "platform": "skt",
       "match": {
@@ -462,6 +498,79 @@
         "skt.script_install_identity"
       ],
       "evidence": "docs/history/skt.md#sgs-install-identity-2026-11-20"
+    },
+    {
+      "id": "ktf-withheld-private-file-002",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "ca382383e4654072f6ec7e65225a8270e67d4b10b5f6a4e2bc0687a0f40b2f2e"
+      },
+      "fixes": [
+        "ktf.withheld_private_file"
+      ],
+      "evidence": "docs/ktf.md#withheld-private-files"
+    },
+    {
+      "id": "ktf-brew-compact-display-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "f8a1633cd6cedeaa58e61af8260647c8a5176581d291ffefd3579bacd4f97a5f"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/ktf.md#packages-and-execution"
+    },
+    {
+      "id": "ktf-brew-compact-display-002",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "2a8f77efa114542ac757c7414fe7347cf85817f6620e72a1dfd5f11191b83d7c"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/ktf.md#packages-and-execution"
+    },
+    {
+      "id": "ktf-brew-compact-display-003",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "6b0a31d29d433870ebd1f849fa3bb722ab239f5a6185d210a268a61666f6b5c6"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/ktf.md#packages-and-execution"
+    },
+    {
+      "id": "ktf-brew-direct-display-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "6c655333625da5b0f0ef78bff6ec23533572fb69f695afa3c756b885bef8577d"
+      },
+      "fixes": [
+        "ktf.brew_direct_display"
+      ],
+      "evidence": "docs/ktf.md#packages-and-execution"
+    },
+    {
+      "id": "ktf-brew-missing-applet-info-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "a9c03e442d6b2a617187a8277587e5527985d8c27662af1ea7c43e83434866cb"
+      },
+      "fixes": [
+        "ktf.brew_missing_applet_info",
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/ktf.md#packages-and-execution"
     },
     {
       "id": "ktf-brew-packaged-certificate-001",

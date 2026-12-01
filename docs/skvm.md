@@ -21,6 +21,12 @@ secondary classes to the primary class path. A main class that extends
 whose classes subclass their MIDP counterparts. An archive with an `.SGS` body
 starts through `StartScript` instead ([sgs.md](sgs.md)).
 
+MIDP `Display.isColor()` and `numColors()` report the 24-bit display.
+`Graphics` supports solid and dotted outlines and preserves the stroke style
+in a quick save. WIPI `HandsetProperty` returns the session's subscriber
+number for both identity keys. Its other values come from the shared handset
+property table. WIPI `Volume` uses the device output setting.
+
 MIDlet lifecycle work enters through bounded event processing. Guest Java
 threads run independently of Host ticks. Their first uncaught asynchronous
 error is retained and returned at the next `RunPending` boundary. Terminal
@@ -244,6 +250,10 @@ MIDP RMS and vendor files share the Host save boundary. A Jlet's WIPI `File`,
 the `fs/` paths `XFile` uses, the directories `mkdir` made are a list at
 `wipi/directories`, and a database is `jdb/<name>` with an index at
 `jdb/.index` (see [the WIPI library](../internal/api/wipi/README.md#storage)).
+`XFile.READ_RESOURCE` (8) opens the immutable packaged bytes and keeps an
+independent read cursor even when the save contains a file at the same path.
+Restoring a checkpoint reopens that resource at its saved cursor.
+
 `XFile` keys live under `fs/` beside RMS. A writable open of a missing path
 creates the file: an empty one that every later read sees at once — `exists`
 and `isFile` answer true, `filesize` and `sizeOf` 0, a later open finds it —

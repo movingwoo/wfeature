@@ -150,11 +150,25 @@ func Open(data []byte) (*Archive, error) {
 	jarName := descriptor.AID + ".jar"
 	jarData, ok := findEntry(files, jarName)
 	if !ok {
-		return nil, fmt.Errorf("KTF archive has no AID JAR %q", jarName)
+		// Some installers write the payload under the unassigned AID. The
+		// descriptor still identifies the application and its save owner.
+		placeholder, found := findEntry(files, "00000000.jar")
+		if !found {
+			return nil, fmt.Errorf("KTF archive has no AID JAR %q", jarName)
+		}
+		for name := range files {
+			if strings.EqualFold(path.Ext(name), ".jar") && !strings.EqualFold(name, "00000000.jar") {
+				return nil, fmt.Errorf("KTF archive has no unambiguous AID JAR %q", jarName)
+			}
+		}
+		jarName, jarData = "00000000.jar", placeholder
 	}
 	jar, err := OpenJAR(jarData)
 	if err != nil {
 		return nil, fmt.Errorf("open KTF JAR %q: %w", jarName, err)
+	}
+	if !ok && !bytes.Contains(jar.Client.Data, []byte("\x00"+descriptor.MainClass+"\x00")) {
+		return nil, fmt.Errorf("KTF placeholder JAR does not name the descriptor's main class %q", descriptor.MainClass)
 	}
 	return &Archive{
 		Descriptor: descriptor,
@@ -420,7 +434,11 @@ func readZIP(data []byte, label string) (map[string][]byte, error) {
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		name, err := safeEntryName(file.Name)
+		entryName := file.Name
+		if label == "KTF JAR" {
+			entryName = jarResourceName(entryName)
+		}
+		name, err := safeEntryName(entryName)
 		if err != nil {
 			return nil, fmt.Errorf("%s contains unsafe entry: %w", label, err)
 		}
@@ -458,6 +476,15 @@ func readZIP(data []byte, label string) (map[string][]byte, error) {
 		entries[name] = contents
 	}
 	return entries, nil
+}
+
+// An older packager and its Java program both call a flat asset directory
+// "../res". Give those names an in-archive key before path validation.
+func jarResourceName(name string) string {
+	if leaf, ok := strings.CutPrefix(name, "../res/"); ok && leaf != "" && leaf != "." && leaf != ".." && !strings.ContainsAny(leaf, "/\\:\x00") {
+		return "res/" + leaf
+	}
+	return name
 }
 
 func safeEntryName(name string) (string, error) {

@@ -150,6 +150,16 @@ func TestCertificateMessageRevisionRequests(t *testing.T) {
 			contract: notificationContract{dials: [2]uint32{0x2dc81, 0x2dc81}, socketCallback: 0x2db21, address: 0xfc4273d3, port: 0x1d3b},
 		},
 		{
+			module: "fa464d6704a340877fd29c40ebb236bfe29cc0b4a39b53a808a3cc4c0e41aae1",
+			observed: [2]string{
+				"004900000003f90000020543484f54412e762e312e302e3100000000000000303130303030303030303000" +
+					"000000003000000000000000000000000000000030000000000000000000",
+				"004f001400120403456d756c61746f72000000000000000000000000000000000000000000000000000000" +
+					"000000000000000000000000000000013030303238393844000000000000000000000000",
+			},
+			contract: notificationContract{dials: [2]uint32{0x474f9, 0x474f9}, socketCallback: 0x473f9, address: 0xfa4273d3, port: 0x1d3b},
+		},
+		{
 			module: "f11086c249b305152625674c4accba4fd705d59ade956824b4c45ea3cea7576f",
 			observed: [2]string{
 				"004900000003f9042c0205312e302e31000000000000000000000000000000303130303030303030303000000000000000000000000000000000000000000000000000000000000000",
@@ -171,6 +181,58 @@ func TestCertificateMessageRevisionRequests(t *testing.T) {
 		if n.contract != revision.contract {
 			t.Fatalf("revision %s socket contract %+v", revision.module, n.contract)
 		}
+	}
+}
+
+func TestCertificateMessageEmptyBackupLookup(t *testing.T) {
+	revision := certificateMessageRevisions["fa464d6704a340877fd29c40ebb236bfe29cc0b4a39b53a808a3cc4c0e41aae1"]
+	n := certificateMessageNetwork(revision, "01012345678", "Fixture")
+	hello, err := hex.DecodeString("006700000003ee0000020843484f54412e762e312e302e3100000000000000303130313233343536373800" +
+		"00000000300000000000000000000000000000003000000000000000000043484f544100000000000000" +
+		"000000000000000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := []byte{0, 7, 0, 207, 0, 7, 208}
+	if n.writeRequest(&notificationSocketState{}, query) {
+		t.Fatal("accepted a lookup before its hello")
+	}
+	for split := 1; split < len(hello); split++ {
+		socket := &notificationSocketState{}
+		if !n.writeRequest(socket, hello[:split]) || len(socket.pendingResponse) != 0 ||
+			!n.writeRequest(socket, hello[split:]) || !bytes.Equal(socket.pendingResponse, []byte{0, 5, 0, 0, 0}) {
+			t.Fatalf("backup hello split at %d", split)
+		}
+		socket.pendingResponse = nil
+		if !n.writeRequest(socket, query[:3]) || !n.writeRequest(socket, query[3:]) ||
+			!bytes.Equal(socket.pendingResponse, []byte{0, 12, 0, 207, 0, 0, 0, 0, 0, 0, 0, 0}) {
+			t.Fatal("missing empty backup result")
+		}
+		socket.pendingResponse = nil
+		if n.writeRequest(socket, query) {
+			t.Fatal("reused a completed lookup")
+		}
+	}
+	for i := range hello {
+		changed := bytes.Clone(hello)
+		changed[i] ^= 1
+		if n.writeRequest(&notificationSocketState{}, changed) {
+			t.Fatalf("accepted changed backup hello byte %d", i)
+		}
+	}
+	for _, bad := range [][]byte{n.certificateRequests[1], append(bytes.Clone(query), 0), {0, 7, 0, 206, 0, 7, 208}} {
+		socket := &notificationSocketState{}
+		if !n.writeRequest(socket, hello) {
+			t.Fatal("rejected backup hello")
+		}
+		socket.pendingResponse = nil
+		if n.writeRequest(socket, bad) {
+			t.Fatalf("accepted unrelated lookup request %x", bad)
+		}
+	}
+	other := certificateMessageNetwork(certificateMessageRevisions[firstCertificateMessageModule], "01012345678", "Fixture")
+	if other.writeRequest(&notificationSocketState{}, hello) {
+		t.Fatal("unrelated revision accepted the backup service")
 	}
 }
 

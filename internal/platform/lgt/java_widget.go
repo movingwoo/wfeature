@@ -30,6 +30,7 @@ type javaWidget struct {
 	maxLength int32
 	revision  uint64
 	kind      javaWidgetKind
+	box       [4]int32
 	// mode is the input constraint of a text component or the current mode of
 	// an InputMethodHandler. A handler's listener is kept so a Host edit can
 	// refuse a callback contract it cannot yet deliver.
@@ -82,6 +83,9 @@ func (client *Client) javaWidgetState(object uint32) *javaWidget {
 // javaWidgetMethods is the toolkit's own table, joined with the rest in
 // java_api.go.
 var javaWidgetMethods = map[string]javaPlatformMethod{
+	"org/kwis/msp/lwc/ContainerComponent.repaint()V":     {Words: 1, Implementat: javaShellRepaint},
+	"org/kwis/msp/lwc/ShellComponent.repaint(IIII)V":     {Words: 5, Implementat: javaShellRepaint},
+	"org/kwis/msp/lwc/ShellComponent.serviceRepaints()V": {Words: 1, Implementat: javaShellServiceRepaints},
 	// A text field and a text box are the same component to this platform:
 	// both are the specification's TextComponent with a starting string and an
 	// input constraint, and the difference between them is how the handset
@@ -447,7 +451,21 @@ func javaComponentShow(shown bool) func(*Client, context.Context, *armcore.Threa
 		}
 		state.shown = shown
 		state.visibilityRevision++
-		client.javaRuntimeState().widgetGeneration++
+		runtime := client.javaRuntimeState()
+		runtime.widgetGeneration++
+		if !shown && runtime.card == arguments[0] {
+			runtime.card, runtime.cardDirty = 0, false
+		} else if shown {
+			// A shell that paints its own screen receives the same input and
+			// repaint callbacks as a pushed card. Text overlays keep their card.
+			if class, ok := client.javaClassOfObject(arguments[0]); ok {
+				_, _, paints := client.findJavaWidgetMethod(class.Record, javaCardPaintMethod, "(Lorg/kwis/msp/lcdui/Graphics;)V")
+				current := runtime.widgets[runtime.card]
+				if paints && (runtime.card == 0 || current != nil && current.kind == javaWidgetShell) {
+					runtime.card, runtime.cardDirty = arguments[0], true
+				}
+			}
+		}
 		return 0, client.notifyJavaWidgetTree(
 			ctx, thread, arguments[0], state.visibilityRevision,
 			arguments[0], shown, map[uint32]bool{}, 0,
@@ -455,13 +473,39 @@ func javaComponentShow(shown bool) func(*Client, context.Context, *armcore.Threa
 	}
 }
 
+func javaShellRepaint(client *Client, _ context.Context, _ *armcore.Thread, args []uint32) (uint32, error) {
+	runtime := client.javaRuntimeState()
+	if runtime.card != 0 {
+		runtime.cardDirty = true
+	}
+	return 0, nil
+}
+
+func javaShellServiceRepaints(client *Client, ctx context.Context, thread *armcore.Thread, args []uint32) (uint32, error) {
+	if client.javaRuntimeState().card == 0 {
+		return 0, nil
+	}
+	return javaServiceRepaints(client, ctx, thread, args)
+}
+
 func javaShellComponentConstructor(
 	client *Client, _ context.Context, _ *armcore.Thread, arguments []uint32,
 ) (uint32, error) {
 	state := client.javaWidgetState(arguments[0])
 	state.kind = javaWidgetShell
+	if len(arguments) == 1 {
+		state.box = [4]int32{0, 0, int32(client.screen.width), int32(client.screen.height)}
+	} else {
+		state.box = [4]int32{int32(arguments[1]), int32(arguments[2]), int32(arguments[3]), int32(arguments[4])}
+	}
 	state.revision++
 	return 0, nil
+}
+
+func javaComponentDimension(index int) func(*Client, context.Context, *armcore.Thread, []uint32) (uint32, error) {
+	return func(client *Client, _ context.Context, _ *armcore.Thread, arguments []uint32) (uint32, error) {
+		return uint32(client.javaWidgetState(arguments[0]).box[index]), nil
+	}
 }
 
 // notifyJavaWidgetTree records the effective visibility transition and calls

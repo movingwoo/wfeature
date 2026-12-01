@@ -263,9 +263,10 @@ Behaviour a title depends on:
   `write(char[], int, int)`, and the writer sends the bytes `getBytes` would,
   unbuffered, holding a high surrogate until its pair arrives. The static
   `DataInputStream.readUTF(DataInput)` reads through the input it is given.
-- `Runtime.totalMemory` answers 2 MiB, the upper end of the 512 KiB–2 MiB the
-  handsets gave a MIDlet. `freeMemory` answers 2 MiB less the host heap in use,
-  never less than 256 KiB, because a title that reads zero free stops loading.
+- `Runtime.totalMemory` reports the smaller of the VM budget and 2 MiB.
+  `freeMemory` subtracts allocations charged to that VM. It reports at least
+  256 KiB while the VM still has that much headroom under its actual limit.
+  Concurrent games therefore see their own handset's memory during startup.
 
 ### String identity and the intern pool
 

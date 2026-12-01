@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -109,9 +110,9 @@ func (platform *NativePlatform) cancelTimer(thread *armcore.Thread) (uint32, err
 		return 0, err
 	}
 	function, user := arguments[1], arguments[2]
-	if frame := platform.frame; frame != nil && frame.context == user && (function == 0 || frame.function == function) {
-		platform.frame = nil
-	}
+	platform.timers = slices.DeleteFunc(platform.timers, func(timer nativeSchedule) bool {
+		return timer.context == user && (function == 0 || timer.function == function)
+	})
 	return 0, nil
 }
 
@@ -377,6 +378,8 @@ func (platform *NativePlatform) Deliver(ctx context.Context, listener NativeList
 	return platform.client.CallExport(ctx, listener.Function, []uint32{listener.Context, first, second})
 }
 
+const nativeMaxTimers = 64
+
 // nativeSchedule is the frame the title registered.
 type nativeSchedule struct {
 	interval time.Duration
@@ -398,12 +401,22 @@ func (platform *NativePlatform) schedule(thread *armcore.Thread) (uint32, error)
 		// paces itself is one call per pass rather than a spin.
 		interval = time.Millisecond
 	}
-	platform.frame = &nativeSchedule{
-		interval: interval,
-		function: arguments[2],
-		context:  arguments[3],
-		due:      platform.clock.Now().Add(interval),
+	next := nativeSchedule{interval: interval, function: arguments[2], context: arguments[3], due: platform.clock.Now().Add(interval)}
+	if next.function == 0 {
+		return 1, nil
 	}
+	platform.timers = slices.DeleteFunc(platform.timers, func(timer nativeSchedule) bool {
+		return timer.function == next.function && timer.context == next.context
+	})
+	if len(platform.timers) >= nativeMaxTimers {
+		return 1, nil
+	}
+	at := len(platform.timers)
+	for at > 0 && next.due.Before(platform.timers[at-1].due) {
+		at--
+	}
+	platform.timers = slices.Insert(platform.timers, at, next)
+
 	return 1, nil
 }
 
@@ -432,23 +445,13 @@ func (platform *NativePlatform) Tick(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if platform.frame == nil || platform.frame.function == 0 {
+	if len(platform.timers) == 0 || platform.clock.Now().Before(platform.timers[0].due) {
 		return heard || ended || platform.hasDeliverableEvents(), nil
 	}
-	// The schedule is read after those two and not before: both run the
-	// title's own listeners, and a listener that re-arms replaces the schedule
-	// rather than editing it. Holding the earlier pointer across them would
-	// stamp the new schedule's due date onto a struct nothing points at any
-	// more and then call the function the title has just moved on from.
-	frame := platform.frame
-	if frame == nil || frame.function == 0 {
-		return false, nil
-	}
-	now := platform.clock.Now()
-	if now.Before(frame.due) {
-		return false, nil
-	}
-	frame.due = now.Add(frame.interval)
+	// Remove before calling: the callback can cancel another timer or re-arm
+	// its own function and context for a different deadline.
+	frame := platform.timers[0]
+	platform.timers = slices.Delete(platform.timers, 0, 1)
 	if _, err := platform.client.CallExport(ctx, frame.function, []uint32{frame.context}); err != nil {
 		return true, fmt.Errorf("KTF native frame at %#x: %w", frame.function, err)
 	}
@@ -493,8 +496,8 @@ func (platform *NativePlatform) NextFrame() (time.Time, bool) {
 	if platform.hasDeliverableEvents() {
 		return platform.clock.Now(), true
 	}
-	if platform.frame != nil && platform.frame.function != 0 {
-		return platform.frame.due, true
+	if len(platform.timers) != 0 {
+		return platform.timers[0].due, true
 	}
 	var due time.Time
 	pending := false
@@ -530,8 +533,8 @@ func (platform *NativePlatform) UntilNextFrame() time.Duration {
 // FrameInterval reports the interval the title asked to be called back at, or
 // zero if it has not asked.
 func (platform *NativePlatform) FrameInterval() time.Duration {
-	if platform.frame == nil {
+	if len(platform.timers) == 0 {
 		return 0
 	}
-	return platform.frame.interval
+	return platform.timers[0].interval
 }

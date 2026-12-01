@@ -15,6 +15,7 @@ const (
 	BooleanClass               = "java/lang/Boolean"
 	IntegerClass               = "java/lang/Integer"
 	LongClass                  = "java/lang/Long"
+	FloatClass                 = "java/lang/Float"
 	ByteClass                  = "java/lang/Byte"
 	ShortClass                 = "java/lang/Short"
 	CharacterClass             = "java/lang/Character"

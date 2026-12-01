@@ -112,7 +112,11 @@ func runtimeClipConstructor(runtime *initializationRuntime, vm *jvm.VM, argument
 	}
 
 	switch source, err := arguments[2].Reference(); {
-	case err == nil && source != nil:
+	case err == nil && source == nil:
+		// A clip can be constructed before its initial buffer is available.
+		// setBuffer and putData can supply it later.
+		return jvm.VoidValue(), nil
+	case err == nil:
 		// Either the sound's bytes or the name of a packaged resource holding
 		// them. A byte array answers a snapshot; a string does not.
 		if name, ok := jvm.StringText(source); ok {

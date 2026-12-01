@@ -43,15 +43,16 @@ func sktNativeProgram(archive []byte, disableAuthentication bool) (clet.CletProg
 		return clet.ImageBase + offset
 	}
 	return clet.CletProgram{
-		Name:        opened.ID + ".daf",
-		ProgramName: opened.ID,
-		Identity:    backend.SaveIdentity(archive),
-		SaveOwner:   skt.NativeSaveOwner(opened),
-		Code:        code,
-		Data:        data,
-		DataAddress: dataAddress,
-		BSSSize:     executable.BSSSize,
-		RootSlot:    dataAddress,
+		Name:          opened.ID + ".daf",
+		ProgramName:   opened.ID,
+		Identity:      backend.SaveIdentity(archive),
+		SaveOwner:     skt.NativeSaveOwner(opened),
+		Code:          code,
+		Data:          data,
+		DataAddress:   dataAddress,
+		BSSSize:       executable.BSSSize,
+		RootSlot:      dataAddress,
+		PointerEvents: executable.HasPointerEvents(),
 		Entries: clet.CletEntries{
 			Start:   entry(executable.Entries.Start),
 			Pause:   entry(executable.Entries.Pause),

@@ -9,6 +9,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/api/midp"
 	"github.com/movingwoo/wfeature/internal/api/wipi"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/wipic"
 )
 
 // The WIPI Java half of this container
@@ -73,6 +74,9 @@ func isFontClass(name string) bool {
 func (runtime *Runtime) wipiRegistrations() []nativeRegistration {
 	const text = "Ljava/lang/String;"
 	return []nativeRegistration{
+		{wipi.HandsetPropertyClass, "getSystemProperty", "(" + text + ")" + text, runtime.wipiHandsetProperty},
+		{wipi.VolumeClass, "set", "(I)V", runtime.setAudioVolume},
+		{wipi.VolumeClass, "get", "()I", runtime.audioVolume},
 		{wipi.JletClass, "getActiveJlet", "()Lorg/kwis/msp/lcdui/Jlet;", runtime.wipiActiveJlet},
 		{wipi.JletClass, "getCurrentJlet", "()Lorg/kwis/msp/lcdui/Jlet;", runtime.wipiActiveJlet},
 		{wipi.JletClass, "getEventQueue", "()Lorg/kwis/msp/lcdui/EventQueue;", runtime.wipiEventQueue},
@@ -146,6 +150,21 @@ func (runtime *Runtime) wipiRegistrations() []nativeRegistration {
 		{wipi.PlayerClass, "pause", "(Lorg/kwis/msp/media/Clip;)Z", runtime.wipiPlayerPause},
 		{wipi.PlayerClass, "resume", "(Lorg/kwis/msp/media/Clip;)Z", runtime.wipiPlayerResume},
 	}
+}
+
+func (runtime *Runtime) wipiHandsetProperty(vm *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
+	key, err := javaString(arguments, 0)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if key == "PHONENUMBER" || key == "MIN" {
+		return jvm.ReferenceValue(vm.NewString(runtime.subscriberNumber)), nil
+	}
+	value, ok := wipic.SystemProperties[key]
+	if !ok {
+		return jvm.VoidValue(), jvm.Throw("java/lang/IllegalArgumentException", key)
+	}
+	return jvm.ReferenceValue(vm.NewString(value)), nil
 }
 
 func (runtime *Runtime) wipiActiveJlet(_ *jvm.VM, _ []jvm.Value) (jvm.Value, error) {

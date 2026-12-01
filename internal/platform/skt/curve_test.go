@@ -35,6 +35,40 @@ func (context *graphicsContext) drawn(x, y int) bool {
 	return context.pixels[index] != 0 || context.pixels[index+1] != 0 || context.pixels[index+2] != 0
 }
 
+func TestMIDPStrokeStylesAndClipping(t *testing.T) {
+	runtime := &Runtime{}
+	context, receiver := curveGraphics(8, 2)
+	style := func(want int32) {
+		t.Helper()
+		v, err := runtime.getGraphicsStrokeStyle(nil, []jvm.Value{receiver})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := v.Int32(); err != nil || got != want {
+			t.Fatalf("stroke style = %d, %v; want %d", got, err, want)
+		}
+	}
+	style(0)
+	if _, err := runtime.setGraphicsStrokeStyle(nil, []jvm.Value{receiver, jvm.IntValue(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.setGraphicsStrokeStyle(nil, []jvm.Value{receiver, jvm.IntValue(2)}); err == nil {
+		t.Fatal("undefined stroke style accepted")
+	}
+	style(1)
+	context.clip.minX = 3
+	context.drawLine(0, 0, 7, 0)
+	if _, err := runtime.setGraphicsStrokeStyle(nil, []jvm.Value{receiver, jvm.IntValue(0)}); err != nil {
+		t.Fatal(err)
+	}
+	context.drawLine(0, 1, 7, 1)
+	for x := 0; x < 8; x++ {
+		if context.drawn(x, 0) != (x >= 3 && x%2 == 0) || context.drawn(x, 1) != (x >= 3) {
+			t.Errorf("unexpected stroke at column %d", x)
+		}
+	}
+}
+
 // None of the four curve calls existed on this platform, so a MIDlet reaching
 // one failed to resolve the method and the title ended there. Zero degrees is
 // three o'clock and positive angles run counter-clockwise.
@@ -42,7 +76,7 @@ func TestGraphicsFillArcCutsThePieItNames(t *testing.T) {
 	runtime := &Runtime{}
 	context, receiver := curveGraphics(20, 20)
 
-	fill := runtime.graphicsCurve(curve.FillArcWithin)
+	fill := runtime.graphicsCurve(curve.FillArcWithin, false)
 	if _, err := fill(nil, []jvm.Value{
 		receiver, jvm.IntValue(0), jvm.IntValue(0), jvm.IntValue(20), jvm.IntValue(20),
 		jvm.IntValue(0), jvm.IntValue(90),
@@ -67,7 +101,7 @@ func TestGraphicsFillRoundRectRoundsItsCorners(t *testing.T) {
 	runtime := &Runtime{}
 	context, receiver := curveGraphics(24, 8)
 
-	fill := runtime.graphicsCurve(curve.FillRoundRectWithin)
+	fill := runtime.graphicsCurve(curve.FillRoundRectWithin, false)
 	if _, err := fill(nil, []jvm.Value{
 		receiver, jvm.IntValue(0), jvm.IntValue(0), jvm.IntValue(24), jvm.IntValue(8),
 		jvm.IntValue(24), jvm.IntValue(8),
@@ -90,7 +124,7 @@ func TestGraphicsCurveIsClipped(t *testing.T) {
 	context, receiver := curveGraphics(20, 20)
 	context.clip = paintRect{maxX: 20, maxY: 10}
 
-	fill := runtime.graphicsCurve(curve.FillArcWithin)
+	fill := runtime.graphicsCurve(curve.FillArcWithin, false)
 	if _, err := fill(nil, []jvm.Value{
 		receiver, jvm.IntValue(0), jvm.IntValue(0), jvm.IntValue(20), jvm.IntValue(20),
 		jvm.IntValue(0), jvm.IntValue(360),
@@ -110,7 +144,7 @@ func TestGraphicsCurveIsClipped(t *testing.T) {
 // into, the same way every other drawing call refuses it.
 func TestGraphicsCurveRefusesAForeignReceiver(t *testing.T) {
 	runtime := &Runtime{}
-	fill := runtime.graphicsCurve(curve.FillArcWithin)
+	fill := runtime.graphicsCurve(curve.FillArcWithin, false)
 	if _, err := fill(nil, []jvm.Value{
 		jvm.ReferenceValue(nil), jvm.IntValue(0), jvm.IntValue(0), jvm.IntValue(4), jvm.IntValue(4),
 		jvm.IntValue(0), jvm.IntValue(90),
@@ -129,7 +163,7 @@ func TestCurvesWithBoxesFarLargerThanTheSurfaceReturn(t *testing.T) {
 	runtime := &Runtime{}
 	_, receiver := curveGraphics(20, 20)
 	for index, walk := range []boundedCurveWalk{curve.FillRoundRectWithin, curve.DrawRoundRectWithin, curve.FillArcWithin, curve.DrawArcWithin} {
-		call := runtime.graphicsCurve(walk)
+		call := runtime.graphicsCurve(walk, false)
 		done := make(chan error, 1)
 		go func() {
 			_, err := call(nil, []jvm.Value{receiver, jvm.IntValue(0), jvm.IntValue(0),
@@ -170,7 +204,7 @@ func TestBoundedCurvesDrawWhatTheWholeWalkDrew(t *testing.T) {
 				arguments = append(arguments, jvm.IntValue(value))
 			}
 			clear(context.pixels)
-			if _, err := runtime.graphicsCurve(pair.bounded)(nil, arguments); err != nil {
+			if _, err := runtime.graphicsCurve(pair.bounded, false)(nil, arguments); err != nil {
 				t.Fatal(err)
 			}
 			got := slices.Clone(context.pixels)

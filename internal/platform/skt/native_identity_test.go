@@ -59,6 +59,32 @@ func TestIdentityCompatibilityLeavesUnknownAlone(t *testing.T) {
 	}
 }
 
+func TestNativePackagedSubscriberRecord(t *testing.T) {
+	executable := new(NativeExecutable)
+	copy(executable.Digest[:], mustHex("6bf506d1e1b7d515ad2178e725a0244724ee02c8e5d0a9b24797f2643fe8db87"))
+	record := make([]byte, 17)
+	const number = "01012345678"
+	copy(record, number)
+	record[16] = 1 // Guest state follows the 16-byte string field.
+	archive := NativeArchive{Executable: executable, Files: map[string][]byte{"mmm.sav": record}}
+	check := func(configured string, wantStatus backend.AuthenticationStatus, wantNumber string) {
+		t.Helper()
+		status, number, err := archive.ApplyIdentityCompatibility(nil, configured)
+		if err != nil || status != wantStatus || number != wantNumber {
+			t.Fatalf("status %s, selected expected number %t, error %v", status, number == wantNumber, err)
+		}
+	}
+	check("", backend.AuthenticationSKTNativeSaveSubscriber, number)
+	check("01000000000", backend.AuthenticationGuestManaged, "01000000000")
+	for _, invalid := range [][]byte{nil, record[:16], bytes.Repeat([]byte{'1'}, 17), append([]byte{'+'}, record[1:]...), append([]byte("1\x002"), record[3:]...)} {
+		archive.Files["mmm.sav"] = invalid
+		check("", backend.AuthenticationUnsupported, "")
+	}
+	archive.Files["mmm.sav"] = record
+	executable.Digest[0] ^= 1
+	check("", backend.AuthenticationUnsupported, "")
+}
+
 func TestExplicitHandsetKeepsTheOriginalCertificateDataComparison(t *testing.T) {
 	const digest = "a3d70df6a56b18053c1734462373f95150102b536a3fcf01c5ed81e815aefc34"
 	executable := &NativeExecutable{}

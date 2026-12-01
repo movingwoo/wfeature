@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/api/skvm"
+	"github.com/movingwoo/wfeature/internal/api/wipi"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
 )
@@ -128,6 +129,32 @@ func TestJARToBytecodeExecution(t *testing.T) {
 	}
 }
 
+func TestWIPIHandsetPropertyAndVolume(t *testing.T) {
+	guest := wipiStreamRuntime(t, nil)
+	vm := guest.VM
+	const getter = "(Ljava/lang/String;)Ljava/lang/String;"
+	for key, want := range map[string]string{"PHONENUMBER": guest.subscriberNumber, "MIN": guest.subscriberNumber, "BATTERYLEVEL": "100"} {
+		value, err := vm.InvokeStatic(wipi.HandsetPropertyClass, "getSystemProperty", getter, jvm.ReferenceValue(vm.NewString(key)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		object, _ := value.Reference()
+		if got, ok := jvm.StringText(object); !ok || got != want {
+			t.Fatalf("handset property %q = %q, want %q", key, got, want)
+		}
+	}
+	if _, err := vm.InvokeStatic(wipi.HandsetPropertyClass, "getSystemProperty", getter, jvm.ReferenceValue(vm.NewString("absent"))); !vm.IsGuestException(err, "java/lang/IllegalArgumentException") {
+		t.Fatalf("unknown property = %v", err)
+	}
+	if _, err := vm.InvokeStatic(wipi.VolumeClass, "set", "(I)V", jvm.IntValue(18)); err != nil {
+		t.Fatal(err)
+	}
+	value, err := vm.InvokeStatic(wipi.VolumeClass, "get", "()I")
+	if got, getErr := value.Int32(); err != nil || getErr != nil || got != 18 || guest.audioTimeline().Volume() != sktOutputVolume(18) {
+		t.Fatalf("guest volume %d, output %d, err %v", got, guest.audioTimeline().Volume(), err)
+	}
+}
+
 func TestStartRunsMIDletConstructorAndStartApp(t *testing.T) {
 	archive, err := Open(lifecycleJAR)
 	if err != nil {
@@ -230,6 +257,12 @@ func TestDisplaySelectionIsStableDelayedAndCoalesced(t *testing.T) {
 	}
 	if state := invokeFixtureInt(t, runtime, "DisplayMIDlet", "displayState"); state != 31 {
 		t.Fatalf("displayState() = %d, want all initial display checks set", state)
+	}
+	if colors := invokeFixtureInt(t, runtime, "DisplayMIDlet", "displayColors"); colors != 1<<24 {
+		t.Fatalf("displayColors() = %d, want the RGB framebuffer color count", colors)
+	}
+	if !invokeFixtureBoolean(t, runtime, "DisplayMIDlet", "hasStartupMemory") {
+		t.Fatal("a fresh MIDlet reported insufficient startup memory")
 	}
 	if !invokeFixtureBoolean(t, runtime, "DisplayMIDlet", "nullDisplayRejected") {
 		t.Fatal("nullDisplayRejected() = false, want true")
