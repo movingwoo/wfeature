@@ -24,6 +24,7 @@ type Client struct {
 	authentication backend.AuthenticationStatus
 	image          ClientImage
 	revision       compatibility.NativeRevision
+	pickerRevision uint64
 	// mapped is what the image occupies in guest memory, entry is the address
 	// ExecuteEntry calls, and argument is the single word it is called with.
 	// The current generation of client images enters at its first byte with
@@ -432,10 +433,16 @@ func (client *Client) SendKey(ctx context.Context, eventType, key int32) error {
 	}
 	client.Run.Lock()
 	defer client.Run.Unlock()
+	if eventType == wipicrt.KeyPressed && client.revision.Has(compatibility.KTFCharacterPicker) {
+		client.pickerRevision++
+	}
 	if client.runtime == nil {
 		return fmt.Errorf("KTF client initialization has not completed")
 	}
 	runtime := client.runtime
+	if key == inputMethodCarrier {
+		runtime.javaInput.discardUICCarrier = false
+	}
 	if runtime.GuestEventLoop {
 		runtime.PostGuestEvent(wipicrt.GuestEvent{Kind: wipicrt.EventKindKey, Param1: eventType, Param2: key})
 		return nil

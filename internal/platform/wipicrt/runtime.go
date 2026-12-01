@@ -115,6 +115,8 @@ type Runtime struct {
 	// with, and CInput the Host's side of the input method. See im.go.
 	InputModeTableAddress uint32
 	CInput                CInputState
+	uicLastHandle         uint32
+	uicTextFields         map[uint32]*UICTextField
 
 	// Events is the WIPI event queue a program drains through its own event
 	// handler, and GuestEventLoop records that it does. See events.go.
@@ -707,17 +709,8 @@ func (runtime *Runtime) HandleWIPICTableCall(thread *armcore.Thread, table, func
 		return runtime.HandleWIPICMediaCall(thread, function)
 	case table == WIPICTableNet:
 		return runtime.handleWIPICNetCall(thread, function)
-	case table == wipicTableUIC:
-		// The UI component table draws platform widgets — text fields, menus,
-		// soft keys — over the game's screen. Nothing in the local archives
-		// calls it, and a widget answered with a handle but never drawn would
-		// leave a game waiting for input from something invisible, so a
-		// creation call fails and the rest are accepted no-ops.
-		runtime.CountDiagnostic(fmt.Sprintf("wipic uic function %d", function))
-		if function == 0 {
-			return WipiErrorCode, nil
-		}
-		return 0, nil
+	case table == WIPICTableUIC:
+		return runtime.handleUIC(thread, function), nil
 	case table == WIPICTableInputMethod:
 		return runtime.HandleWIPICInputMethodCall(thread, function)
 	case table >= 4 && table != WIPICTableFilesystem:

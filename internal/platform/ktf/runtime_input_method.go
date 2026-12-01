@@ -56,6 +56,10 @@ const (
 	// key another of its fields took, and that has not taken a key itself
 	// since; see touchInputMethod.
 	inputMethodResetField = "host:input-reset"
+	// A title may configure the handler on a selection screen and start
+	// forwarding text only after FIRE. A rejected carrier there can be
+	// retried once the player confirms that selection on the same card.
+	inputMethodAwaitConfirmField = "host:input-await-confirm"
 
 	// The open field, and the card it was opened on, are runtime objects so
 	// that a checkpoint taken while the field is open restores it open.
@@ -101,6 +105,9 @@ type javaInputState struct {
 	touched, keyTaken bool
 	revision          uint64
 	pending           *javaInputCharacter
+	// A card may forward the last zero to a C widget from a later timer,
+	// even after its Java listener consumed the character.
+	discardUICCarrier bool
 }
 
 type javaInputCharacter struct {
@@ -262,6 +269,7 @@ func (runtime *initializationRuntime) touchInputMethod(handler *jvm.Object, took
 		return
 	}
 	runtime.javaInput.touched = true
+	delete(handler.Fields, inputMethodAwaitConfirmField)
 	if took {
 		runtime.javaInput.keyTaken = true
 		delete(handler.Fields, inputMethodResetField)
@@ -317,9 +325,14 @@ func (runtime *initializationRuntime) closeInputMethod() {
 // withdrawInputMethod forgets the offered field, once the title has taken the
 // listener of that handler away.
 func (runtime *initializationRuntime) withdrawInputMethod(handler *jvm.Object) {
-	if offered, _ := runtime.offeredInputMethod(); offered == nil || offered != handler {
+	offered := runtime.runtimeObjects[inputMethodOfferedObject]
+	if offered == nil {
+		offered = runtime.runtimeObjects[inputMethodOpenObject]
+	}
+	if handler == nil || offered != handler {
 		return
 	}
+	delete(handler.Fields, inputMethodAwaitConfirmField)
 	delete(runtime.runtimeObjects, inputMethodOfferedObject)
 	delete(runtime.runtimeObjects, inputMethodOfferedCardObject)
 	runtime.javaInput.revision++
@@ -330,9 +343,26 @@ func (runtime *initializationRuntime) withdrawInputMethod(handler *jvm.Object) {
 // is the same field.
 func (runtime *initializationRuntime) offeredInputMethod() (handler, card *jvm.Object) {
 	if handler := runtime.runtimeObjects[inputMethodOfferedObject]; handler != nil {
+		if _, waiting := handler.Fields[inputMethodAwaitConfirmField]; waiting {
+			return nil, nil
+		}
 		return handler, runtime.runtimeObjects[inputMethodOfferedCardObject]
 	}
 	return runtime.runtimeObjects[inputMethodOpenObject], runtime.runtimeObjects[inputMethodCardObject]
+}
+
+func (runtime *initializationRuntime) confirmWaitingInputMethod(key int32) {
+	handler := runtime.runtimeObjects[inputMethodOfferedObject]
+	if handler == nil {
+		return
+	}
+	if _, waiting := handler.Fields[inputMethodAwaitConfirmField]; !waiting {
+		return
+	}
+	delete(handler.Fields, inputMethodAwaitConfirmField)
+	if key != wipicrt.KeyFire || runtime.runtimeObjects[inputMethodOfferedCardObject] != runtime.topCard() {
+		runtime.withdrawInputMethod(handler)
+	}
 }
 
 // unseenPress closes the open field after a press it did not see. That is the
@@ -459,6 +489,7 @@ func (client *Client) titleFieldTextInput(target textInputTarget) *backend.TextI
 					return backend.ErrTextInputChanged
 				}
 				runtime.javaInput.pending = &javaInputCharacter{handler: handler, units: utf16.Encode([]rune{character})}
+				runtime.javaInput.discardUICCarrier = true
 				runtime.javaInput.keyTaken = false
 				// The carrier is a key, and what keyNotify throws and does not
 				// catch ends that key here as it does for SendKey.
@@ -472,22 +503,7 @@ func (client *Client) titleFieldTextInput(target textInputTarget) *backend.TextI
 					return err
 				}
 				if !consumed {
-					// The title did not hand the carrier to this field, which is
-					// a press the field did not see: it closes the open field and
-					// spends this composition. A title whose field is still on
-					// its screen hands that field every key, the carrier
-					// included, so the field also stops being offered — a
-					// handler the title has moved on from would otherwise be
-					// offered, and fail, at every commit. A reset field behind
-					// its message stays open and offered, and a field the title
-					// handed the carrier to instead is the one offered now; see
-					// runtimeInputMethodNotifyKeyInput.
-					if offered, _ := runtime.offeredInputMethod(); offered == handler {
-						runtime.unseenPress()
-						if runtime.runtimeObjects[inputMethodOpenObject] != handler {
-							runtime.withdrawInputMethod(handler)
-						}
-					}
+					runtime.missedInputMethodCarrier(target)
 					return backend.ErrTextInputChanged
 				}
 				delivered = true
@@ -495,6 +511,25 @@ func (client *Client) titleFieldTextInput(target textInputTarget) *backend.TextI
 			return nil
 		},
 	}
+}
+
+// Leave a reset field behind its message open, or keep a different handler
+// that actually took the press. A freshly configured field gets one more
+// opportunity when the player confirms the selection on its card.
+func (runtime *initializationRuntime) missedInputMethodCarrier(target textInputTarget) {
+	handler := target.handler
+	if offered, _ := runtime.offeredInputMethod(); offered != handler {
+		return
+	}
+	runtime.unseenPress()
+	if runtime.runtimeObjects[inputMethodOpenObject] == handler {
+		return
+	}
+	if !target.position.relaxed() && runtime.topCard() == target.card {
+		handler.Fields[inputMethodAwaitConfirmField] = jvm.IntValue(1)
+		return
+	}
+	runtime.withdrawInputMethod(handler)
 }
 
 // validateInputMethodText applies the field's constraint the way a Java text

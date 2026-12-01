@@ -343,11 +343,7 @@ func TestContainerPlacesChildrenWhereItIsAsked(t *testing.T) {
 	}
 }
 
-// The vendor form takes a child with the rectangle it goes in. Nothing lays a
-// container out here, so the rectangle is dropped and the child still has to
-// arrive — a form that swallowed it would leave a title walking an empty
-// screen it believes it filled.
-func TestVendorFormAddsTheChildAndDropsTheRectangle(t *testing.T) {
+func TestVendorFormAddsTheChildAtItsRectangle(t *testing.T) {
 	client, runtime := newTestRuntime(t)
 	form := newWidget(runtimeGFormComponentClass)
 	child := newWidget(runtimeButtonComponentClass)
@@ -364,6 +360,10 @@ func TestVendorFormAddsTheChildAndDropsTheRectangle(t *testing.T) {
 	children, _ := form.Native.([]*jvm.Object)
 	if len(children) != 1 || children[0] != child {
 		t.Fatalf("form children = %v", children)
+	}
+	if componentNumber(child, "x:I", -1) != 4 || componentNumber(child, "y:I", -1) != 8 ||
+		componentNumber(child, "width:I", -1) != 60 || componentNumber(child, "height:I", -1) != 20 {
+		t.Fatalf("child geometry = %v", child.Fields)
 	}
 }
 

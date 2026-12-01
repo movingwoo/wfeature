@@ -72,6 +72,50 @@ func TestSKTRootSlotOrder(t *testing.T) {
 	}
 }
 
+func TestSKTKernelTimerWithOption(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)
+	defer session.Close()
+	runtime := session.Client.runtime
+	if len(runtime.PendingTimers) != 1 {
+		t.Fatalf("fixture armed %d timers, want one", len(runtime.PendingTimers))
+	}
+	original := runtime.PendingTimers[0]
+	stack, err := runtime.AllocateWords([]uint32{0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := armcore.NewThread(armcore.NewContext())
+	if err := thread.SetRegister(armcore.RegisterSP, stack); err != nil {
+		t.Fatal(err)
+	}
+	for i, value := range []uint32{original.Pointer, 37, 1, 0x1234} {
+		if err := thread.SetRegister(i, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := runtime.handleCletCall(thread, sktRootKernel<<16|45)
+	if err != nil || got != 0 {
+		t.Fatalf("arm timer: %#x, %v", got, err)
+	}
+	timers := runtime.PendingTimers
+	const delay = 1<<32 | 37
+	if len(timers) != 1 || timers[0].Pointer != original.Pointer || timers[0].Callback != original.Callback ||
+		timers[0].Delay != delay || timers[0].Param != 0x1234 {
+		t.Fatalf("rearmed timer: %+v", timers)
+	}
+	if err := runtime.WriteWord(stack, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := thread.SetRegister(1, 99); err != nil {
+		t.Fatal(err)
+	}
+	got, err = runtime.handleCletCall(thread, sktRootKernel<<16|45)
+	if err != nil || got != wipicrt.WIPICErrorInvalid || len(runtime.PendingTimers) != 1 || runtime.PendingTimers[0].Delay != delay {
+		t.Fatalf("unknown timer option: %#x, %v, timers %+v", got, err, runtime.PendingTimers)
+	}
+}
+
 // TestSKTHandsetCallsTitlesFallBackOn pins the handset's own slots three
 // titles call: the default volume by category name, and two the titles carry
 // on without — a text the kernel is asked for and the font faces.

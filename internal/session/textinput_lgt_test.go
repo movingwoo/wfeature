@@ -1,11 +1,14 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestLGTTextInputRoundTripThroughPlatformNeutralSession(t *testing.T) {
@@ -39,5 +42,18 @@ func TestLGTTextInputRoundTripThroughPlatformNeutralSession(t *testing.T) {
 	}
 	if reopened.Text != committed {
 		t.Fatalf("reopened LGT text = %q, want %q", reopened.Text, committed)
+	}
+	full := strings.Repeat("\ud55c", reopened.MaxLength)
+	for _, invalid := range []string{"\u1112", norm.NFD.String("\ub620"), norm.NFD.String(full + "\uae00")} {
+		if err := reopened.Commit(t.Context(), invalid); !errors.Is(err, backend.ErrInvalidTextInput) {
+			t.Fatalf("invalid spelling or length %q: got %v", invalid, err)
+		}
+	}
+	if err := reopened.Commit(t.Context(), norm.NFD.String(full)); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err = running.TextInput(t.Context())
+	if err != nil || reopened.Text != full {
+		t.Fatalf("guest field at its syllable limit = %+v, %v", reopened, err)
 	}
 }

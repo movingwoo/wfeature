@@ -120,6 +120,7 @@ const (
 // believe.
 const (
 	sktKernelSetting     = 37
+	sktKernelTimerOption = 45
 	sktKernelLaunch      = 50
 	sktKernelVersionText = 63
 )
@@ -204,6 +205,19 @@ func (runtime *initializationRuntime) handleCletCall(thread *armcore.Thread, id 
 		if function == sktKernelSetting {
 			runtime.CountDiagnostic("SKT kernel setting accepted" + runtime.CallerMark(thread))
 			return 0, nil
+		}
+		if function == sktKernelTimerOption {
+			// The caller defines the timer with MC_knlDefTimer, then passes
+			// the usual record, 64-bit delay and callback parameter here.
+			// Its fifth word is zero on both the first arm and each re-arm.
+			option, err := runtime.WIPICArgument(thread, 4)
+			if err != nil {
+				return 0, err
+			}
+			if option != 0 {
+				return wipicrt.WIPICErrorInvalid, nil
+			}
+			return runtime.HandleWIPICCall(thread, wipicrt.WIPICKernelSetTimer)
 		}
 		if function == sktKernelLaunch {
 			runtime.CountDiagnostic("SKT launch refused" + runtime.CallerMark(thread))

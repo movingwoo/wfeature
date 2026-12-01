@@ -2,6 +2,8 @@ package clet
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -90,7 +92,7 @@ func (client *Client) cTextInput() *backend.TextInput {
 	state := &runtime.CInput
 	revision, mode, owner := state.Revision, state.Mode, state.Owner
 	return &backend.TextInput{Append: true, MaxLength: wipicrt.MaxCInputLength, InputMode: "text",
-		Commit: func(ctx context.Context, text string) error {
+		Commit: func(ctx context.Context, text string) (commitErr error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -119,6 +121,9 @@ func (client *Client) cTextInput() *backend.TextInput {
 				state.PendingValid = nil
 				if inserted {
 					state.Revision++
+					if commitErr != nil && !errors.Is(commitErr, backend.ErrTextInputChanged) {
+						commitErr = fmt.Errorf("%w: %w", backend.ErrTextInputChanged, commitErr)
+					}
 				}
 			}()
 			state.PendingValid = unchanged

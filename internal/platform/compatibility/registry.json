@@ -88,6 +88,18 @@
       "evidence": "docs/platform-compatibility.md#lgt-lgt-visible-framebuffer-origin-2026-09-15"
     },
     {
+      "id": "skt-canvas-name-form-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "63528fecfc35fe041f9460851b5fd8ebc3b86d6adf2277178d3dafc1d7e9edeb"
+      },
+      "fixes": [
+        "skt.canvas_name_form"
+      ],
+      "evidence": "docs/history/skt.md#canvas-name-form"
+    },
+    {
       "id": "skt-tutorial-cache-001",
       "platform": "skt",
       "match": {
@@ -597,6 +609,30 @@
       "evidence": "docs/history/lgt.md#lgt-authentication-allowance-2026-11-21"
     },
     {
+      "id": "lgt-date-keypad-001",
+      "platform": "lgt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "1315151d360b66cbd6a8c303b2d35e3fba6b763b98e08f5fb32c96c48baae8f0"
+      },
+      "fixes": [
+        "lgt.date_keypad"
+      ],
+      "evidence": "docs/history/lgt.md#lgt-date-keypad"
+    },
+    {
+      "id": "lgt-date-keypad-002",
+      "platform": "lgt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "5a0fc974f21b927e1ed9a8fd3172c5f94c7a8363e59d84642441c3b1bcb74833"
+      },
+      "fixes": [
+        "lgt.date_keypad"
+      ],
+      "evidence": "docs/history/lgt.md#lgt-date-keypad"
+    },
+    {
       "id": "lgt-null-page-001",
       "platform": "lgt",
       "match": {
@@ -619,6 +655,42 @@
         "lgt.null_page_memory"
       ],
       "evidence": "docs/history/lgt.md#lgt-null-read-2026-11-21"
+    },
+    {
+      "id": "ktf-card-cached-text-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "e71aa784e89a16514b4084c76fd3690d9ce56cab759c50f3a6dbdcf307ed4101"
+      },
+      "fixes": [
+        "ktf.card_cached_text"
+      ],
+      "evidence": "docs/native-text-input.md#card-cached-fields"
+    },
+    {
+      "id": "ktf-card-cached-text-002",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "f6563b50af116bba0544579667b6e9fcdcc9e1d42dff3b0d38660d4b3d95d84f"
+      },
+      "fixes": [
+        "ktf.card_cached_text"
+      ],
+      "evidence": "docs/native-text-input.md#card-cached-fields"
+    },
+    {
+      "id": "ktf-character-picker-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "16947fec055fd35f4a5c8cfe2a649ff719b37141b924f5df0c5e603cb15ba29d"
+      },
+      "fixes": [
+        "ktf.character_picker"
+      ],
+      "evidence": "docs/history/ktf.md#five-cell-name-selector"
     }
   ]
 }

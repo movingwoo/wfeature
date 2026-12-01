@@ -2,6 +2,7 @@ package skt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf16"
 
@@ -148,7 +149,7 @@ func (runtime *Runtime) textInputSnapshot() (*backend.TextInput, error) {
 
 	vendor := runtime.skvm()
 	vendor.mu.Lock()
-	if field, data := vendor.focusedXTextField(); field != nil && data.visibleOn(current, displayRevision) &&
+	if field, data := vendor.focusedXTextField(); field != nil && data.visibleOn(current, displayRevision) && runtime.canvasNameFieldVisible(current, field) &&
 		data.constraints&textFieldUneditable == 0 {
 		target := hostTextTarget{
 			kind: hostXTextField, display: current, field: field, original: string(data.text),
@@ -245,7 +246,7 @@ func (runtime *Runtime) hostXTextFieldFallback(vendor *skvmState, current *jvm.O
 			return nil
 		}
 	}
-	if data.constraints&textFieldUneditable != 0 {
+	if data.constraints&textFieldUneditable != 0 || !runtime.canvasNameFieldVisible(current, field) {
 		return nil
 	}
 	target := hostTextTarget{
@@ -370,15 +371,27 @@ func (runtime *Runtime) commitTextInput(ctx context.Context, target hostTextTarg
 	if err != nil {
 		return err
 	}
-	if target.kind == hostXTextField || target.kind == hostPaintedXTextField || target.kind == hostTextComponent {
+	// The registered name form repaints its XTextField normally. Even a key
+	// with code zero resets its debounce timer and swallows the next arrow.
+	redrawXText := !runtime.canvasNameForm && (target.kind == hostXTextField || target.kind == hostPaintedXTextField)
+	if redrawXText || target.kind == hostTextComponent {
 		if err := runtime.redrawTitleField(); err != nil {
-			return err
+			return spentTextInputError(err)
 		}
 	}
 	if err := runtime.runEvents(); err != nil {
+		return spentTextInputError(err)
+	}
+	return spentTextInputError(runtime.presentRefresh())
+}
+
+// Once a field's revision advances, a failing guest callback can leave part
+// of the edit in the field. Keep its cause and tell the Host to reopen.
+func spentTextInputError(err error) error {
+	if err == nil || errors.Is(err, backend.ErrTextInputChanged) {
 		return err
 	}
-	return runtime.presentRefresh()
+	return fmt.Errorf("%w: %w", backend.ErrTextInputChanged, err)
 }
 
 // hostTextRedrawKey is the key a title is handed after a Host commit to a
@@ -544,7 +557,7 @@ func (runtime *Runtime) commitTextComponent(ctx context.Context, target hostText
 	}
 	metadata, err := readHostTextComponent(runtime.VM, target.field)
 	if err != nil {
-		return fmt.Errorf("%w: %v", backend.ErrTextInputChanged, err)
+		return spentTextInputError(err)
 	}
 	if metadata.size != target.size || metadata.caret != target.caret ||
 		metadata.maxSize != target.maxSize || metadata.constraint != target.constraint ||
@@ -572,17 +585,17 @@ func (runtime *Runtime) commitTextComponent(ctx context.Context, target hostText
 	state.mu.Unlock()
 	for _, character := range utf16.Encode([]rune(text)) {
 		if err := runtime.checkTextComponentDelivery(ctx, target); err != nil {
-			return err
+			return spentTextInputError(err)
 		}
 		if _, err := runtime.VM.InvokeVirtual(target.field, "insert", "(C)V", jvm.IntValue(int32(character))); err != nil {
-			return err
+			return spentTextInputError(err)
 		}
 	}
 	if err := runtime.checkTextComponentDelivery(ctx, target); err != nil {
-		return err
+		return spentTextInputError(err)
 	}
 	_, err = runtime.VM.InvokeVirtual(target.field, "repaint", "()V")
-	return err
+	return spentTextInputError(err)
 }
 
 func (runtime *Runtime) commitTextBox(target hostTextTarget, text string) error {
@@ -615,7 +628,7 @@ func (runtime *Runtime) commitTextBox(target hostTextTarget, text string) error 
 	}
 	state.mu.Unlock()
 	runtime.textMu.Unlock()
-	return runtime.queueScreenPaint(target.display)
+	return spentTextInputError(runtime.queueScreenPaint(target.display))
 }
 
 func (runtime *Runtime) commitFormTextField(target hostTextTarget, text string) error {
@@ -661,9 +674,9 @@ func (runtime *Runtime) commitFormTextField(target hostTextTarget, text string) 
 	state.mu.Unlock()
 	runtime.textMu.Unlock()
 	if err := runtime.refreshItemOwner(target.field, data); err != nil {
-		return err
+		return spentTextInputError(err)
 	}
-	return runtime.reportItemStateChange(target.field, data)
+	return spentTextInputError(runtime.reportItemStateChange(target.field, data))
 }
 
 func (runtime *Runtime) commitXTextField(target hostTextTarget, text string) error {
@@ -700,9 +713,9 @@ func (runtime *Runtime) commitXTextField(target hostTextTarget, text string) err
 	state.mu.Unlock()
 	runtime.textMu.Unlock()
 	if _, err := runtime.VM.InvokeVirtual(target.field, "repaint", "()V"); err != nil {
-		return err
+		return spentTextInputError(err)
 	}
-	return runtime.repaintNewCurrentCanvas(target.display)
+	return spentTextInputError(runtime.repaintNewCurrentCanvas(target.display))
 }
 
 // hostXTextFieldStillChosen reports whether the rule that chose a vendor field
@@ -714,7 +727,7 @@ func (runtime *Runtime) commitXTextField(target hostTextTarget, text string) err
 // component, as it was when the fallback was asked. The caller holds textMu
 // and the vendor lock.
 func (runtime *Runtime) hostXTextFieldStillChosen(vendor *skvmState, target hostTextTarget, data *xTextFieldData) bool {
-	if target.fallback && vendor.textInput.component != nil {
+	if !runtime.canvasNameFieldVisible(target.display, target.field) || (target.fallback && vendor.textInput.component != nil) {
 		return false
 	}
 	focused, _ := vendor.focusedXTextField()
@@ -725,6 +738,34 @@ func (runtime *Runtime) hostXTextFieldStillChosen(vendor *skvmState, target host
 		return focused == target.field && data.placedOn(target.display, target.displayRevision)
 	}
 	return focused == target.field && data.visibleOn(target.display, target.displayRevision)
+}
+
+// This registered Canvas focuses a field during initialization and keeps the
+// same display through the logos, the name form and the date selector. Its
+// painter and key handler both select the name form through f[2] == 1.
+// Input opens after the painter enables keys at the end of the transition.
+func (runtime *Runtime) canvasNameFieldVisible(canvas, field *jvm.Object) bool {
+	if !runtime.canvasNameForm {
+		return true
+	}
+	if canvas == nil || canvas.ClassName != "e" || field == nil {
+		return false
+	}
+	enabled, _ := canvas.FieldValue("e.al:Z")
+	if enabled != jvm.IntValue(1) {
+		return false
+	}
+	active, _ := canvas.FieldValue("e.a:Lcom/xce/lcdui/XTextField;")
+	if active != jvm.ReferenceValue(field) {
+		return false
+	}
+	stage, _ := canvas.FieldValue("e.f:[I")
+	array, err := stage.Reference()
+	if err != nil || array == nil || array.ClassName != "[I" {
+		return false
+	}
+	page, err := jvm.ArrayRange(array, 2, 1)
+	return err == nil && page[0] == jvm.IntValue(1)
 }
 
 // textComponentAttached reports whether the vendor input method has a

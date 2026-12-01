@@ -529,6 +529,9 @@ func (client *Client) handleWIPICSVC(ctx context.Context, thread *armcore.Thread
 		return answer(uint32(client.heap.capacity() - client.heap.used()))
 
 	case slotCurrentTime:
+		if k := client.compiledKeypad; k != nil && thread.Context().Registers[1] == k.poll+7 {
+			k.observe(client, thread)
+		}
 		// MC_knlCurrentTime is `M_Int64 MC_knlCurrentTime()` and its unit is
 		// milliseconds since 1970, so the answer is a 64-bit epoch time rather
 		// than a 32-bit count since the run started. Both halves matter: a
@@ -667,6 +670,7 @@ func (client *Client) handleWIPICSVC(ctx context.Context, thread *armcore.Thread
 		client.present()
 		client.framePending = true
 		client.flushes++
+		client.publishCompiledField()
 		return answerInt(wipiSuccess)
 
 	case slotRepaint:
@@ -678,6 +682,7 @@ func (client *Client) handleWIPICSVC(ctx context.Context, thread *armcore.Thread
 		client.present()
 		client.framePending = true
 		client.flushes++
+		client.publishCompiledField()
 		return answerInt(wipiSuccess)
 
 	case slotGetPixelFromRGB:

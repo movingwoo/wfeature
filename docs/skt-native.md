@@ -89,7 +89,7 @@ slots and their meaning, read off the local examples' call sites:
 
 | slot | table | notes |
 |---|---|---|
-| 0 | kernel | numbered as the KTF kernel interface on every slot through 31 a title calls; 37 (a setting by name, accepted), 50 (a browser launch, refused) and 63 (a text whose digits one title compares with 11000, refused, which leaves that title on its own default) are the handset's own |
+| 0 | kernel | numbered as the KTF kernel interface on every slot through 31 a title calls. Handset additions include 37 (a setting by name, accepted), [45 (arm a timer with a zero option)](history/skt.md#skt-native-timer-2026-11-30), 50 (a browser launch, refused) and 63 (a text whose digits one title compares with 11000, refused so the title keeps its default). |
 | 1 | graphics | the KTF graphics table through `MC_grpPostEvent` at 36, then the input-method functions and the handset's own additions, among them 54, a title's list of font faces, refused: there is one face and no name for it, and the title keeps the font it has |
 | 3 | filesystem | the specification's `MC_fs*` order, with `MC_fsIsExist` and `MC_fsTell` at 15 and 16 exchanged from the KTF table |
 | 4 | misc | `MC_miscBackLight` at 0 |
@@ -357,15 +357,13 @@ being offered when a carrier reaches no input method until the program calls it
 again or the player presses a key. The rules and their reasons are in
 [native text input](native-text-input.md#skt).
 
-Neither local title calls its input method on a screen it reaches offline, so
-neither is offered text here. One title's fields, by the labels its code draws
-them under, are a nickname, a mask's name and description, a gift recipient's
-number and a search term, and each belongs to a feature that talks to a server
-first; the other called its input method on none of the screens a route through
-its menus and story reached. The
-path is covered by an authored native package instead
-(`internal/testfixture.SKTCletArchive`), whose field takes keys either in its
-event entry or on its frame timer.
+An offline player-creation screen accepts Korean names through this route.
+After submission the guest draws the name and OK advances to the next field.
+The authored fixture (`internal/testfixture.SKTCletArchive`) also exercises
+fields that consume keys on a frame timer and fields whose completion buffer
+can only hold an ASCII character. After a partially accepted edit the Host
+must reopen the field to continue.
+[Local input evidence](history/skt.md#skt-text-fields-2026-11-30).
 
 <a id="skt-native-cheats"></a>
 

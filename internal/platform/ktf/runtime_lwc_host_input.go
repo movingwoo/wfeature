@@ -7,6 +7,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/textinput"
 )
 
@@ -39,11 +40,16 @@ func (session *Session) TextInput(ctx context.Context) (*backend.TextInput, erro
 	}
 	target, ok := client.resolveTextInputLocked(textInputResolution{sync: true})
 	if !ok {
+		if client.revision.Has(compatibility.KTFCharacterPicker) {
+			return client.characterPickerInput()
+		}
 		return nil, backend.ErrNoTextInput
 	}
 	switch target.position.route() {
 	case routeTitleField:
 		return client.titleFieldTextInput(target), nil
+	case routeUICText:
+		return client.uicTextInput(target)
 	case routeCInput:
 		return client.cTextInput(target), nil
 	}
@@ -52,16 +58,18 @@ func (session *Session) TextInput(ctx context.Context) (*backend.TextInput, erro
 
 // Where a Host composition goes.
 //
-// Six routes can name an editor, in this order of preference: a field the
+// Seven routes can name an editor, in this order of preference: a field the
 // title runs through its own InputMethodHandler, which takes the keys the title
 // is handing it right now and is stronger evidence of a field on screen than
 // any focus record; the sole listened GTextField of the shown vendor form; the
 // LWC component the guest gave explicit focus; a shown shell's text field; a
-// field the title draws itself (see drawnTextComponent); and the C input
+// field the title draws itself (see drawnTextComponent); a painted C text
+// component (see uicTextInput); and the C input
 // method.
 //
-// Every route is asked twice. The first pass holds each route to the rule it
-// has always had, so whatever those rules pick they still pick, ahead of
+// A shown form with a known active control directs input to that control.
+// Outside those forms every route is asked twice. The first pass holds each
+// route to the rule it has always had, so whatever those rules pick stays ahead of
 // anything else. The second pass asks the routes again, in the same order,
 // under relaxed rules, and only when the first found nothing. In either pass a
 // route whose candidate cannot take the edit — a stale focus on a button, a
@@ -84,6 +92,7 @@ const (
 	routeFocus
 	routeShell
 	routeDrawn
+	routeUICText
 	routeCInput
 	textInputRoutes
 )
@@ -111,6 +120,8 @@ type textInputTarget struct {
 	vendor    vendorTextInputState
 	// handler and card are a title's own field and the card it is on.
 	handler, card *jvm.Object
+	uicHandle     uint32
+	cached        cachedTextCell
 }
 
 // identifies reports whether two answers name the same editor, whichever
@@ -121,10 +132,12 @@ func (target textInputTarget) identifies(other textInputTarget) bool {
 	switch {
 	case route == routeTitleField || otherRoute == routeTitleField:
 		return route == otherRoute && target.handler == other.handler && target.card == other.card
+	case route == routeUICText || otherRoute == routeUICText:
+		return route == otherRoute && target.uicHandle == other.uicHandle
 	case route == routeCInput || otherRoute == routeCInput:
 		return route == otherRoute
 	}
-	return target.component == other.component
+	return target.component == other.component && target.cached == other.cached
 }
 
 // textInputResolution is how one question is asked.
@@ -145,6 +158,30 @@ type textInputResolution struct {
 // resolveTextInputLocked answers the first editor any position names. The
 // caller holds client.run.
 func (client *Client) resolveTextInputLocked(resolution textInputResolution) (textInputTarget, bool) {
+	// The shown vendor form owns its embedded field even while the card
+	// underneath still has a focused component or a shown shell.
+	if form := client.runtime.runtimeObjects[runtimeKFCShownFormObject]; componentShown(form) {
+		if field, owners := client.runtime.nestedVendorTextField(form); field != nil {
+			state, ok := vendorTextState(form, field, owners)
+			target := textInputTarget{position: textInputPosition(routeVendorForm), component: field, vendor: state}
+			return target, ok && client.textInputComponentUsable(field, true, false)
+		}
+	}
+	// A platform-managed form directs physical keys to its focused child.
+	// Its choice and submit button also keep the underlying card's editors
+	// covered.
+	if form, ok := client.runtime.textButtonForm(); ok {
+		field := form.textField(client.runtime)
+		if field == nil {
+			return textInputTarget{}, false
+		}
+		if field == client.runtime.runtimeObjects["lwc:focus"] {
+			if target, ok := client.textInputAt(textInputPosition(routeFocus), resolution); ok {
+				return target, true
+			}
+		}
+		return client.textInputAt(textInputPosition(textInputRoutes+routeShell), resolution)
+	}
 	for position := textInputPosition(0); position < textInputPositions; position++ {
 		if target, ok := client.textInputAt(position, resolution); ok {
 			return target, true
@@ -182,6 +219,13 @@ func (client *Client) textInputAt(position textInputPosition, resolution textInp
 		return target, true
 	case routeFocus:
 		target.component = runtime.runtimeObjects["lwc:focus"]
+		if target.component != nil && client.revision.Has(compatibility.KTFCardCachedText) {
+			var current bool
+			target.cached, current = client.cardCachedText(target.component)
+			if !current {
+				return target, false
+			}
+		}
 	case routeShell:
 		if relaxed {
 			target.component = client.relaxedShellTextComponent()
@@ -197,6 +241,10 @@ func (client *Client) textInputAt(position textInputPosition, resolution textInp
 		default:
 			target.component = runtime.drawnTextComponent()
 		}
+	case routeUICText:
+		target.uicHandle = runtime.uicText.visible
+		field := runtime.UICText(target.uicHandle)
+		return target, field.HostEditable()
 	case routeCInput:
 		return target, client.cInputOffered(relaxed, resolution.sync)
 	}
@@ -291,10 +339,18 @@ func (client *Client) componentTextInput(target textInputTarget) *backend.TextIn
 			if err := validateLWCTextInput(replacement, constraint, maxLength, multiline); err != nil {
 				return err
 			}
-			if replacement == text {
+			// An older checkpoint can hold a component-only edit. Submitting
+			// that value again also repairs the string the card is displaying.
+			if replacement == text && target.cached.array == nil {
 				return nil
 			}
-			component.Fields[componentTextField] = jvm.ReferenceValue(client.vm.NewString(replacement))
+			value := jvm.ReferenceValue(client.vm.NewString(replacement))
+			if cell := target.cached; cell.array != nil {
+				if err := cell.array.Store(cell.index, value); err != nil {
+					return err
+				}
+			}
+			component.Fields[componentTextField] = value
 			setComponentCursor(component, len([]rune(replacement)))
 			if err := runtime.publishTextComponent(component); err != nil {
 				return err
@@ -351,6 +407,8 @@ const maxPaintTextReads = 16
 // beginTextReads starts collecting the text components a card paint reads.
 func (runtime *initializationRuntime) beginTextReads() {
 	runtime.paintTextReads, runtime.paintTextOverflow = nil, false
+	runtime.lwcLCD.painter, runtime.lwcLCD.reads = runtime.topCard(), nil
+	runtime.uicText.resetReads()
 }
 
 // endTextReads publishes what a paint of card read once it returned. A paint
@@ -358,6 +416,10 @@ func (runtime *initializationRuntime) beginTextReads() {
 // changes only on a paint that read text, which also records the card, and is
 // emptied by one that read more than a name screen does.
 func (runtime *initializationRuntime) endTextReads(card *jvm.Object, painted bool) {
+	if !painted || card != runtime.topCard() {
+		runtime.lwcLCD.painter, runtime.lwcLCD.reads = nil, nil
+		runtime.uicText.resetReads()
+	}
 	runtime.paintedText = nil
 	if painted && !runtime.paintTextOverflow {
 		runtime.paintedText = runtime.paintTextReads
@@ -371,19 +433,30 @@ func (runtime *initializationRuntime) endTextReads(card *jvm.Object, painted boo
 	runtime.paintTextReads, runtime.paintTextOverflow = nil, false
 }
 
-// forgetRemovedCardText drops the relaxed rule's set once the card that
-// painted it has left the display. It would never be offered again, since the
-// rule asks for that card on top and a card pushed again paints again, and
-// holding it would keep the card and its fields from the object collector.
+// Dropping a card from the display releases its recorded fields. Pushing it
+// again starts a new paint.
 func (runtime *initializationRuntime) forgetRemovedCardText() {
 	if card := runtime.lastPaintedCard; card != nil && !slices.Contains(runtime.displayCards, card) {
 		runtime.lastPaintedText, runtime.lastPaintedCard = nil, nil
+	}
+	if card := runtime.lwcLCD.card; card != nil && !slices.Contains(runtime.displayCards, card) {
+		runtime.lwcLCD = lwcTextFrame{}
 	}
 }
 
 // noteTextRead records a text component read while a card paints.
 func (runtime *initializationRuntime) noteTextRead(component *jvm.Object) {
-	if runtime == nil || !runtime.RepaintServicing || runtime.paintTextOverflow || slices.Contains(runtime.paintTextReads, component) {
+	if runtime == nil || !runtime.RepaintServicing {
+		return
+	}
+	// Host selection uses the whole paint. A paint may publish several LCD
+	// frames and read the same field again between publications.
+	frame := &runtime.lwcLCD
+	if parent := component.Fields[componentHostParentField]; parent.Kind() == jvm.ValueReference && parent != jvm.ReferenceValue(nil) &&
+		len(frame.reads) < maxPaintTextReads && !slices.Contains(frame.reads, component) {
+		frame.reads = append(frame.reads, component)
+	}
+	if runtime.paintTextOverflow || slices.Contains(runtime.paintTextReads, component) {
 		return
 	}
 	if len(runtime.paintTextReads) == maxPaintTextReads {
@@ -469,6 +542,7 @@ func (client *Client) lwcTextInputKind(component *jvm.Object) (multiline, vendor
 }
 
 type vendorTextInputState struct {
+	ownership          []lwcTextAncestor
 	form               *jvm.Object
 	field              *jvm.Object
 	visibilityRevision jvm.Value
@@ -486,11 +560,17 @@ func (runtime *initializationRuntime) activeVendorTextInput() (vendorTextInputSt
 	if form == nil || field == nil || runtime.uniqueVendorTextField(form) != field || !componentShown(form) {
 		return vendorTextInputState{}, false
 	}
+	state, ok := vendorTextState(form, field, nil)
+	return state, ok && state.event.listener != nil
+}
+
+func vendorTextState(form, field *jvm.Object, owners []lwcTextAncestor) (vendorTextInputState, bool) {
 	event, ok := runtimeComponentEventListenerState(field)
-	if !ok || event.listener == nil {
+	if !ok {
 		return vendorTextInputState{}, false
 	}
 	return vendorTextInputState{
+		ownership:          owners,
 		form:               form,
 		field:              field,
 		visibilityRevision: form.Fields[componentKFCVisibilityRevisionField],
@@ -504,7 +584,7 @@ func sameVendorTextInputState(left, right vendorTextInputState) bool {
 	return left.form == right.form && left.field == right.field &&
 		left.visibilityRevision == right.visibilityRevision &&
 		left.childrenRevision == right.childrenRevision &&
-		left.textRevision == right.textRevision &&
+		left.textRevision == right.textRevision && slices.Equal(left.ownership, right.ownership) &&
 		sameRuntimeComponentEventState(left.event, right.event)
 }
 

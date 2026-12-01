@@ -303,6 +303,8 @@ type Client struct {
 	inputMode             uint32
 	inputModeTableAddress uint32
 	cTextInput            cTextInputState
+	compiledKeypad        *compiledKeypad
+	dateKeypad            *dateKeypad
 
 	// javaApplication is set once the module resolves anything from the Java
 	// interface table. See java.go.
@@ -497,6 +499,8 @@ func (load *moduleLoad) newClient(options Options) (*Client, error) {
 		thread:           armcore.NewThread(initial),
 		archive:          archive,
 		module:           module,
+		compiledKeypad:   recognizeCompiledKeypad(module),
+		dateKeypad:       newDateKeypad(revision),
 		logger:           options.Logger,
 		saveStore:        options.SaveStore,
 		subscriberNumber: wipic.SubscriberNumber(),
@@ -823,6 +827,12 @@ func (client *Client) deliverEvents(ctx context.Context) error {
 		// cTextInputState.unreached.
 		if event.kind == EventKeyPressed {
 			client.cTextInput.unreached = false
+			if client.dateKeypad != nil {
+				client.dateKeypad.revision++
+			}
+			if keypad := client.compiledKeypad; keypad != nil {
+				keypad.clear()
+			}
 		}
 		if err := client.callClet(ctx, "handleCletEvent", handler,
 			[]uint32{event.kind, event.param1, event.param2}); err != nil {
@@ -907,6 +917,9 @@ func (client *Client) fastSupervisorCall(context *armcore.Context, immediate uin
 		return false
 	}
 	if context.Registers[12] != slotCurrentTime {
+		return false
+	}
+	if k := client.compiledKeypad; k != nil && context.Registers[1] == k.poll+7 {
 		return false
 	}
 	value := uint64(client.clock.unixMillis())

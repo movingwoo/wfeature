@@ -912,3 +912,95 @@ func TestAComposedCharacterOutlivesARefusedDelivery(t *testing.T) {
 		t.Fatalf("the delivery took the character %d times and delivered it %d, want once each", taken, delivered)
 	}
 }
+
+// A title can install its name handler while its selection screen still owns
+// the keypad. Confirming the selection starts forwarding to the same handler.
+func TestARejectedTitleNameIsOfferedAgainAfterThePlayerEntersEditing(t *testing.T) {
+	client, runtime := newTestRuntime(t)
+	session := &Session{Client: client}
+	listener, edits := recordingInputMethodListener(t, client, "test/StoreNameListener")
+	var handler *jvm.Object
+	card := newWidget("test/StoreNameCard")
+	open := false
+	if err := client.JVM().RegisterNative(card.ClassName, "keyNotify", "(II)Z", func(vm *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		event, _ := args[1].Int32()
+		key, _ := args[2].Int32()
+		if key == KeyFire {
+			if event == KeyPressed {
+				open = true
+			}
+			return jvm.IntValue(0), nil
+		}
+		if !open {
+			return jvm.IntValue(0), nil
+		}
+		return runtimeInputMethodNotifyKeyInput(runtime, vm, []jvm.Value{jvm.ReferenceValue(handler), args[2], args[1]})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.displayCards = append(runtime.displayCards, card)
+	handler = newGuestInputMethodHandler(t, client, runtime, textConstraintAny, listener)
+	edit, err := session.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(t.Context(), "\ud55c\uae00"); !errors.Is(err, backend.ErrTextInputChanged) {
+		t.Fatalf("selection accepted text: %v", err)
+	}
+	if _, err := session.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("selection immediately reoffered: %v", err)
+	}
+	pressCardKey(t, runtime, KeyFire)
+	edit, err = session.TextInput(t.Context())
+	if err != nil {
+		t.Fatalf("newly entered name field unavailable: %v", err)
+	}
+	if err := edit.Commit(t.Context(), "\ud55c\uae00"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*edits) != 2 || (*edits)[0].text != "\ud55c" || (*edits)[1].text != "\uae00" {
+		t.Fatalf("listener received %+v", *edits)
+	}
+}
+
+func TestARejectedNameHandlerCanOnlyRetryOneConfirmationOnItsCard(t *testing.T) {
+	for _, scenario := range []string{"different key", "different card", "second miss", "listener removed"} {
+		t.Run(scenario, func(t *testing.T) {
+			client, rt := newTestRuntime(t)
+			session := &Session{Client: client}
+			card := newNameFieldCard(t, client, rt, "test/Selection", nil)
+			card.open = false
+			listener, edits := recordingInputMethodListener(t, client, "test/SelectionListener")
+			handler := newGuestInputMethodHandler(t, client, rt, textConstraintAny, listener)
+			miss := func() {
+				edit, err := session.TextInput(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := edit.Commit(t.Context(), "x"); !errors.Is(err, backend.ErrTextInputChanged) {
+					t.Fatalf("miss = %v", err)
+				}
+			}
+			miss()
+			switch scenario {
+			case "different key":
+				pressCardKey(t, rt, KeyDown)
+			case "different card":
+				other := newNameFieldCard(t, client, rt, "test/OtherSelection", nil)
+				other.open = false
+			case "second miss":
+				pressCardKey(t, rt, KeyFire)
+				miss()
+			case "listener removed":
+				_, err := runtimeInputMethodSetListener(rt, client.JVM(), []jvm.Value{jvm.ReferenceValue(handler), jvm.ReferenceValue(nil)})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			pressCardKey(t, rt, KeyFire)
+			if handler, _ := rt.offeredInputMethod(); handler != nil || len(*edits) > 0 {
+				t.Fatalf("unexpected candidate or delivered edits: %v, %v", handler, *edits)
+			}
+		})
+	}
+}

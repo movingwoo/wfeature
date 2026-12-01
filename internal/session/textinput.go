@@ -2,9 +2,13 @@ package session
 
 import (
 	"context"
+	"regexp"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"golang.org/x/text/unicode/norm"
 )
+
+var hangulText = regexp.MustCompile(`\p{Hangul}+`)
 
 // TextInput obtains a short-lived edit for the current guest field. Hosts call
 // both this method and the returned Commit on their serialized session loop.
@@ -40,6 +44,13 @@ func (s *Session) commitTextInput(ctx context.Context, platform engine, commit f
 		}
 		if err := backend.ValidateTextInput(text); err != nil {
 			return err
+		}
+		// A clipboard or IME may supply a completed syllable as separate
+		// Hangul jamo. Compose it before the guest counts and encodes it.
+		// Other scripts keep their original code points, including Hanja
+		// for which the handset font has a distinct compatibility glyph.
+		if !norm.NFC.IsNormalString(text) {
+			text = hangulText.ReplaceAllStringFunc(text, norm.NFC.String)
 		}
 		return s.endedOrFailed(commit(ctx, text))
 	})

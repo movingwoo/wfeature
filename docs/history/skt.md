@@ -45,6 +45,8 @@ This consolidation adds no execution or acceptance evidence.
 - [A Clet's pixel operation takes the screen's pixel first (2026-11-17)](#skt-pixel-operation-order-2026-11-17)
 - [Thirteen new SKT archives (2026-11-18)](#skt-new-archives-2026-11-18)
 - [A word-script installation's user ID (2026-11-20)](#sgs-install-identity-2026-11-20)
+- [A native timer at kernel slot 45 (2026-11-30)](#skt-native-timer-2026-11-30)
+- [Guest text fields and SGS result records (2026-11-30)](#skt-text-fields-2026-11-30)
 
 <a id="implementation-skvm-and-the-skt-platform"></a>
 
@@ -4216,3 +4218,86 @@ session selected and then the other one, and keeps whichever the record
 belongs to; the two differ in one word of the start event, which the recorded
 machine has already run. Slots across all three directions load to the frame
 they were taken on, and `TestLocalScriptInstallIdentity` loads one of each kind.
+
+<a id="skt-native-timer-2026-11-30"></a>
+
+## A native timer at kernel slot 45 (2026-11-30)
+
+An SKT package stopped in its Clet start entry before its first frame. Its
+descriptor declares `application/x-wipi-app`, a `daf` executable and a
+`/wipic/` distribution path. The descriptor gives the application version as
+`1.0.0`. The package identifies WIPI-C, but its exact WIPI specification
+revision could not be established.
+
+After `MC_knlDefTimer` registers a callback, the call at code offset
+`0xbffc` arms the same record through kernel slot 45. The call at `0x27c40`
+re-arms it with the remaining delay. Both pass the timer, the low and high
+words of its millisecond delay, the callback parameter and a zero word on
+the stack. The SKT adapter uses the shared one-shot timer for this form.
+A nonzero fifth word has unknown semantics and returns `M_E_INVALID`.
+The public API documents the timer, delay and callback parameter.
+[WIPI 2.0 kernel timer](https://mirusu400.github.io/wipi-wiki/v20/c-api/kernel/#mc_knlsettimer).
+
+`TestSKTKernelTimerWithOption` checks the 64-bit delay, callback, parameter
+and replacement of the pending timer. From an empty save root, the title
+reached its main menu, accepted character selection and played a timed round
+to its standings. It wrote a 2,112-byte ordinary save differing from its
+packaged file. A second process reached the main menu on that save.
+
+<a id="skt-text-fields-2026-11-30"></a>
+
+## Guest text fields and SGS result records (2026-11-30)
+
+Both local SGS v4 programs use service `0xb4` for a handset editor. One
+ranking screen takes a name of up to ten encoded bytes. The other offers a
+six-byte name and an eight-byte school. Its completion event trims the name in
+place with string service `0xa2`, then copies six bytes from the media into
+its record with service `0xab` at `0xb610`. Submitting two Hangul syllables
+used to leave just five bytes including NUL, and the copy failed. The editor
+now preserves the media allocation and pads the unused field bytes with zero.
+String writes grow the allocation when needed and keep its extent when the
+new value is shorter.
+
+Both ranking editors accepted two Hangul syllables on an empty save root and
+again in a new process on the same root. The six-byte field displayed the
+chosen name on the confirmation screen, and its next screen accepted and
+displayed the school name. The ten-byte field returned the encoded name in
+its result media before the guest's offline connection attempt.
+`TestWideEditorPreservesGuestResultBuffer` exercises the in-place edit and
+fixed-width read. `TestLocalWideRankingEditor` repeats the six-byte field on
+first and second launch when `WFEATURE_SKT_SCRIPT_IDENTITY_ARCHIVE` is set.
+The twelve distinct compact SGS programs in this corpus had no reachable
+`0x8f` or `0xd1` dialog instruction in their decoded control flow.
+
+Of 84 distinct Java packages scanned, 22 referenced a known editor class.
+Six exposed a vendor `XTextField` and two exposed an attached
+`TextComponent` on the exercised routes. Each accepted a Korean name on
+both launches. Five packages referenced MIDP `TextField` solely for the
+`PASSWORD` and `CONSTRAINT_MASK` constants. Two referenced the Sun input
+method to query or switch keypad modes. The standard MIDP TextBox and Form
+field routes have authored integration fixtures.
+
+An offline player-creation screen in the twelve-package native corpus drew
+the submitted name and kept it when focus moved to the next selection.
+A new process on the same save accepted a second name. When a native field
+accepts a prefix and its completion buffer rejects the next character, the
+Host must reopen the editor. SKVM also spends an edit when an insertion or
+repaint callback fails after delivery has started. SGS spends it when its
+completion event fails after the write. Each route keeps the original error.
+
+## Canvas name form
+
+One MIDlet constructs and focuses a four-character `XTextField` during
+initialization. Its Canvas stays current from the logo through two names and
+a date selector. On the logo, the page could write a name and read it back
+before the game drew either field.
+
+The original painter draws the vendor field in state 1 of its screen array.
+The key handler selects that same state for name editing. For this exact
+class set, opening and committing a Host edit require the active Canvas,
+state and field to agree and the painter to have enabled keys. A commit
+requests the normal field repaint. Sending a synthetic key for a second
+redraw reset the guest's debounce timer and swallowed an immediate Down.
+Moving between the two names replaces the field
+and expires the earlier edit. The date selector ends name editing.
+`TestLocalCanvasNameForm` exercises both names on ordinary launches.

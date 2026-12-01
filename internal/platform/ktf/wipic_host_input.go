@@ -32,6 +32,12 @@ import (
 func (client *Client) cInputOffered(relaxed, sync bool) bool {
 	runtime := client.runtime
 	state := &runtime.CInput
+	// A UIC text widget also selects and queries the keypad mode. Its card
+	// reads the text from the widget, so these calls do not name a second
+	// editor. A subsequent input-method activation supplies fresh evidence.
+	if runtime.uicText.widgetModes && state.Calls == 0 {
+		return false
+	}
 	active := state.Active
 	if state.Owner.Address != 0 {
 		live := state.Owner.Current(runtime.Runtime)

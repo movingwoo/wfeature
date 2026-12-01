@@ -638,7 +638,7 @@ func (e sktScriptEngine) authentication() backend.AuthenticationStatus {
 
 func (e sktScriptEngine) uncaughtCallbacks() (uint64, string) { return 0, "" }
 
-// textInput is never offered: the script machine has no text field.
+// A wide script can open the handset's text editor with a guest buffer.
 func (e sktScriptEngine) textInput(ctx context.Context) (*backend.TextInput, error) {
 	return e.script.TextInput(ctx)
 }

@@ -82,10 +82,16 @@ func (s *ScriptSession) TextInput(ctx context.Context) (*backend.TextInput, erro
 		if editor.mode != 0 && strings.Trim(text, "0123456789") != "" {
 			return backend.ErrInvalidTextInput
 		}
-		if err := putWideString(s.wide, editor.media, encoded); err != nil {
+		// A completion callback can copy the entire fixed-width result.
+		// Preserve its allocated extent and clear the unused field bytes.
+		size := max(len(s.wide.Resources[editor.media].Data), editor.limit+1)
+		result, err := wideResize(s.wide, editor.media, size)
+		if err != nil {
 			return err
 		}
-		return s.finishWideEditor(ctx)
+		copy(result.Data, encoded)
+		clear(result.Data[len(encoded) : editor.limit+1])
+		return spentTextInputError(s.finishWideEditor(ctx))
 	}
 	return field, nil
 }

@@ -63,10 +63,12 @@ func TestLGTTextInputWebSocketRoundTripAndLimitRetry(t *testing.T) {
 		t.Fatalf("a commit outside the handset's encoding = %+v", reply)
 	}
 
-	const composition = "한글 이름 ABC"
+	// A clipboard can supply decomposed Hangul. Compose it before applying
+	// the guest's character limit, preserving the requested Hanja glyph.
+	const composition = "\ud55c\uae00 \uac01\uf90a ABC"
 	send(t, connection, clientMessage{
 		Kind: clientText, Action: "commit", Edit: edit.Edit,
-		Text: composition, ID: 4,
+		Text: "\u1112\u1161\u11ab\u1100\u1173\u11af \uac00\u11a8\uf90a ABC", ID: 4,
 	})
 	if reply := expectMessage(t, connection, serverResult); reply.ID != 4 {
 		t.Fatalf("retry reply = %+v", reply)

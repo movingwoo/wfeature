@@ -60,7 +60,7 @@ func (client *Client) TypeKey(key rune) bool {
 	// The editor is given guest time, not wall time, so a Host batching ticks
 	// types the same text as one running live.
 	now := client.Now()
-	changed := editor.Key(key, now)
+	changed := lwcKeypadEdit(component, editor, key, now)
 	if changed {
 		client.textMu.Lock()
 		text := editor.Text()

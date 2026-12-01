@@ -99,7 +99,7 @@ const (
 	WIPICTableInputMethod    = 4
 	wipicTableRecordDatabase = 5
 	WIPICTableFilesystem     = 7
-	wipicTableUIC            = 9
+	WIPICTableUIC            = 9
 	WIPICTableMedia          = 10
 	WIPICTableNet            = 11
 

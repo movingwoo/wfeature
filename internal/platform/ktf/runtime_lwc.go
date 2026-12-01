@@ -549,18 +549,41 @@ func runtimeComponentRemoveComponent(_ *initializationRuntime, _ *jvm.VM, argume
 	return jvm.VoidValue(), nil
 }
 
-// runtimeComponentConfigure records the bounds a container assigned to a
-// component; component geometry has no separate Host surface, so the values
-// only have to survive a later read.
+// runtimeComponentConfigure records the bounds a container assigned to a component.
 func runtimeComponentConfigure(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("Component.configure", arguments, 6)
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
-	for index, name := range []string{"x:I", "y:I", "width:I", "height:I", "flags:I"} {
-		receiver.Fields[name] = arguments[index+1]
-	}
+	setComponentBounds(receiver, arguments[1:5])
+	receiver.Fields["flags:I"] = arguments[5]
 	return jvm.VoidValue(), nil
+}
+
+func runtimeShellConstructor(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
+	receiver, err := runtimeComponentReceiver("ShellComponent constructor", arguments, 5)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	setComponentBounds(receiver, arguments[1:5])
+	return jvm.VoidValue(), nil
+}
+
+// The no-argument constructor creates a shell the size of the screen.
+func runtimeShellDefaultConstructor(runtime *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
+	shell, err := runtimeComponentReceiver("ShellComponent constructor", arguments, 1)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	w, h := runtime.client.ScreenSize()
+	setComponentBounds(shell, []jvm.Value{jvm.IntValue(0), jvm.IntValue(0), jvm.IntValue(int32(w)), jvm.IntValue(int32(h))})
+	return jvm.VoidValue(), nil
+}
+
+func setComponentBounds(receiver *jvm.Object, geometry []jvm.Value) {
+	for i, name := range []string{"x:I", "y:I", "width:I", "height:I"} {
+		receiver.Fields[name] = geometry[i]
+	}
 }
 
 // runtimeComponentSetWorkComponent records the shell's work component so a
@@ -594,9 +617,8 @@ const (
 	componentCommandGrabbed = "commandGrab:Z"
 )
 
-// runtimeComponentShown tracks the latest shell for Host text entry, and the
-// shells still shown beneath it; see recordShellHistory. Rendering and
-// acceptance remain guest-owned; showing a shell does not invent focus.
+// runtimeComponentShown records the shells currently on screen for Host text
+// entry and display of a shell's text box. The guest accepts the edited value.
 func runtimeComponentShown(shown bool) runtimeJavaImplementation {
 	return func(runtime *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 		receiver, err := runtimeComponentReceiver("ShellComponent show", arguments, 1)
@@ -615,13 +637,18 @@ func runtimeComponentShown(shown bool) runtimeJavaImplementation {
 			delete(runtime.runtimeObjects, runtimeLWCShownShellObject)
 		}
 		runtime.recordShellHistory(receiver, shown)
+		if form, ok := runtime.textButtonForm(); shown && ok && form.shell == receiver {
+			focus := form.controls[form.focusIndex(runtime)]
+			if runtime.runtimeObjects["lwc:focus"] != focus {
+				return runtimeComponentSetFocus(runtime, runtime.client.vm, []jvm.Value{jvm.ReferenceValue(focus)})
+			}
+		}
 		return jvm.VoidValue(), nil
 	}
 }
 
-// runtimeComponentSetCommand keeps the command component and whether the shell
-// was asked to grab the keys for it. Nothing grabs anything: no component here
-// is drawn, so no soft key is over one.
+// runtimeComponentSetCommand keeps the command component and its requested
+// soft-key grab. The form dispatcher handles traversal and the action button.
 func runtimeComponentSetCommand(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("ShellComponent.setCommand", arguments, 3)
 	if err != nil {
@@ -730,9 +757,7 @@ func runtimeComponentBooleanField(key string) runtimeJavaImplementation {
 	}
 }
 
-// runtimeComponentSetField records one argument on the receiver under its own
-// name. A component's colours are the case: nothing here paints a component,
-// so what a title can observe of setting one is reading it back.
+// runtimeComponentSetField stores a component property for getters and rendering.
 func runtimeComponentSetField(method, key string) runtimeJavaImplementation {
 	return func(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 		receiver, err := runtimeComponentReceiver(method, arguments, 2)
@@ -900,11 +925,8 @@ func sameRuntimeComponentEventState(left, right runtimeComponentEventState) bool
 		(!left.hasData || left.dataValue == right.dataValue)
 }
 
-// runtimeComponentSetActionListener keeps the pair a button is given. Nothing
-// fires it for the reason nothing fires the event listener: the specification
-// says a button calls its listener when the select key is released on it, and
-// no button here is drawn to be pressed. A title that wires one and reads it
-// back sees what it wired.
+// runtimeComponentSetActionListener retains the listener and its argument for
+// activation of a focused form button.
 func runtimeComponentSetActionListener(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("Component.setActionListener", arguments, 3)
 	if err != nil {

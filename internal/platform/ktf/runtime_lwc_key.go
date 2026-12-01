@@ -1,6 +1,8 @@
 package ktf
 
 import (
+	"time"
+
 	"github.com/movingwoo/wfeature/internal/jvm"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/textinput"
@@ -59,7 +61,7 @@ func runtimeTextComponentKeyNotify(runtime *initializationRuntime, vm *jvm.VM, a
 	case key == wipicrt.KeyClear:
 		changed = editor.Backspace()
 	case key >= wipicrt.KeyNum0 && key <= wipicrt.KeyNum9, key == wipicrt.KeyStar, key == wipicrt.KeyHash:
-		changed = editor.Key(rune(key), runtime.client.Now())
+		changed = lwcKeypadEdit(receiver, editor, rune(key), runtime.client.Now())
 	default:
 		return jvm.IntValue(1), nil
 	}
@@ -70,6 +72,23 @@ func runtimeTextComponentKeyNotify(runtime *initializationRuntime, vm *jvm.VM, a
 	// The mode key changes nothing and is still the component's key: a title
 	// that got it back would move its own menu on it.
 	return jvm.IntValue(0), nil
+}
+
+// The handset keypad and Settings both edit the component's constrained value.
+// Numeric fields stay in digit mode. The URL and email keysets exclude spaces.
+func lwcKeypadEdit(field *jvm.Object, editor *textinput.State, key rune, now time.Time) bool {
+	if key == '#' {
+		return editor.Backspace()
+	}
+	switch componentNumber(field, componentConstraintField, textConstraintAny) {
+	case textConstraintNumber, textConstraintPassword, textConstraintPhoneNumber:
+		return editor.InsertDigit(key)
+	case textConstraintEmailAddress, textConstraintURL:
+		if key == '0' {
+			return editor.InsertDigit(key)
+		}
+	}
+	return editor.Key(key, now)
 }
 
 // textEditorFor answers the multi-tap state of one text component, building it

@@ -126,3 +126,50 @@ test("a stale target keeps the draft readable but prevents another submission", 
   assert.equal(f.node("value").readOnly, true);
   assert.equal(f.node("apply").disabled, true);
 });
+
+test("Enter submits a single line once and leaves composition and multiline Enter local", async () => {
+  const commits = [];
+  const f = fixture({
+    openTextInput: async () => ({ textInput: { edit: 9, text: "이름" } }),
+    commitTextInput: async (...args) => commits.push(args), cancelTextInput: async () => {},
+  });
+  await f.controller.open();
+  const press = async (target, extra = {}) => {
+    let prevented = false;
+    await f.node("dialog").handlers.keydown({
+      target, key: "Enter", preventDefault() { prevented = true; }, stopPropagation() {}, ...extra,
+    });
+    return prevented;
+  };
+  assert.equal(await press(f.node("multiline")), false);
+  f.node("dialog").handlers.compositionstart();
+  assert.equal(await press(f.node("value")), false);
+  f.node("dialog").handlers.compositionend();
+  assert.equal(await press(f.node("value"), { isComposing: true }), false);
+  assert.equal(await press(f.node("value"), { keyCode: 229 }), false);
+  assert.equal(await press(f.node("value"), { repeat: true }), false);
+  assert.deepEqual(commits, []);
+  assert.equal(await press(f.node("value")), true);
+  assert.deepEqual(commits, [[9, "이름"]]);
+});
+
+test("a paste beyond the transport limit stays editable without sending a WebSocket message", async () => {
+  const commits = [];
+  const f = fixture({
+    openTextInput: async () => ({ textInput: { edit: 3, text: "" } }),
+    commitTextInput: async (...args) => commits.push(args), cancelTextInput: async () => {},
+  });
+  await f.controller.open();
+  for (const draft of ["x".repeat(1 << 20), "한".repeat(21846)]) {
+    f.node("value").value = draft;
+    await f.node("apply").handlers.click();
+    assert.equal(commits.length, 0);
+    assert.equal(f.node("value").value, draft);
+    assert.equal(f.node("apply").disabled, false);
+    assert.equal(f.node("status").dataset.state, "error");
+  }
+  const fits = "한".repeat(21845) + "A";
+  f.node("value").value = fits;
+  await f.node("apply").handlers.click();
+  assert.deepEqual(commits, [[3, fits]]);
+});

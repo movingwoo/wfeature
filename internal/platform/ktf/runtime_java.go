@@ -1113,28 +1113,18 @@ func init() {
 				{class: runtimeComponentClass, name: "showNotify", descriptor: "(Z)V", accessFlags: 0x0001, implementation: runtimeComponentBooleanField("shown:Z")},
 				{class: runtimeComponentClass, name: "configure", descriptor: "(IIIII)V", accessFlags: 0x0001, implementation: runtimeComponentConfigure},
 				{class: runtimeComponentClass, name: "setFocus", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentSetFocus},
-				// A listener and the object it is to be handed back with.
-				// Nothing fires one — no widget here is drawn, so no widget is
-				// operated — but the pair is kept, because a title that sets a
-				// listener reads it back to decide whether it has already
-				// built its dialog.
+				// A title can read this pair to decide whether it has
+				// already built its dialog. A listened vendor text field
+				// also uses the pair for key events.
 				{class: runtimeComponentClass, name: "setEventListener", descriptor: "(Lorg/kwis/msp/lwc/EventListener;Ljava/lang/Object;)V", accessFlags: 0x0001, implementation: runtimeComponentSetEventListener},
 				{class: runtimeComponentClass, name: "getEventListener", descriptor: "()Lorg/kwis/msp/lwc/EventListener;", accessFlags: 0x0001, implementation: runtimeComponentField(componentEventListenerField)},
-				// A component asking to be redrawn is asking for the card it
-				// sits in, because nothing here paints a component: the
-				// toolkit's layout is absent and the children are kept only so
-				// a title can walk them. Requesting the card's own repaint is
-				// what the title is after — the screen is out of date — and it
-				// draws through the same paint the card would have run anyway,
-				// so the named rectangle adds nothing to honour. The
-				// specification declares both forms on Component and again on
-				// ContainerComponent, and the lookup walks parents, so
-				// declaring them here serves every component in the tree.
+				// Both repaint overloads request the underlying card's
+				// paint. Publishing that frame also draws visible platform
+				// text controls within their own bounds.
 				// The specification gives every component a background and a
 				// foreground colour and no default beyond "it depends on the
-				// component". Nothing here paints one, so the pair is kept and
-				// answered: a title that sets a colour and reads it back sees
-				// what it set, and one that only reads sees black.
+				// component". A title that sets a colour reads it back.
+				// A platform-painted text box also uses the pair for its LCD text.
 				{class: runtimeComponentClass, name: "setBackground", descriptor: "(I)V", accessFlags: 0x0001, implementation: runtimeComponentSetField("Component.setBackground", "bg:I")},
 				{class: runtimeComponentClass, name: "getBackground", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeCardIntField("bg:I", 0)},
 				{class: runtimeComponentClass, name: "setForeground", descriptor: "(I)V", accessFlags: 0x0001, implementation: runtimeComponentSetField("Component.setForeground", "fg:I")},
@@ -1163,12 +1153,11 @@ func init() {
 				{class: runtimeContainerComponentClass, name: "getNumberOfComponent", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeComponentCount},
 				{class: runtimeContainerComponentClass, name: "getComponent", descriptor: "(I)Lorg/kwis/msp/lwc/Component;", accessFlags: 0x0001, implementation: runtimeComponentAt},
 				{class: runtimeContainerComponentClass, name: "getIndexOf", descriptor: "(Lorg/kwis/msp/lwc/Component;)I", accessFlags: 0x0001, implementation: runtimeComponentIndexOf},
-				// Laying a container out and validating it are the toolkit's
-				// work, and there is no toolkit here; the children are kept so
-				// a title can walk them, not so anything positions them.
+				// Stock text forms compute their control bounds when displayed.
 				{class: runtimeContainerComponentClass, name: "validate", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
 				{class: runtimeContainerComponentClass, name: "invalidate", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
 				{class: runtimeContainerComponentClass, name: "layout", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
+				{class: runtimeContainerComponentClass, name: "processEvent", descriptor: "(IIII)Z", accessFlags: 0x0004, implementation: runtimeContainerProcessEvent},
 			},
 		},
 		runtimeShellComponentClass: {
@@ -1176,14 +1165,13 @@ func init() {
 			superName:   runtimeContainerComponentClass,
 			accessFlags: 0x0021,
 			methods: []runtimeJavaMethod{
-				{class: runtimeShellComponentClass, name: "<init>", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
-				{class: runtimeShellComponentClass, name: "<init>", descriptor: "(IIII)V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
+				{class: runtimeShellComponentClass, name: "<init>", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeShellDefaultConstructor},
+				{class: runtimeShellComponentClass, name: "<init>", descriptor: "(IIII)V", accessFlags: 0x0001, implementation: runtimeShellConstructor},
 				{class: runtimeShellComponentClass, name: "setWorkComponent", descriptor: "(Lorg/kwis/msp/lwc/Component;)V", accessFlags: 0x0001, implementation: runtimeComponentSetWorkComponent},
 				{class: runtimeShellComponentClass, name: "getWorkComponent", descriptor: "()Lorg/kwis/msp/lwc/Component;", accessFlags: 0x0001, implementation: runtimeComponentField(componentWorkField)},
-				// A shell carries a title and a command component beside its
-				// work component. Nothing draws either, so both are kept and
-				// answered — a title that builds its screen once reads them
-				// back to find out whether it already has.
+				// A shell carries a title and a command component. A title
+				// that builds its screen once may read either back. A
+				// full-screen text form also displays its title string.
 				//
 				// **A title set as a string has no component to answer with.**
 				// The handset wraps it in a label; here there is no label to
@@ -1200,9 +1188,8 @@ func init() {
 				{class: runtimeShellComponentClass, name: "layout", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
 				// A shell is the component a title puts on the screen, so
 				// show and hide are the two calls that decide whether it is
-				// there — and isShown is the question a title asks before it
-				// builds its screen again. Nothing draws the shell either way;
-				// what the flag has to be is what the title last said.
+				// there, and isShown is the question a title asks before it
+				// builds its screen again. Its text box follows that lifetime.
 				{class: runtimeShellComponentClass, name: "show", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentShown(true)},
 				{class: runtimeShellComponentClass, name: "hide", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentShown(false)},
 				{class: runtimeShellComponentClass, name: "isShown", descriptor: "()Z", accessFlags: 0x0001, implementation: runtimeCardIntField("shown:Z", 0)},
@@ -1771,6 +1758,8 @@ func (runtime *initializationRuntime) notifyCardShown(hidden, shown *jvm.Object)
 	if hidden == shown {
 		return nil
 	}
+	runtime.uicText.setVisible(0)
+	runtime.uicText.resetReads()
 	if hidden != nil {
 		if err := runtime.invokeShowNotify(hidden, false); err != nil {
 			return err

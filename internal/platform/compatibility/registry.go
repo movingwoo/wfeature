@@ -46,6 +46,12 @@ const KTFDialFailureNotice = "ktf.dial_failure_notice"
 // from the guest, for a capture whose file lists saves it does not carry.
 const KTFWithheldPrivateFile = "ktf.withheld_private_file"
 
+// KTFCharacterPicker exposes a live five-cell name selector.
+const KTFCharacterPicker = "ktf.character_picker"
+
+// KTFCardCachedText binds a focused component to the string its card displays.
+const KTFCardCachedText = "ktf.card_cached_text"
+
 // KTFSaveFileTime accepts a recognized client's comparison of the file time
 // its save records with the file's time now, for a save a capture carries.
 const KTFSaveFileTime = "ktf.save_file_time"
@@ -60,6 +66,9 @@ const SKTInclusiveSetClip = "skt.inclusive_set_clip"
 
 // SKTTutorialNameCache clears a stale name cache at a tutorial transition.
 const SKTTutorialNameCache = "skt.tutorial_name_cache"
+
+// SKTCanvasNameForm restricts a pre-focused field to the Canvas state that draws it.
+const SKTCanvasNameForm = "skt.canvas_name_form"
 
 // SKTMapYieldWait and SKTSaveListYieldWait select verified stationary
 // Runnable loops at specific bytecode offsets in two Java class sets.
@@ -113,6 +122,9 @@ const LGTWideGraphicsContext = "lgt.wide_graphics_context"
 // LGTRecordTableTerminator ends a recognized record table its search runs off.
 const LGTRecordTableTerminator = "lgt.record_table_terminator"
 
+// LGTDateKeypad exposes a native date controller through its own key handler.
+const LGTDateKeypad = "lgt.date_keypad"
+
 // LGTDataServiceLock answers a recognized module that its handset has wireless
 // internet locked, for a title that leaves its own notice for that answer and
 // has no way out of a dial that fails.
@@ -164,6 +176,8 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWPackagedCertificate:  {"ktf", NativeModule},
+	KTFCardCachedText:           {"ktf", NativeModule},
+	KTFCharacterPicker:          {"ktf", NativeModule},
 	KTFDialFailureNotice:        {"ktf", NativeModule},
 	KTFNullPageMemory:           {"ktf", NativeModule},
 	KTFSaveFileTime:             {"ktf", NativeModule},
@@ -180,6 +194,7 @@ var fixScopes = map[string]fixScope{
 	LGTNullPageMemory:           {"lgt", NativeModule},
 	LGTPackagedCertificate:      {"lgt", NativeModule},
 	LGTRecordTableTerminator:    {"lgt", NativeModule},
+	LGTDateKeypad:               {"lgt", NativeModule},
 	LGTSaveSubscriberIdentity:   {"lgt", NativeModule},
 	LGTScreenStripConstant:      {"lgt", NativeModule},
 	LGTVisibleFramebufferOrigin: {"lgt", NativeModule},
@@ -191,6 +206,7 @@ var fixScopes = map[string]fixScope{
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},
 	SKTTutorialNameCache:        {"skt", JavaClassSet},
+	SKTCanvasNameForm:           {"skt", JavaClassSet},
 	SKTNativeCertDataSubscriber: {"skt", NativeModule},
 	SKTNativeCertSubscriber:     {"skt", NativeModule},
 	SKTNativeDiscardOwnerState:  {"skt", NativeModule},

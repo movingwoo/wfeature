@@ -75,6 +75,8 @@ type SKTCletOptions struct {
 	// NumericField sets the digit mode rather than the Hangul one, so the
 	// input method completes a digit key the player presses.
 	NumericField bool
+	// ShortCompletionBuffer leaves room for one ASCII byte and its terminator.
+	ShortCompletionBuffer bool
 	// TimerKeys queues each key in the event entry and hands it to the input
 	// method on the next frame, the way a field that runs on its frame timer
 	// takes keys.
@@ -379,7 +381,11 @@ func SKTCletParts(options SKTCletOptions) (SKTCletProgram, error) {
 			a.branch(thumbBranchEqual, "field.done")
 			a.label("field.call")
 			a.literal(4, sktCletCompSize)
-			a.emit(thumbMovs(5, 16), thumbStr(5, 4, 0))
+			completeSize := 16
+			if options.ShortCompletionBuffer {
+				completeSize = 2
+			}
+			a.emit(thumbMovs(5, completeSize), thumbStr(5, 4, 0))
 			a.literal(4, sktCletPartSize)
 			a.emit(thumbMovs(5, 8), thumbStr(5, 4, 0))
 			a.emit(thumbSubSP(8))

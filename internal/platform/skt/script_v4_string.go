@@ -22,9 +22,17 @@ func wideString(vm *sgsvm.WideVM, index int32) ([]byte, error) {
 }
 
 func putWideString(vm *sgsvm.WideVM, index int32, value []byte) error {
-	r, err := wideResize(vm, index, len(value)+1)
+	r, err := wideResource(vm, index, true)
 	if err != nil {
 		return err
+	}
+	// String length ends at NUL. The media allocation can also hold a
+	// fixed-size record, which a shorter string must leave addressable.
+	if size := len(value) + 1; size > len(r.Data) {
+		r, err = wideResize(vm, index, size)
+		if err != nil {
+			return err
+		}
 	}
 	copy(r.Data, value)
 	r.Data[len(value)] = 0

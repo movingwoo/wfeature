@@ -6269,9 +6269,9 @@ and no picture. Two of the twelve stop on that rather than a missing member — 
 separate, visible piece of work.
 
 **Two are the vendor's `com/ktf/kfc`.** `ChoiceText` is a list of strings built
-from the array it offers; `GFormComponent` is a form as a component — the
-published lwc shell plus one call adding a child with its rectangle, which is
-dropped since nothing here lays out containers.
+from the array it offers. `GFormComponent` adds a child at an explicit rectangle.
+The name form described in [platform form text entry](#platform-form-text-entry)
+uses that rectangle and reads the selected choice on confirmation.
 
 **A class the archive does not ship is the handset's.** `wec/DMInfo` appears in a
 module's string pool as a class name and a static answering an instance, with no
@@ -7370,11 +7370,9 @@ and a new process lists the slot under it.
   title reading the field pops that card off the display through it, so an
   unshown card handed over would take the title's own card (see "A text
   component's protected fields"). Publishing waits for the platform to show it.
-- **Painting LWC components.** A title expecting the platform to draw a shell and
-  its text box shows an empty box; the text is present and reads back. Nothing
-  records how the original runtime's components looked — see
-  [`native-text-input.md`](../native-text-input.md#what-a-title-sees-after-a-commit)
-  for the measurement and what would reopen it.
+- **Painting LWC components.** An early check found an empty box after both
+  Host and keypad text entry. The shell bounds and full-screen form contracts
+  later established where to draw the text. [Platform form text entry](#platform-form-text-entry)
 
 
 <a id="followup-ktf-compatibility-follow-up"></a>
@@ -10967,3 +10965,87 @@ Against v0.6.0 this client's play frames differ in the translucent minimap and
 skill icon, which the built-in alpha operation of 2026-11-18 now draws. The
 other three archives of this QA gave identical frames on both builds over the
 routes compared.
+
+## Nickname entry and a first-launch speed check (2026-11-30)
+
+A KTF Clet creates and enables a `TextComponent` through WIPI-C table 9.
+Its frame timer reads the widget at slot 37 and flushes the LCD. The Java
+card paint between timer callbacks can leave that frame in place. The
+Chromium dialog previously offered an append operation and reported a stale
+edit on submission. With the widget bound to the published frame, the game
+displayed the submitted nickname and registered it. Loading a quick save
+restored the earlier nickname after a replacement. On an ordinary restart
+the player profile displayed the registered name. [Text input](../native-text-input.md#ktf)
+
+A second KTF Clet times a fresh installation, writes its calibration and
+asks the player to restart. Confirmation invokes `MC_knlExit`. Its next
+launch reached character creation and play. A further launch restored the
+character and quest. The descriptor's `Ver` matches the game version shown
+on screen. The WIPI specification revision remains undetermined.
+
+## Platform form text entry
+
+A KTF title placed its nickname box in a 74 × 16 pixel shell at (71, 163).
+The guest read back the committed name, yet 34 LCD flushes left the box
+empty. The shell now supplies its constructor bounds to the text renderer.
+Committing two Korean syllables changed pixels only inside the box. A physical
+key appended another character and the guest accepted the name. A non-modal
+vendor form used the same rendering path for its 65 × 17 pixel ID line.
+An ordinary restart read its accepted ID from the guest database. The display
+reads an owned copy of the LCD so clearing a field, hiding a shell and partial
+flushes all retain the underlying card graphics.
+
+Two other first-launch editors use platform controls to accept names.
+
+- A full-screen shell contained a stock vertical form with a label, a five-unit
+  text box and a button. Its title, label and button caption come from the
+  guest. On two ordinary launches, a Korean name appeared in the box. Down
+  moved focus to the button and Fire called the registered
+  `ActionListener.action(Component,Object)`. The guest then showed its next
+  question. [WIPI 2.0 Java UI](https://mirusu400.github.io/wipi-wiki/v20/java-api/ui/)
+- A guest-painted shell contained a `GFormComponent` with two four-unit
+  text boxes, a `ChoiceText` and an image button. The guest provided a
+  rectangle for each control. Both names appeared in their respective rows.
+  Left and right changed the active choice. The button listener read the
+  chosen index, stored both names in EUC-KR and entered play. Relaunching
+  from that ordinary save opened the room. The underlying title artwork and
+  labels remain visible around the four supplied rectangles.
+
+A Java input-method caller first offered a default name and then opened
+custom entry on Fire. A premature Host submission on the default selector
+previously withdrew the editor for both screens. A real confirmation on
+the same card now permits one retry on the newly opened screen. A different
+key, card or listener expires the retry. Fresh and second launches both
+accepted the name immediately after confirmation.
+
+The local KTF survey included eight distinct earlier native packages with
+`.mif` and `.mod` members. Each produced frames on a fresh launch and a
+second launch from its ordinary save. The observed screens did not expose
+a free-text control.
+
+One non-modal form subclass put its five-unit field inside a
+`GFormComponent`. Its `showNotify(boolean)` override initialized the field
+and its `processEvent(int,int,int,int)` override accepted the name on Fire.
+Following the visible form's child tree let the Host update the field inside
+its guest-supplied rectangle. The guest reopened the form with the accepted
+Korean name on both the first and second launch. Closing the form expired
+the previous edit. The subclass passes unhandled keys to
+`ContainerComponent.processEvent`. Its embedded field now accepts a keypad
+digit and CLR after a Host edit. The right soft key confirms through the
+guest. `TestLocalNestedVendorNameForm` replays both confirmation keys.
+[WIPI ContainerComponent](https://mirusu400.github.io/wipi-wiki/java-api/org/kwis/msp/lwc/ContainerComponent.md)
+
+## Five-cell name selector
+
+A KTF module draws five cells and changes the selected letter with Up and
+Down. A full cycle in each cell produced a space and A through Z. Left and
+Right move the cursor. Right from the fifth cell or Fire opens the guest's
+confirmation. The sixth element of its character array is padding.
+
+The registered module exposes those five cells while the name screen is
+active. A physical key or the confirmation dialog expires an outstanding
+Host edit. On a fresh launch the Host entered `RACER`, Down changed the
+first letter to `S`, and the game wrote `SACER` on confirmation. Continuing
+on the second launch loaded the five letters from the ordinary save.
+`TestLocalCharacterPicker` exercises this path and the guest's character
+and length limits.

@@ -50,7 +50,7 @@ three platforms use `native_module`.
 
 ### Registered fixes
 
-The registry holds 49 entries (last changed 2026-11-23). The `evidence` field of
+The `evidence` field of
 each entry is the authoritative index; this table groups them by fix.
 
 | Fix | Entries | Effect | Evidence |
@@ -58,6 +58,8 @@ each entry is the authoritative index; this table groups them by fix.
 | `ktf.brew_packaged_certificate` | 2 | Checks the guest-supplied record against the certificate bound to this installation | [KTF BREW](ktf.md#brew-packaged-certificate) |
 | `ktf.save_subscriber_identity` | 2 | Lets the implicit default handset read the owner record, or the saves, its capture carries. An explicitly configured handset uses the guest's comparison | [KTF owner record](history/ktf.md#ktf-first-launch-2026-11-20-owner-record), [KTF save owner](history/ktf.md#ktf-first-launch-2026-11-21-save-owner) |
 | `ktf.save_owner_handset` | 1 | Uses the subscriber recorded by two checksum-verified private saves as this session's implicit handset | [KTF save owner handset](ktf.md#save-owner-handset) |
+| `ktf.card_cached_text` | 2 | Binds the selected name field to its visible form and updates the text array drawn by the card | [KTF cached fields](native-text-input.md#card-cached-fields) |
+| `ktf.character_picker` | 1 | Edits the five uppercase name cells while the guest's character selector is active | [Five-cell name selector](history/ktf.md#five-cell-name-selector) |
 | `ktf.dial_failure_notice` | 1 | Rewrites a client's dial callback so that a failed dial stores the title's own network-error state, and answers its saved-file check with the title's branch for a server that holds nothing. As packaged the callback drops the failure and the title waits without end | [KTF dial failure](network.md#ktf-dial-failure-notice) |
 | `ktf.withheld_private_file` | 1 | Keeps a capture's options record from the guest: it lists saves the capture does not carry, and the title starts a reset character from them | [KTF withheld files](ktf.md#withheld-private-files) |
 | `ktf.save_subscriber_key` | 1 | With the implicit handset, presents a capture's saves, which the client enciphers under a key derived from `PHONENUMBER`, under the session's key. An explicitly configured handset reads them as packaged | [KTF save key](ktf.md#save-subscriber-key) |
@@ -67,10 +69,12 @@ each entry is the authoritative index; this table groups them by fix.
 | `skt.resume_without_start` | 2 | Preserves a live game whose start callback would recreate it | [SKT resume](history/skt.md#skt-resume-2026-09-30), [SKT QA](history/skt.md#skt-qa-2026-09-29) |
 | `skt.resume_through_start` | 2 | Resumes through `startApp` again and lets a thread whose run returned start again, for a MIDlet whose `startApp` restarts the thread its `pauseApp` ended | [SKT resume](history/skt.md#skt-resume-2026-11-10) |
 | `skt.tutorial_name_cache` | 1 | Clears a stale item-name cache at a tutorial transition | [tutorial reproduction](history/skt.md#gameplay-qa-2026-09-20-skt-tutorial-reproduction) |
+| `skt.canvas_name_form` | 1 | Offers the pre-focused field on the Canvas's visible name page | [Canvas name form](history/skt.md#canvas-name-form) |
 | `lgt.visible_framebuffer_origin` | 1 | Removes a Clet's 24-row display-strip addition in initialization code | [below](#lgt-lgt-visible-framebuffer-origin-2026-09-15) |
 | `lgt.direct_framebuffer_origin` | 1 | Removes the strip offset used by direct pixel writers | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-direct-framebuffer-origin) |
 | `lgt.image_framebuffer_origin` | 1 | Removes the strip offset from a native image path | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-image-path-origin) |
 | `lgt.color_key_sample_origin` | 1 | Aligns a native transparency calibration sample | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-transparency-calibration-origin) |
+| `lgt.date_keypad` | 2 | Passes an eight-digit date to the active native keypad and validates its live cursor and buffer | [LGT date input](history/lgt.md#lgt-date-keypad) |
 | `lgt.screen_strip_constant` | 6 | Clears the 24-row strip a Clet adds to its own screen setup or pixel pointers, at instructions verified per module | [First five modules](history/lgt.md#lgt-new-archives-2026-11-17), [sixth module](history/lgt.md#lgt-puzzle-screen-strip) |
 | `lgt.wide_graphics_context` | 4 | Selects the 56-byte graphics context ABI instead of the compact default | [below](#lgt-wide-graphics-context) |
 | `lgt.wide_exclusive_clip` | 1 | Keeps the wide context's clip ends exclusive | [LGT QA](history/lgt.md#lgt-qa-2026-09-21-second-color-report-wide-context-proof) |

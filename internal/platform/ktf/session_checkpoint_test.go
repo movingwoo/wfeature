@@ -1,9 +1,12 @@
 package ktf
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -431,11 +434,12 @@ func TestSessionCheckpointKeepsTheGraphicsContextItWasTakenWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := decodeSessionCheckpoint(checkpoint.Runtime)
+	record, err := decodeSessionCheckpoint(checkpoint.Runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Version != sessionCheckpointVersion || saved.GraphicsContext != graphicsContextHandset {
+	saved := record.Session
+	if record.Version != 4 || saved.Version != sessionCheckpointVersion || saved.GraphicsContext != graphicsContextHandset {
 		t.Fatalf("a new session's record is version %d with layout %d", saved.Version, saved.GraphicsContext)
 	}
 	earlier, err := backend.EncodeCheckpointRecord(sessionCheckpointStateV2{Version: 2, TimerLimit: saved.TimerLimit,
@@ -479,6 +483,196 @@ func TestSessionCheckpointKeepsTheGraphicsContextItWasTakenWith(t *testing.T) {
 	}
 }
 
+func TestSessionCheckpointKeepsTheVisibleUICTextField(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{Runnable: true})
+	fixture.start(t)
+	source := checkpointFixtureSession(t, fixture, backend.NewDirectorySaveStore(t.TempDir()))
+	runtime := source.Client.runtime
+	runtime.displayCards = append(runtime.displayCards, newWidget(jvm.ObjectClass))
+	field := newUICField(t, runtime, 12)
+	paintUICFields(t, runtime, field)
+	edit, err := source.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(t.Context(), "sample"); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := source.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, checkpoint, source.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Discard()
+	restored, err := prepared.session.TextInput(t.Context())
+	if err != nil || restored.Text != "sample" || restored.MaxLength != 12 || restored.Append {
+		t.Fatalf("restored UIC text = %+v, %v", restored, err)
+	}
+	if err := restored.Commit(t.Context(), "next"); err != nil {
+		t.Fatal(err)
+	}
+	if got := uicCall(t, prepared.session.Client.runtime, 36, field); got != 4 {
+		t.Fatalf("restored widget contains %d bytes", got)
+	}
+}
+
+// A card can retain a Java key and forward it after the load, even to a
+// component it has yet to create.
+func TestSessionCheckpointKeepsJavaUICCarrier(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{Runnable: true})
+	fixture.start(t)
+	source := checkpointFixtureSession(t, fixture, backend.NewDirectorySaveStore(t.TempDir()))
+	client := source.Client
+	listener, _ := recordingInputMethodListener(t, client, "test/NameListener")
+	card := newNameFieldCard(t, client, client.runtime, "test/NameCard", nil)
+	card.handler = newGuestInputMethodHandler(t, client, client.runtime, textConstraintAny, listener)
+	edit, err := source.TextInput(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.Commit(t.Context(), "X"); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := source.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, checkpoint, source.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Discard()
+	restored := prepared.session.Client.runtime
+	field := newUICField(t, restored, 12)
+	if got := uicCall(t, restored, 8, field, wipicrt.CInputPressed, '0', 0); got != 1 || len(restored.UICText(field).Text) != 0 {
+		t.Fatalf("restored Java carrier typed %q, handled %d", restored.UICText(field).Text, got)
+	}
+}
+
+func TestSessionCheckpointUICRegistrationsAndBounds(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{Runnable: true})
+	fixture.start(t)
+	source := checkpointFixtureSession(t, fixture, backend.NewDirectorySaveStore(t.TempDir()))
+	rt := source.Client.runtime
+	rt.displayCards = append(rt.displayCards, newWidget(jvm.ObjectClass))
+	field := newUICField(t, rt, 12)
+	screen, err := rt.WIPICGetScreenFramebuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	surface, err := rt.ReadWIPICFramebuffer(screen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer, err := rt.Allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.RepaintServicing = true
+	uicCall(t, rt, 37, field, 0, buffer, 1)
+	if err := rt.FlushLCDRegion(surface, 10, 20, 5, 7); err != nil {
+		t.Fatal(err)
+	}
+	rt.RepaintServicing = false
+	const handler, callback, clientData = 0x101, 0x205, 0xdeadbeef
+	uicCall(t, rt, 15, field, handler)
+	uicCall(t, rt, 14, field, 4, callback, clientData)
+	checkpoint, err := source.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := decodeSessionCheckpoint(checkpoint.Runtime)
+	if err != nil || record.Version != 6 {
+		t.Fatalf("UIC checkpoint version %d: %v", record.Version, err)
+	}
+	base, err := backend.EncodeCheckpointRecord(record.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old wire record carries bits for the handler and change callback.
+	legacy := fmt.Appendf(nil, `{"Version":5,"Session":%s,"UICText":{"LastHandle":%d,"Fields":[{"Handle":%d,"Field":{"Text":"","MaxBytes":12,"Enabled":true,"Revision":3,"CallbackMask":17,"Cycle":{"Key":0,"Mode":0,"Position":0,"Millis":0}}}]},"VisibleUICText":%d,"UICWidgetModes":true}`, base, field, field, field)
+	for _, test := range []struct {
+		name              string
+		wire              []byte
+		bounds            image.Rectangle
+		handler, callback uint32
+	}{
+		{"current", checkpoint.Runtime, image.Rect(10, 20, 15, 27), handler, callback},
+		{"mask only", legacy, image.Rectangle{}, 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			changed := checkpoint
+			changed.Runtime = test.wire
+			prepared, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, changed, source.options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer prepared.Discard()
+			live, err := prepared.Commit(t.Context(), nil, source.Client.SaveStore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer live.Close()
+			// A new save of a mask-only registration still blocks the widget.
+			resaved, err := live.CaptureCheckpoint(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, resaved, source.options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reloaded.Discard()
+			restored := reloaded.session.Client.runtime
+			if restored.uicText.visible != field || restored.uicText.bounds != test.bounds || restored.UICText(field).HostEditable() {
+				t.Fatalf("restored field %d, bounds %v, mask %#x", restored.uicText.visible, restored.uicText.bounds, restored.UICText(field).CallbackMask)
+			}
+			if test.callback != 0 && restored.UICText(field).Callbacks[4].ClientData != clientData {
+				t.Fatal("checkpoint lost callback client data")
+			}
+			if old := uicCall(t, restored, 15, field, 0); old != test.handler || restored.UICText(field).HostEditable() {
+				t.Fatalf("removing handler returned %#x, mask %#x", old, restored.UICText(field).CallbackMask)
+			}
+			if old := uicCall(t, restored, 14, field, 4, 0x301, 42); old != test.callback {
+				t.Fatalf("replacing change callback returned %#x", old)
+			}
+			if old := uicCall(t, restored, 14, field, 4, 0, 0); old != 0x301 || !restored.UICText(field).HostEditable() {
+				t.Fatalf("removing last callback returned %#x, mask %#x", old, restored.UICText(field).CallbackMask)
+			}
+		})
+	}
+	for _, malformed := range [][]byte{
+		bytes.Replace(checkpoint.Runtime, []byte(`"Version":6`), []byte(`"Version":5`), 1),
+		bytes.Replace(legacy, []byte(`"Version":5`), []byte(`"Version":6`), 1),
+	} {
+		if _, err := decodeSessionCheckpoint(malformed); !errors.Is(err, backend.ErrCheckpointDamaged) {
+			t.Fatalf("wrong UIC wire layout: %v", err)
+		}
+	}
+	for _, mutate := range []func(*sessionCheckpointWithUIC){
+		func(r *sessionCheckpointWithUIC) { r.VisibleUICText = 0 },
+		func(r *sessionCheckpointWithUIC) { r.VisibleUICBounds.Min.X = -1 },
+	} {
+		bad := record
+		mutate(&bad)
+		changed := checkpoint
+		changed.Runtime, err = backend.EncodeCheckpointRecord(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := prepareSessionCheckpoint(source.Archive, source.archiveIdentity, changed, source.options)
+		if prepared != nil {
+			prepared.Discard()
+		}
+		if !errors.Is(err, backend.ErrCheckpointDamaged) {
+			t.Fatalf("accepted invalid bounds %v on field %d: %v", bad.VisibleUICBounds, bad.VisibleUICText, err)
+		}
+	}
+}
+
 // The flush the Host holds and the title's repaint request since travel with
 // a record, so a session saved between a whole-screen flush and the repaint
 // presents that repaint after a load as it would have. A version 3 record
@@ -502,10 +696,11 @@ func TestSessionCheckpointCarriesTheWholeScreenFlush(t *testing.T) {
 	}
 	prepared.Discard()
 
-	saved, err := decodeSessionCheckpoint(checkpoint.Runtime)
+	record, err := decodeSessionCheckpoint(checkpoint.Runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
+	saved := record.Session
 	third, err := backend.EncodeCheckpointRecord(sessionCheckpointStateV3{Version: 3, TimerLimit: saved.TimerLimit,
 		DisableAuthentication: saved.DisableAuthentication, Client: saved.Client, Adapters: saved.Adapters, GraphicsContext: saved.GraphicsContext})
 	if err != nil {

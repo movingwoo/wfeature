@@ -56,7 +56,7 @@ func (r *sessionRunner) handleTextInput(message clientMessage) {
 				// Once an edit has been proven stale it must never become usable
 				// again if the guest later restores the same focus and contents.
 				r.clearTextInput()
-				fail(err)
+				fail(backend.ErrTextInputChanged)
 			default:
 				fail(err)
 			}

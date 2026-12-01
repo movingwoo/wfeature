@@ -331,6 +331,34 @@ func TestHostTextInputLeavesTwoFormTextFieldsToTheSelection(t *testing.T) {
 	}
 }
 
+func TestCanvasNameFieldRequiresTheVisibleEditablePage(t *testing.T) {
+	runtime := startUIFixture(t)
+	canvas := &jvm.Object{ClassName: "e"}
+	field := &jvm.Object{ClassName: skvm.XTextFieldClass}
+	if !runtime.canvasNameFieldVisible(canvas, field) {
+		t.Fatal("ordinary Canvas used the registered visibility rule")
+	}
+	runtime.canvasNameForm = true
+	canvas.SetFieldValue("e.a:Lcom/xce/lcdui/XTextField;", jvm.ReferenceValue(field))
+	arr, err := runtime.VM.NewArray(jvm.Type{Kind: jvm.TypeInt}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canvas.SetFieldValue("e.f:[I", jvm.ReferenceValue(arr))
+	for _, test := range []struct {
+		page, enabled int32
+		want          bool
+	}{{26, 1, false}, {1, 0, false}, {1, 1, true}, {3, 1, false}} {
+		canvas.SetFieldValue("e.al:Z", jvm.IntValue(test.enabled))
+		if err := jvm.SetArrayElement(arr, 2, jvm.IntValue(test.page)); err != nil {
+			t.Fatal(err)
+		}
+		if got := runtime.canvasNameFieldVisible(canvas, field); got != test.want {
+			t.Fatalf("page %d, enabled %d: visible=%t", test.page, test.enabled, got)
+		}
+	}
+}
+
 func TestHostTextInputCommitsOnlyTheFocusedXTextField(t *testing.T) {
 	runtime := startUIFixture(t)
 	invokeFixtureVoid(t, runtime, "UIMIDlet", "showBuffer")
@@ -654,7 +682,7 @@ func TestSKTXTextFieldRestoredTargetRejectsOldEdit(t *testing.T) {
 }
 
 func TestSKTAppendStopsOnCallbackChange(t *testing.T) {
-	for _, change := range []string{"detach", "restore", "screen", "cancel", "last-character"} {
+	for _, change := range []string{"detach", "restore", "screen", "cancel", "last-character", "insert error", "repaint error"} {
 		t.Run(change, func(t *testing.T) {
 			r := startUIFixture(t)
 			component := &jvm.Object{ClassName: "test/ChangingTextComponent", Fields: map[string]jvm.Value{}}
@@ -681,11 +709,17 @@ func TestSKTAppendStopsOnCallbackChange(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := r.VM.RegisterNative(component.ClassName, "repaint", "()V", func(*jvm.VM, []jvm.Value) (jvm.Value, error) { return jvm.VoidValue(), nil }); err != nil {
+			callbackErr := errors.New("guest callback failed")
+			if err := r.VM.RegisterNative(component.ClassName, "repaint", "()V", func(*jvm.VM, []jvm.Value) (jvm.Value, error) {
+				if change == "repaint error" {
+					return jvm.VoidValue(), callbackErr
+				}
+				return jvm.VoidValue(), nil
+			}); err != nil {
 				t.Fatal(err)
 			}
 			stop := 1
-			if change == "last-character" {
+			if change == "last-character" || change == "repaint error" {
 				stop = 3
 			}
 			if err := r.VM.RegisterNative(component.ClassName, "insert", "(C)V", func(*jvm.VM, []jvm.Value) (jvm.Value, error) {
@@ -703,6 +737,8 @@ func TestSKTAppendStopsOnCallbackChange(t *testing.T) {
 						}
 					case "cancel":
 						cancel()
+					case "insert error":
+						return jvm.VoidValue(), callbackErr
 					}
 				}
 				return jvm.VoidValue(), nil
@@ -721,6 +757,9 @@ func TestSKTAppendStopsOnCallbackChange(t *testing.T) {
 			}
 			if inserted != stop || !errors.Is(err, wantErr) {
 				t.Fatalf("delivery continued after %s: inserted=%d err=%v", change, inserted, err)
+			}
+			if (change == "insert error" || change == "repaint error") && !errors.Is(err, callbackErr) {
+				t.Fatalf("lost guest error: %v", err)
 			}
 			if err := edit.Commit(t.Context(), "abc"); !errors.Is(err, backend.ErrTextInputChanged) || inserted != stop {
 				t.Fatalf("consumed snapshot could be reused: inserted=%d err=%v", inserted, err)

@@ -864,7 +864,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			// and its commit.
 			"restoredStorage": boundary,
 			"traceLive":       host, "traceOut": host, "tmStorage": recorded, "cRandom": recorded, "strtokScan": recorded,
-			"inputMode": recorded, "inputModeTableAddress": recorded, "cTextInput": recorded,
+			"inputMode": recorded, "inputModeTableAddress": recorded, "cTextInput": recorded, "compiledKeypad": rebuilt, "dateKeypad": rebuilt,
 			"javaApplication": recorded, "javaClasses": diagnostic, "javaLink": recorded, "javaRun": recorded,
 			"javaMediaEvents": recorded,
 			"javaTry":         boundary, "javaTryBuffers": recorded, "javaCallDepth": boundary, "javaVirtualNesting": boundary,
@@ -890,10 +890,10 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"collectedDatabases": boundary,
 			// Taken again from the objects' own recorded times.
 			"databaseModified": rebuilt,
-			// A checkpoint is never taken inside a paint, and the text the
-			// last paint read is read again by the next one.
-			"painting": boundary, "paintTextReads": boundary, "paintTextOverflow": boundary,
-			"paintedText": rebuilt, "paintedTextCard": rebuilt,
+			// A checkpoint is never taken inside a paint. Standalone fields
+			// on the restored card wait until the guest paints them again.
+			"painting": boundary, "paintTextReads": boundary, "paintTextOverflow": boundary, "paintReplaced": boundary,
+			"paintedText": rebuilt, "paintedTextCard": rebuilt, "unpaintedFocus": rebuilt,
 			// In the screen record (checkpoint_java_screen.go).
 			"fontRequest": recorded, "cardBounds": recorded, "cardSurface": recorded, "cardSurfaceOwner": recorded,
 			// In the scheduling record (checkpoint_java_scheduling.go); what

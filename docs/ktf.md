@@ -525,11 +525,14 @@ rule and its accepted limits are in
 [Quick load and ordinary saves](architecture.md#quick-load-and-ordinary-saves).
 Particular to this platform:
 
-- The descriptor package's session record, version 4, keeps whether the Host
-  holds a whole-screen flush and whether the title has asked for a repaint
-  since, so a session saved between the two presents that repaint after a
-  load. Version 3 and 2 records load with neither set; earlier builds refuse a
-  version 4 record.
+- A descriptor-package session that has created a WIPI-C text widget writes
+  version 5 of the session record. It keeps the widget handles, contents and
+  byte limits, and the field drawn on the LCD. Other sessions write version 4.
+  Quick load can resume an edit by reopening the Host dialog. Records from
+  versions 2 through 4 still load. A game resumed from an older record taken
+  inside a nickname screen must recreate its widget by reopening the screen
+  or restarting the game. Versions 4 and 5 also keep the whole-screen flush
+  and subsequent repaint flags so the next paint survives a quick load.
 
 - The descriptor runtime stores every write before the call that made it
   returns, so neither step has anything to store first. It keeps host copies
