@@ -17,7 +17,7 @@ import (
 // Admission reserves room for active games too: losing a socket never evicts another game.
 const maxRetainedSessions = 4
 
-const sharedParkLifetime = 30 * time.Minute
+const sharedParkLifetime = 5 * time.Minute
 
 // gameInstance follows one launch through every controller and park.
 type gameInstance struct{ label, saveDirectory string }

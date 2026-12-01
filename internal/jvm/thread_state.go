@@ -85,7 +85,7 @@ func cloneBytecodeState(saved BytecodeExecutionState) BytecodeExecutionState {
 // CaptureState records a held barrier without running guest code. Unknown
 // native remainders refuse the capture; Resume still releases the source.
 func (paused *ParkedThreads) CaptureState(platformRoots []*Object, codec HeapCodec) (ThreadCheckpointState, error) {
-	if paused == nil || paused.vm.checkpointPause.Load() != paused {
+	if paused == nil || paused.vm == nil || paused.released.Load() {
 		return ThreadCheckpointState{}, fmt.Errorf("JVM thread checkpoint barrier is not held")
 	}
 	vm := paused.vm

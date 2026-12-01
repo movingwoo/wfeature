@@ -251,7 +251,7 @@ type VM struct {
 	closeOnce         sync.Once
 	closed            chan struct{}
 	checkpointMu      sync.Mutex
-	checkpointPause   atomic.Pointer[ParkedThreads]
+	checkpointPause   atomic.Pointer[threadBarrier]
 	checkpointWake    chan struct{} // guarded by threadMu
 	aotClasses        map[string]AOTClassMetadata
 	aotAddresses      map[uint32]string

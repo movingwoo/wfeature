@@ -390,6 +390,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 		if validateOnly {
 			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
 		}
+		if saved.Paused {
+			prepared.SuspendWorkers()
+		}
 		runtime, err := prepared.Commit(ctx, old.runtime, options.SaveStore, surface, options.AudioSink)
 		if err != nil {
 			return nil, err

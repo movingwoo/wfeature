@@ -53,13 +53,14 @@ type Runtime struct {
 	uncaught uncaughtCallbacks
 	// natives counts what each registered native was called, which is what a
 	// diagnostic report is built from. See diagnostics.go.
-	nativeMu   sync.RWMutex
-	natives    map[string]*nativeCounter
-	dispatchMu sync.Mutex
-	stateMu    sync.RWMutex
-	state      LifecycleState
-	lastError  error
-	asyncError error
+	nativeMu      sync.RWMutex
+	natives       map[string]*nativeCounter
+	dispatchMu    sync.Mutex
+	resumeWorkers func() // Host suspension, guarded by dispatchMu
+	stateMu       sync.RWMutex
+	state         LifecycleState
+	lastError     error
+	asyncError    error
 	// Selected only for original revisions whose startApp replaces a live
 	// Canvas and leaves its previous workers running on every resume.
 	resumeWithoutStart bool
@@ -541,14 +542,54 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 	return runtime, nil
 }
 
+// A pauseApp can signal its worker to exit and return before the worker
+// wakes. Its next startApp may check isAlive before restarting the same thread.
+const pauseWorkerGrace = 100 * time.Millisecond
+
 func (runtime *Runtime) Pause() error {
-	return runtime.dispatch("pause", runtime.pause)
+	runtime.dispatchMu.Lock()
+	defer runtime.dispatchMu.Unlock()
+	if runtime.resumeWorkers != nil {
+		return nil
+	}
+	err := runtime.dispatchLocked("pause", func() error {
+		if runtime.State() == StatePaused { // The MIDlet already called notifyPaused.
+			return nil
+		}
+		return runtime.pause()
+	})
+	runtime.suspendWorkers(pauseWorkerGrace)
+	return err
 }
 
 func (runtime *Runtime) Resume() error {
-	return runtime.dispatch("resume", func() error {
+	runtime.dispatchMu.Lock()
+	defer runtime.dispatchMu.Unlock()
+	suspended := runtime.wakeWorkers()
+	return runtime.dispatchLocked("resume", func() error {
+		if suspended && runtime.State() == StateActive { // pauseApp queued resumeRequest.
+			return nil
+		}
 		return runtime.resume(true)
 	})
+}
+
+func (runtime *Runtime) suspendWorkers(grace time.Duration) {
+	if runtime.resumeWorkers != nil {
+		return
+	}
+	if state := runtime.State(); state == StateActive || state == StatePaused {
+		runtime.resumeWorkers = runtime.VM.SuspendThreads(grace)
+	}
+}
+
+func (runtime *Runtime) wakeWorkers() bool {
+	if runtime.resumeWorkers == nil {
+		return false
+	}
+	runtime.resumeWorkers()
+	runtime.resumeWorkers = nil
+	return true
 }
 
 func (runtime *Runtime) Destroy(unconditional bool) error {
@@ -602,6 +643,9 @@ func (runtime *Runtime) Destroy(unconditional bool) error {
 func (runtime *Runtime) RunPending() error {
 	runtime.dispatchMu.Lock()
 	defer runtime.dispatchMu.Unlock()
+	if runtime.wakeWorkers() {
+		defer runtime.suspendWorkers(0)
+	}
 	runtime.stateMu.RLock()
 	pending, previous, state := runtime.asyncError, runtime.lastError, runtime.state
 	runtime.stateMu.RUnlock()
@@ -816,6 +860,12 @@ func (runtime *Runtime) dispatch(name string, handler func() error) error {
 // dispatchLocked lets a Host key keep pad ownership and all derived callbacks
 // in the same operation, including with a checkpoint requested concurrently.
 func (runtime *Runtime) dispatchLocked(name string, handler func() error) error {
+	// An explicit callback (including destroyApp or a restored key release)
+	// may need a monitor owned by a worker. A surviving parked MIDlet gets
+	// its suspension back when the callback and queued notifications finish.
+	if runtime.wakeWorkers() {
+		defer runtime.suspendWorkers(0)
+	}
 	if err := runtime.events.Post(name, handler); err != nil {
 		return runtime.fail("queue "+name, err)
 	}

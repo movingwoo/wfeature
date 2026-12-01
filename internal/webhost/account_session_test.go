@@ -406,8 +406,14 @@ func TestSharedTakeoverAndStaleReplacement(t *testing.T) {
 }
 
 func TestSharedParkDeadlineChecksInstanceAndParkTime(t *testing.T) {
+	for _, kind := range []string{"sgs", "java"} {
+		t.Run(kind, func(t *testing.T) { testSharedParkDeadline(t, kind) })
+	}
+}
+
+func testSharedParkDeadline(t *testing.T, kind string) {
 	synctest.Test(t, func(t *testing.T) {
-		if sharedParkLifetime != 30*time.Minute {
+		if sharedParkLifetime != 5*time.Minute {
 			t.Fatalf("default park lifetime: %v", sharedParkLifetime)
 		}
 		s := newTestServer(t, Options{Accounts: new(accounts.Store)})
@@ -420,7 +426,7 @@ func TestSharedParkDeadlineChecksInstanceAndParkTime(t *testing.T) {
 		saves := backend.NewDirectorySaveStore(directory)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		archive := checkpointSKTBrowserArchive(t, "sgs")
+		archive := checkpointSKTBrowserArchive(t, kind)
 		game, err := session.Start(ctx, archive, session.Options{SaveStore: saves})
 		if err != nil {
 			t.Fatal(err)
@@ -438,12 +444,18 @@ func TestSharedParkDeadlineChecksInstanceAndParkTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := &parkedSession{game: game, context: ctx, cancel: cancel, label: "fixture", saveDirectory: directory}
+		if err := game.Pause(ctx); err != nil {
+			t.Fatal(err)
+		}
 		s.parkSession(owner, p)
 		firstPark := p.parkedAt
 		time.Sleep(sharedParkLifetime - time.Nanosecond)
 		controller := new(sessionRunner)
 		if got, ok := s.resumeSession(owner, controller); !ok || got != p {
 			t.Fatal("could not resume just before expiry")
+		}
+		if err := game.Resume(ctx); err != nil {
+			t.Fatal(err)
 		}
 		time.Sleep(time.Minute)
 		s.expireParked(owner, p, firstPark)
@@ -454,6 +466,9 @@ func TestSharedParkDeadlineChecksInstanceAndParkTime(t *testing.T) {
 			t.Fatalf("playing after the old deadline: %v", err)
 		}
 		if _, err := game.Tick(ctx, time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		if err := game.Pause(ctx); err != nil {
 			t.Fatal(err)
 		}
 		s.parkSession(owner, p)

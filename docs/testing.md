@@ -511,6 +511,39 @@ exported their own ordinary saves. The same archive passed boot, sustained
 execution, interactive input and sound at the same stages as the previous
 run. [Shared hosting](running.md#shared-hosting) · [Session control](session.md#retention-and-control)
 
+### Shared-host idle CPU
+
+The November 2026 comparison used the `-multi` release server, Go 1.27.4,
+the server PGO profile and an eight-core Apple M1. CPU percentages are per
+process, with 100% representing one fully occupied core.
+
+- Each of the 82 local SKT Java archives and eight early KTF native archives
+  started on the implicit handset with empty saves and then on its own first
+  launch's saves. The last presented picture was inspected for each launch.
+  With the parent build, 22 SKT Java archives used over 5% CPU in both
+  600 ms parked samples. With worker suspension, the highest sample across
+  both launches was 0.04%. Two archives reported pause and resume errors
+  on both builds. One parent archive hit the 27-second cutoff on both
+  launches and produced a splash screen on both runs of the new build.
+  The two archives that restart a finished thread each went through three
+  parks per launch. On both builds each had two live workers before the park,
+  zero while parked and two after resume. Their two-second windows after
+  resume recorded 20 and 19 frame presentations respectively on every cycle.
+- On one Go execution slot, a connected KTF native storage prompt produced
+  no changed pictures during six seconds without input. Across two runs it
+  went from 97–98% CPU and 792,000–826,000 ticks/s to 0.5% CPU and 55–57
+  ticks/s. Another native archive with a frame timer stayed at 19 ticks/s.
+- On two Go execution slots, four independent accounts played one LGT, two
+  SKT Java and one KTF game over HTTPS/WebSocket. Parking all four used
+  173–198% CPU on the parent. Both new runs accumulated less than 0.01
+  seconds of process CPU in the 5.2-second sample and retained 139–140 MiB
+  RSS. A fifth account started the same LGT game from empty saves. It
+  received 6.3–6.5 changed frames/s on the parent and 14.2–15.2 on the new
+  build. The p95 round trip for a game control request went from 850–2,644 ms
+  to 133–154 ms (24 acknowledgements per run). All four accounts reconnected,
+  stopped and relaunched on their own saves. The machine also ran local QA
+  jobs, so these timings describe this workload and host.
+
 ## Grid keypad
 
 The contract is in [the web host reference](../web/README.md#grid-keypad);

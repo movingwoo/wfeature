@@ -152,6 +152,11 @@ type PreparedJavaSession struct {
 
 func (p *PreparedJavaSession) Speed() float64 { return p.runtime.Speed() }
 func (p *PreparedJavaSession) Paused() bool   { return p.runtime.State() == StatePaused }
+
+// SuspendWorkers restores a Host pause before the first worker can run.
+// The MIDlet's own lifecycle state is independent of page visibility.
+func (p *PreparedJavaSession) SuspendWorkers() { p.runtime.suspendWorkers(0) }
+
 func (p *PreparedJavaSession) Frame() (backend.Frame, uint64) {
 	return p.runtime.checkpointSurface.snapshot()
 }
@@ -327,6 +332,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 		previous.AttachSaveStore(nil)
 		previous.audioTimeline().SetSink(nil)
 		previous.transition("checkpoint replacement", StateDestroyed)
+		previous.wakeWorkers()
 	}
 	runtime.pace.Rebase(time.Unix(0, p.saved.Instant))
 	_ = runtime.vibrator.RestoreState(p.saved.Vibration)

@@ -114,15 +114,19 @@ can resume the original game.
 There is no global game-count limit.
 
 A lost connection, logout or login expiry parks the controlling game. A timer
-closes a game still parked after 30 minutes and releases its slot and save
+closes a game still parked after 5 minutes and releases its slot and save
 claim. Resuming cancels that park's deadline. A later park gets a full new
 window. Guest memory can be lost when a park expires or the process stops.
 [Shared server setup and save ownership](running.md#shared-hosting)
 
 Parking releases held input, detaches presentation and drives the platform's
-pause boundary. Resuming reattaches presentation and drives resume, then sends
-the picture the game had. These callbacks do not establish that all guest
-threads and clocks freeze.
+pause boundary. After the pause callback, SKT Java gives workers up to 100 ms
+to exit, then suspends remaining workers at bytecode and wait boundaries. A
+worker inside a native call joins them when it returns. Capturing or restoring
+a parked checkpoint preserves this suspension. Reconnection and shutdown wake
+workers before calling back into the game. The SKT Java clock continues to
+reflect elapsed wall time.
+Resuming reattaches presentation and sends the current picture.
 
 Stopping the server ends every game it holds. A parked game is closed on a
 goroutine of its own and keeps its save folder claimed until its close has
