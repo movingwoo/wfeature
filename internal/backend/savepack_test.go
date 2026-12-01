@@ -281,6 +281,85 @@ func TestReadSaveTreeOnAGameThatHasNeverSaved(t *testing.T) {
 	}
 }
 
+func TestReadSaveTreeBudgets(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(root, key), []byte("12"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Checkpoints and earlier generations live beside this owner and do not
+	// spend its traversal or payload budget.
+	paths, err := replacementPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(paths.previous, "one", "two", "three"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Each two-byte save has a one-byte key and six bytes of framing.
+	const payload = 18
+	entries, err := readSaveTree(root, 2, payload)
+	if err != nil || len(entries) != 2 || string(entries[0].Data) != "12" || string(entries[1].Data) != "12" {
+		t.Fatalf("tree at both limits = %v, %v", entries, err)
+	}
+	for _, limits := range []struct {
+		count int
+		bytes int64
+	}{{1, payload}, {2, payload - 1}} {
+		entries, err := readSaveTree(root, limits.count, limits.bytes)
+		if entries != nil || !SaveOverLimit(err) {
+			t.Errorf("limits %+v returned %v, %v", limits, entries, err)
+		}
+	}
+	t.Run("preflight before opening the first save", func(t *testing.T) {
+		if !unreadableSave(t, filepath.Join(root, "a")) {
+			t.Skip("file permissions cannot deny the first read")
+		}
+		if _, err := readSaveTree(root, 1, payload); !SaveOverLimit(err) {
+			t.Errorf("file count checked after reading: %v", err)
+		}
+		if _, err := readSaveTree(root, 2, payload-1); !SaveOverLimit(err) {
+			t.Errorf("aggregate size checked after reading: %v", err)
+		}
+	})
+	t.Run("directory entries share one traversal budget", func(t *testing.T) {
+		if err := os.MkdirAll(filepath.Join(root, "one", "two", "three"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readSaveTree(root, 2, payload); !SaveOverLimit(err) {
+			t.Errorf("traversal over budget returned %v", err)
+		}
+	})
+}
+
+func TestReadSaveTreeFileGrowth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "slot")
+	if err := os.WriteFile(path, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	measured, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("12"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := readSaveTreeFile(path, "slot", measured); !SaveOverLimit(err) || data != nil {
+		t.Fatalf("growth after preflight returned %q, %v", data, err)
+	}
+}
+
+func TestReadSaveTreeRequiresADirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "owner")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSaveTree(path); err == nil {
+		t.Fatal("a regular file was accepted as the owner directory")
+	}
+}
+
 // A restore is the moment the backup describes, not that moment merged with
 // whatever was there. An entry the backup does not name is removed.
 func TestWriteSaveTreeReplacesRatherThanMerges(t *testing.T) {

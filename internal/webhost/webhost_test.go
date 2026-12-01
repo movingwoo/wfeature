@@ -28,6 +28,9 @@ func newTestServer(t *testing.T, options Options) *Server {
 	if options.Client == nil {
 		options.Client = os.DirFS(filepath.Join("..", "..", "web"))
 	}
+	if options.Accounts != nil && options.SaveRoot == "" {
+		options.SaveRoot = SaveRootIn(t.TempDir())
+	}
 	server, err := New(options)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -422,6 +425,27 @@ func TestSaveAPIRoutesAPlatformSegmentToThatTree(t *testing.T) {
 	}
 }
 
+func TestPersonalSaveAPIKeepsExplicitKTFTree(t *testing.T) {
+	root := t.TempDir()
+	server := newTestServer(t, Options{SaveRoot: filepath.Join(root, "custom")})
+	for _, tree := range []struct{ name, route string }{{"custom", "/api/saves/owner"}, {"ktf", "/api/saves/ktf/owner"}} {
+		store := backend.NewDirectorySaveStore(filepath.Join(root, tree.name, "owner"))
+		if err := store.StoreSave("state", []byte(tree.name)); err != nil {
+			t.Fatal(err)
+		}
+		list := get(t, server, tree.route)
+		if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), base64.StdEncoding.EncodeToString([]byte(tree.name))) {
+			t.Fatalf("%s listing: %d %s", tree.route, list.Code, list.Body.String())
+		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, httptest.NewRequest(http.MethodPut, tree.route+"/written", strings.NewReader(tree.name)))
+		got, ok := store.LoadSave("written")
+		if response.Code != http.StatusNoContent || !ok || string(got) != tree.name {
+			t.Fatalf("%s write: %d, stored %q", tree.route, response.Code, got)
+		}
+	}
+}
+
 func TestSaveAPIRefusesOtherMethods(t *testing.T) {
 	server := newTestServer(t, Options{SaveRoot: filepath.Join(t.TempDir(), "ktf")})
 	recorder := httptest.NewRecorder()
@@ -769,7 +793,7 @@ func TestShutdownIsLocalOnlyAndAsksTheHost(t *testing.T) {
 	// exists for one — makes every visitor's request arrive from here. The
 	// header the proxy adds is what says the request came from elsewhere.
 	for _, remote := range []string{"127.0.0.1:5000", "[::1]:5000", "", "@"} {
-		for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP"} {
+		for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-IP"} {
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/api/shutdown", nil)
 			request.RemoteAddr = remote

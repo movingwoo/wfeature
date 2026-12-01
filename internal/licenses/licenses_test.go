@@ -39,7 +39,8 @@ func TestNoticesCarryEveryBundledComponent(t *testing.T) {
 		{"hqx's copyright", "Christopher Serr"},
 		{"the page's copy of hqx's tables", "web/hqx-patterns.js"},
 		// The Go modules carry one licence text between them, so what proves
-		// a component is still named is its own heading. x/sys is linked
+		// a component is still named is its own heading. Before the shared
+		// account store added x/sys on linux/arm64, x/sys was linked
 		// into four of the five release archives, all but linux/arm64: the
 		// launcher asks macOS about a process through it, the launcher and
 		// the save lock use it on Windows, and x/image's rasteriser reaches
@@ -47,6 +48,23 @@ func TestNoticesCarryEveryBundledComponent(t *testing.T) {
 		{"the text module's notice", "## golang.org/x/text"},
 		{"the image module's notice", "## golang.org/x/image"},
 		{"the system module's notice", "## golang.org/x/sys"},
+		{"the SQLite driver's licence", "Copyright (c) 2017 The Sqlite Authors"},
+		{"the SQLite translation's licence", "Copyright (c) 2023 The libsqlite3-go Authors"},
+		{"the SQLite translation's Windows helper notice", "Copyright 2026 The libsqlite3-go Authors"},
+		{"SQLite's dedication", "Anyone is free to copy, modify, publish, use,"},
+		{"libc's licence", "Copyright (c) 2017 The Libc Authors"},
+		{"musl's notice", "Copyright © 2005-2020 Rich Felker, et al."},
+		{"musl's MD5 crypt notice", "Copyright (c) 2003 Poul-Henning Kamp"},
+		{"libc's network database notice", "Copyright (c) 2012 Dominik Honnef"},
+		{"libc's NixOS notice", "Copyright (c) 2003-2025 Eelco Dolstra"},
+		{"mathutil's licence", "Copyright (c) 2014 The mathutil Authors"},
+		{"memory's licence", "Copyright (c) 2017 The Memory Authors"},
+		{"memory's mmap licence", "Copyright (c) 2011, Evan Shaw"},
+		{"go-humanize's licence", "Copyright (c) 2005-2008  Dustin Sallings"},
+		{"uuid's licence", "Copyright (c) 2009,2014 Google Inc."},
+		{"go-isatty's licence", "Copyright (c) Yasuhiro MATSUMOTO"},
+		{"go-strftime's licence", "Copyright (c) 2022 Nuno Cruces"},
+		{"bigfft's licence", "Copyright (c) 2012 The Go Authors."},
 	} {
 		if !strings.Contains(ThirdParty, required.text) {
 			t.Errorf("the notices do not carry %s (looked for %q)", required.component, required.text)

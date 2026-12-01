@@ -409,6 +409,8 @@ engines, and pass a debug server where a route asks for the other profile.
 
 | Runner | Arguments | Section |
 | --- | --- | --- |
+| `multi.mjs` | `SERVER [chromium\|webkit]` | Same executable in both modes, separate browser accounts, ordinary saves, quick slots, backups, owner binding and offline access. |
+| `account-database.mjs` (no browser) | `SERVER` | Two instances of the packaged server share accounts, saves, revocation and retry limits. |
 | `pwa.mjs` | `BASELINE_SERVER CANDIDATE_SERVER` | [PWA release acceptance](pwa-acceptance.md) |
 | `keypad-grid.mjs` | `SERVER` | [Grid keypad](#grid-keypad) |
 | `rapid-fire.mjs`; `rapid-fire-load.mjs` (no browser) | `SERVER`; `SERVER [SECONDS_PER_PHASE]` | [Rapid-fire input](#rapid-fire-input) |
@@ -445,11 +447,69 @@ and recurred during the 2026-09-30 SKT retained-session reload route
 unresolved. On recurrence, preserve the lifecycle phase, browser version, Blob
 properties, origin/navigation and server frame evidence.
 
+On 2026-11-27, Chromium and WebKit each ran `multi.mjs` against the extracted
+darwin/arm64 release executable. Both recovered personal progress after a
+mode switch and kept two players' ordinary saves, quick slots and restores
+separate. The host tests started five accounts on one archive, raced starts
+for one account and advanced a test clock through a parked game's deadline.
+Two fresh accounts also ran a local SKT archive with the implicit handset,
+changed an in-game setting, restarted from their own saves and exported
+their records. Android WebView and the iOS simulator exercised the personal
+picker and save paths. [Server operation](running.md#shared-hosting)
+
 [PWA release acceptance](pwa-acceptance.md) defines the two-version upgrade
 check and the physical-device steps. No automated route establishes
 installation, service-worker replacement on a phone, audible audio
 activation/recovery, real touch, real-phone suspension or saved progression;
 each needs an explicit route and observation.
+
+### Shared hosting review
+
+Chromium and WebKit each passed all 13 `multi.mjs` checks on the release
+build. Both resumed the original game after its proposed replacement was
+removed, kept the game hidden across reloads after an interrupted logout,
+and recovered the same open tab after the server restarted.
+
+The Go tests cover overlapping storage roots and dangling links, HTTPS origins
+behind a local proxy, login revocation between servers, and the original
+personal KTF save URL. The listing and export routes return HTTP 413 when an
+owner's tree exceeds the entry or byte budget. Session tests cover competing
+starts, occupied save directories, and damaged checkpoints. A successful
+replacement using the same saves holds the directory claim through the
+original game's final writes.
+
+Startup tests cover the TLS key's resolved target and its renewal location
+across the web, personal and per-account save roots. Unix host tests check
+the permissions on fresh and existing per-account roots and on adjacent
+personal saves. The web account tests check redirect rejection on both
+password submissions.
+
+Account tests advance a test clock through every login cooldown, the
+15-minute cap, expiry and successful sign-in. Two stores on the same database
+exercise concurrent failures and restart. HTTP tests compare the complete
+responses for registered and unregistered IDs, including the remaining
+`Retry-After` value. The browser suite submits both kinds of failed login
+and signs in a different player during the wait.
+
+Account startup creates the database with private permissions before SQLite
+opens it. The lock regression test keeps a read transaction open through a
+second, rejected startup and checks from a separate process that the reader
+still holds its file lock.
+
+`node web/acceptance/account-database.mjs SERVER` starts with an empty database
+under an installation path containing URL punctuation and Unicode. Two instances
+race to register the same ID and share one cooldown across concurrent login
+attempts. The check reads back bound and private saves and revokes a session
+on the peer. A fresh process then opens the same database and verifies those
+saves, the session revocation and the remaining retry deadline. The desktop
+smoke jobs run this check on Windows, macOS and Linux.
+
+Two new accounts each played a local SKT archive twice on the implicit
+handset, starting with empty saves. Both accepted keypad input, displayed
+gameplay on the first launch and the in-game pause menu on relaunch, and
+exported their own ordinary saves. The same archive passed boot, sustained
+execution, interactive input and sound at the same stages as the previous
+run. [Shared hosting](running.md#shared-hosting) · [Session control](session.md#retention-and-control)
 
 ## Grid keypad
 

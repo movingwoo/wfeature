@@ -185,6 +185,9 @@ func TestCheckpointNativeRejectsMalformedAudioAndLeavesSaves(t *testing.T) {
 			}
 			previous, client := s.ktfNativeSession(), s.ktfNativeSession().Client
 			steps := client.Steps()
+			if err := ValidateCheckpoint(t.Context(), archive, bad, s.options); err == nil {
+				t.Fatal("preflight accepted invalid platform audio")
+			}
 			if err := s.LoadCheckpoint(t.Context(), archive, bad); err == nil {
 				t.Fatal("malformed native audio was adopted")
 			}
@@ -337,6 +340,12 @@ func TestCheckpointRejectsWrongArchiveCancellationAndMissingSaveStore(t *testing
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
+	if err := ValidateCheckpoint(canceled, archive, saved, s.options); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled validation = %v", err)
+	}
+	if err := ValidateCheckpoint(t.Context(), archive, saved, Options{}); err == nil {
+		t.Fatal("validation accepted a missing save store")
+	}
 	if err := s.LoadCheckpoint(canceled, archive, saved); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled load = %v", err)
 	}
@@ -393,6 +402,9 @@ func TestCheckpointMalformedSharedStateLeavesSessionAndSaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := ValidateCheckpoint(t.Context(), archive, data, s.options); err == nil {
+				t.Fatal("preflight accepted invalid shared state")
+			}
 			if err := s.LoadCheckpoint(t.Context(), archive, data); err == nil {
 				t.Fatal("malformed shared state was adopted")
 			}
@@ -401,6 +413,80 @@ func TestCheckpointMalformedSharedStateLeavesSessionAndSaves(t *testing.T) {
 			}
 			if data, _ := store.LoadSave("progress"); string(data) != "current" {
 				t.Fatal("malformed shared state reached durable saves")
+			}
+		})
+	}
+}
+
+func TestValidateCheckpointReadsOpenSavesBeforeReplacement(t *testing.T) {
+	for _, title := range saveTitles() {
+		t.Run(title.name, func(t *testing.T) {
+			game := startSaveTitle(t, title)
+			game.act(saveFirst, title.save)
+			game.act(saveSecond, title.hold)
+			slot := game.quickSave()
+			game.act(saveThird, title.finish)
+			before, writes := game.tree(), game.watch.writes
+
+			game.watch.unreadable = title.key
+			if err := ValidateCheckpoint(t.Context(), game.archive, slot, game.options); !errors.Is(err, backend.ErrCheckpointSaveRead) {
+				t.Fatalf("unreadable open save: %v", err)
+			}
+			game.watch.unreadable = ""
+			if err := ValidateCheckpoint(t.Context(), game.archive, slot, game.options); err != nil {
+				t.Fatal(err)
+			}
+			if game.watch.writes != writes || !game.s.Running() || game.word(title.progress) != saveThird {
+				t.Fatal("preflight wrote saves or changed the running game")
+			}
+			game.wantTree(before, "checkpoint validation")
+		})
+	}
+}
+
+func TestValidateCheckpointSKT(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		archive []byte
+		open    func(*testing.T, *Session)
+		key     string
+	}{
+		{name: "script", archive: scriptArchiveFixture(t)},
+		{name: "Java", archive: sktJavaCheckpointFixture(t), key: "fs/checkpoint", open: func(t *testing.T, s *Session) {
+			waitSharedJavaCheckpointInt(t, s, "before", 1)
+		}},
+		{name: "Clet", archive: sktCletArchive(t, testfixture.SKTCletOptions{}), key: testfixture.SKTCletLogKey, open: func(t *testing.T, s *Session) {
+			sktCletStep(t, s, '6')
+			sktCletStep(t, s, '7')
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &saveStoreWatch{base: backend.NewDirectorySaveStore(t.TempDir())}
+			s, err := Start(t.Context(), test.archive, Options{SaveStore: store, Width: 32, Height: 24, Clock: ktf.NewManualClock(time.Time{})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if test.open != nil {
+				test.open(t, s)
+			}
+			slot, err := s.CaptureCheckpoint(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := store.writes
+			if test.key != "" {
+				store.unreadable = test.key
+				if err := ValidateCheckpoint(t.Context(), test.archive, slot, s.options); !errors.Is(err, backend.ErrCheckpointSaveRead) {
+					t.Fatalf("unreadable open save: %v", err)
+				}
+				store.unreadable = ""
+			}
+			if err := ValidateCheckpoint(t.Context(), test.archive, slot, s.options); err != nil {
+				t.Fatal(err)
+			}
+			if store.writes != writes || !s.Running() {
+				t.Fatal("validation wrote to the store or ended the current game")
 			}
 		})
 	}

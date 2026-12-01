@@ -11,6 +11,7 @@ type startApproval struct {
 	id, path, token string
 	victim          *parkedSession
 	parkedAt        time.Time
+	instance        *gameInstance
 }
 
 func (r *sessionRunner) admitStart(message clientMessage, directory, label string) bool {

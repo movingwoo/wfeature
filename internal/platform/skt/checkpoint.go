@@ -266,6 +266,11 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	return p, nil
 }
 
+// ValidateSaves rebuilds open storage objects while guest threads are detached.
+func (p *PreparedJavaSession) ValidateSaves(live backend.SaveStore) error {
+	return p.heap.rebuildCheckpointSaves(live)
+}
+
 // Commit reads the current saves before displacing the old session, flushes
 // only its previously issued writes, then rebuilds once more if they changed
 // those saves. All failure paths leave the old runtime alive.
@@ -301,7 +306,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 			return nil, err
 		}
 	}
-	if err = p.heap.rebuildCheckpointSaves(live); err != nil {
+	if err = p.ValidateSaves(live); err != nil {
 		return nil, err
 	}
 	if previous != nil {
@@ -310,7 +315,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 			return nil, err
 		}
 		if wrote {
-			if err = p.heap.rebuildCheckpointSaves(live); err != nil {
+			if err = p.ValidateSaves(live); err != nil {
 				return nil, err
 			}
 		}
