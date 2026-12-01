@@ -663,6 +663,62 @@ func TestNativeTimedServiceReportsItsEnd(t *testing.T) {
 	}
 }
 
+func TestNativeIdleWaitFollowsHostClock(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clock wipicrt.Clock
+		want  time.Duration
+	}{
+		{"wall", nil, 16 * time.Millisecond},
+		{"manual", wipicrt.NewManualClock(time.Time{}), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			platform := newTestNativePlatformOn(t, nil, tc.clock)
+			if wait := platform.UntilNextFrame(); wait != tc.want {
+				t.Fatalf("empty queue wait = %v, want %v", wait, tc.want)
+			}
+			platform.posted = []nativePostedEvent{{}}
+			if ran, err := platform.Tick(t.Context()); err != nil || ran || platform.UntilNextFrame() != tc.want {
+				t.Fatalf("before application creation: ran %t, wait %v, error %v", ran, platform.UntilNextFrame(), err)
+			}
+			if _, ok := platform.NextFrame(); ok {
+				t.Fatal("idle host wait became a guest deadline")
+			}
+		})
+	}
+}
+
+func TestNativePostedEventIsDueBeforeNextFrame(t *testing.T) {
+	clock := wipicrt.NewManualClock(time.Time{})
+	platform := newTestNativePlatformOn(t, nil, clock)
+	session := &NativeSession{source: clock, platform: platform}
+	platform.posted = []nativePostedEvent{{}}
+	platform.application = nativeRecordingApplication(t, platform)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("posted event wait = %v, want immediate delivery", wait)
+	}
+	nativeCall(t, platform.schedule, 0, 7, 0x1000, 0)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("posted event behind a future frame waited %v", wait)
+	}
+	now := clock.Now()
+	if due, ok := session.NextDeadline(); !ok || !due.Equal(now) {
+		t.Fatalf("posted event deadline = %v, %t; want %v", due, ok, now)
+	}
+	session.SkipToNextDeadline()
+	if !clock.Now().Equal(now) {
+		t.Fatal("skipped past a deliverable event")
+	}
+	platform.posted = nil
+	if wait := platform.UntilNextFrame(); wait != 7*time.Millisecond {
+		t.Fatalf("scheduled frame wait = %v, want 7ms", wait)
+	}
+	clock.Advance(8 * time.Millisecond)
+	if wait := platform.UntilNextFrame(); wait != 0 {
+		t.Fatalf("overdue frame waited %v", wait)
+	}
+}
+
 // TestNativeSpeedMovesTheTitlesOwnClock covers the setting a Host offers a
 // person. The title paces itself by reading the clock, so what a multiplier
 // has to change is that clock — and what a Host waits between callbacks has to

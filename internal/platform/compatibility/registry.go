@@ -70,6 +70,11 @@ const SKTTutorialNameCache = "skt.tutorial_name_cache"
 // SKTCanvasNameForm restricts a pre-focused field to the Canvas state that draws it.
 const SKTCanvasNameForm = "skt.canvas_name_form"
 
+// SKTMapYieldWait and SKTSaveListYieldWait select verified stationary
+// Runnable loops at specific bytecode offsets in two Java class sets.
+const SKTMapYieldWait = "skt.map_yield_wait"
+const SKTSaveListYieldWait = "skt.save_list_yield_wait"
+
 // SKTResumeWithoutStart preserves a live game whose start callback recreates it.
 const SKTResumeWithoutStart = "skt.resume_without_start"
 
@@ -195,6 +200,8 @@ var fixScopes = map[string]fixScope{
 	LGTVisibleFramebufferOrigin: {"lgt", NativeModule},
 	LGTWideExclusiveClip:        {"lgt", NativeModule},
 	LGTWideGraphicsContext:      {"lgt", NativeModule},
+	SKTMapYieldWait:             {"skt", JavaClassSet},
+	SKTSaveListYieldWait:        {"skt", JavaClassSet},
 	SKTInclusiveSetClip:         {"skt", JavaClassSet},
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},

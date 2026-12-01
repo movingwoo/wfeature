@@ -394,6 +394,14 @@ func (prepared *PreparedSession) Discard() {
 	*prepared = PreparedSession{}
 }
 
+// ValidateSaves reads the prepared runtime's open storage objects and leaves
+// it detached from the live store.
+func (prepared *PreparedSession) ValidateSaves(live backend.SaveStore) error {
+	client := prepared.session.Client
+	defer func() { client.SaveStore = prepared.placeholder }()
+	return client.bindRestoredStorage(prepared.adapters, live)
+}
+
 // Commit publishes the restored runtime over the live save store and replaces
 // no save. previous is the running session being displaced, or nil for a load
 // into a fresh process. A failure leaves previous running and the saves as

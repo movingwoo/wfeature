@@ -134,9 +134,18 @@ the body reloads read from where it reloads them, and no destination over a
 word the run treats as fixed — and declines everything else. Unrecognized
 shapes retain interpreter execution.
 
-Recognizers are asked in Thumb state only, and a loop that leaves from the middle
-of its body — a conditional `bx lr` before the branch back — is no shape they
-read. Looked at on 2026-10-19 and left so: one LGT Clet spends 88% of its guest
+ARM decoding recognizes a depth-tested textured span on the first decode of
+its leading stack load. All 30 instructions and cursor relationships must
+match within one executable page. The loop processes whole pixels while the
+instruction budget permits, preserving register and flag results and charging
+21 or 30 instructions per pixel. A stop address inside the body, a watch, a
+partial mapping or a page alias that could change the code or stack inputs
+takes the ordinary interpreter path. A later invalid texture read resumes at
+the next uncommitted pixel so the fault names its guest instruction.
+
+The Thumb recognizers run at a backward branch. A loop that returns from
+inside the body remains outside those shapes. An investigation on 2026-10-19
+found one LGT Clet spending 88% of its guest
 instructions in two such ARM loops of its own library, a byte fill that counts
 an index up to a limit and the byte tail of its `memcpy`, and costs about 11 ms
 of CPU a tick on the development Mac, inside a 16 ms frame. A static scan of the

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,20 +24,104 @@ type bytecodeThreadWait struct {
 // Every successful PauseThreads must be paired with Resume, including when
 // subsequent capture or detached preparation is refused.
 type ParkedThreads struct {
-	vm      *VM
-	mu      sync.Mutex
+	vm       *VM
+	barrier  *threadBarrier
+	once     sync.Once
+	released atomic.Bool
+	threads  []*Object
+	calls    []*execution
+}
+
+// Host suspension and a checkpoint can hold the same workers. Both holds
+// must end before workers resume. The VM's threadMu protects holds and parked.
+type threadBarrier struct {
+	holds   int
 	parked  map[*execution]bool
 	changed chan struct{}
 	resume  chan struct{}
-	once    sync.Once
-	threads []*Object
-	calls   []*execution
+}
+
+func (vm *VM) holdThreadBarrier() *threadBarrier {
+	vm.threadMu.Lock()
+	defer vm.threadMu.Unlock()
+	barrier := vm.checkpointPause.Load()
+	if barrier == nil {
+		barrier = &threadBarrier{parked: make(map[*execution]bool), changed: make(chan struct{}, 1), resume: make(chan struct{})}
+		vm.checkpointPause.Store(barrier)
+		close(vm.checkpointWake)
+	}
+	barrier.holds++
+	return barrier
+}
+
+func (vm *VM) releaseThreadBarrier(barrier *threadBarrier) {
+	vm.threadMu.Lock()
+	defer vm.threadMu.Unlock()
+	barrier.holds--
+	if barrier.holds == 0 {
+		vm.checkpointWake = make(chan struct{})
+		vm.checkpointPause.Store(nil)
+		close(barrier.resume)
+	}
+}
+
+// SuspendThreads allows current workers up to grace to finish, then asks
+// remaining JVM-owned workers to stop at their next bytecode or wait boundary.
+// A worker inside a native call joins the barrier when it returns. Call the
+// result to resume.
+func (vm *VM) SuspendThreads(grace time.Duration) func() {
+	if vm.config.GuestThreadStarter != nil {
+		return func() {}
+	}
+	if grace > 0 {
+		_ = vm.WaitForWorkers(grace)
+	}
+	barrier := vm.holdThreadBarrier()
+	return sync.OnceFunc(func() { vm.releaseThreadBarrier(barrier) })
+}
+
+// WaitForWorkers waits until every JVM-owned worker has finished, including
+// children started by an exiting worker. The caller excludes new host starts.
+func (vm *VM) WaitForWorkers(limit time.Duration) error {
+	if vm.config.GuestThreadStarter != nil {
+		return nil
+	}
+	done := vm.nextRunningWorker()
+	if done == nil {
+		return nil
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	for done != nil {
+		select {
+		case <-done:
+			done = vm.nextRunningWorker()
+		case <-timer.C:
+			return context.DeadlineExceeded
+		case <-vm.closed:
+			return ErrClosed
+		}
+	}
+	return nil
+}
+
+func (vm *VM) nextRunningWorker() <-chan struct{} {
+	vm.threadMu.Lock()
+	defer vm.threadMu.Unlock()
+	for _, worker := range vm.threads {
+		select {
+		case <-worker.done: // A completed run may still be unregistering itself.
+		default:
+			return worker.done
+		}
+	}
+	return nil
 }
 
 // PauseThreads stops running bytecode at instruction boundaries and wakes
 // sleeping threads into the same barrier. It runs no lifecycle callback.
 // Unsupported native calls may not reach a boundary; cancellation releases
-// every thread already parked and leaves the VM usable.
+// the checkpoint hold and leaves any Host suspension in place.
 func (vm *VM) PauseThreads(ctx context.Context) (*ParkedThreads, error) {
 	if vm == nil || vm.config.GuestThreadStarter != nil {
 		return nil, fmt.Errorf("JVM checkpoint barrier requires JVM-owned threads")
@@ -47,17 +132,13 @@ func (vm *VM) PauseThreads(ctx context.Context) (*ParkedThreads, error) {
 	if !vm.checkpointMu.TryLock() {
 		return nil, fmt.Errorf("JVM checkpoint barrier is already held")
 	}
-	paused := &ParkedThreads{vm: vm, parked: make(map[*execution]bool), changed: make(chan struct{}, 1), resume: make(chan struct{})}
-	vm.threadMu.Lock()
-	vm.checkpointPause.Store(paused)
-	close(vm.checkpointWake)
-	vm.threadMu.Unlock()
+	barrier := vm.holdThreadBarrier()
+	paused := &ParkedThreads{vm: vm, barrier: barrier}
 	for {
 		vm.threadMu.Lock()
-		paused.mu.Lock()
 		ready := true
 		for _, thread := range vm.threads {
-			if thread.execution == nil || !paused.parked[thread.execution] {
+			if thread.execution == nil || !barrier.parked[thread.execution] {
 				ready = false
 				break
 			}
@@ -77,7 +158,6 @@ func (vm *VM) PauseThreads(ctx context.Context) (*ParkedThreads, error) {
 				return 0
 			})
 		}
-		paused.mu.Unlock()
 		vm.threadMu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -92,7 +172,7 @@ func (vm *VM) PauseThreads(ctx context.Context) (*ParkedThreads, error) {
 			return paused, nil
 		}
 		select {
-		case <-paused.changed:
+		case <-barrier.changed:
 		case <-ctx.Done():
 			paused.Resume()
 			return nil, ctx.Err()
@@ -110,13 +190,9 @@ func (paused *ParkedThreads) Resume() {
 		return
 	}
 	paused.once.Do(func() {
-		vm := paused.vm
-		vm.threadMu.Lock()
-		vm.checkpointWake = make(chan struct{})
-		vm.checkpointPause.Store(nil)
-		close(paused.resume)
-		vm.threadMu.Unlock()
-		vm.checkpointMu.Unlock()
+		paused.released.Store(true)
+		paused.vm.releaseThreadBarrier(paused.barrier)
+		paused.vm.checkpointMu.Unlock()
 	})
 }
 
@@ -133,10 +209,10 @@ func (vm *VM) parkThread(state *execution) error {
 	if state == nil || state.thread == nil {
 		return nil
 	}
-	if paused := vm.checkpointPause.Load(); paused != nil {
-		paused.mu.Lock()
+	for paused := vm.checkpointPause.Load(); paused != nil; paused = vm.checkpointPause.Load() {
+		vm.threadMu.Lock()
 		paused.parked[state] = true
-		paused.mu.Unlock()
+		vm.threadMu.Unlock()
 		vm.notifyThreadCheckpoint()
 		select {
 		case <-paused.resume:

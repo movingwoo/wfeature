@@ -184,6 +184,47 @@ func TestStartTickAndFrameSpeakOnePlatformNeutralShape(t *testing.T) {
 	}
 }
 
+func TestPreparedArchiveUsesInspectedOwnerThroughStartAndRestore(t *testing.T) {
+	archive := sktFixture(t)
+	prepared, err := PrepareArchive(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Inspect(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := prepared.Summary()
+	if metadata != want {
+		t.Fatalf("prepared summary %+v, want %+v", metadata, want)
+	}
+	metadata.SaveOwner = "different"
+	options := Options{SaveStore: backend.NewDirectorySaveStore(t.TempDir())}
+	game, err := prepared.Start(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer game.Close()
+	if game.Summary() != want || game.archiveIdentity != backend.SaveIdentity(archive) {
+		t.Fatalf("started with different archive metadata: %+v", game.Summary())
+	}
+	checkpoint, err := game.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.ValidateCheckpoint(t.Context(), checkpoint, options); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := prepared.RestoreCheckpoint(t.Context(), checkpoint, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if restored.Summary() != want || restored.archiveIdentity != game.archiveIdentity {
+		t.Fatal("restored with different archive metadata")
+	}
+}
+
 func TestKeyActionsAreAClosedSet(t *testing.T) {
 	for _, action := range []string{KeyPress, KeyRelease} {
 		if _, ok := ktfKeyEventType(action); !ok {

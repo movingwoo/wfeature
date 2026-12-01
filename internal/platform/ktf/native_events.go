@@ -153,13 +153,17 @@ func (platform *NativePlatform) postEvent(thread *armcore.Thread) (uint32, error
 	return 1, nil
 }
 
+func (platform *NativePlatform) hasDeliverableEvents() bool {
+	return platform.application != 0 && len(platform.posted) > 0
+}
+
 // deliverPosted hands the title back what it posted to itself, in order.
 //
 // The queue is taken whole before anything is delivered: a handler that posts
 // while it is being run is asking to be run again, and running it inside this
 // loop would be a frame that never ends rather than a title that carries on.
 func (platform *NativePlatform) deliverPosted(ctx context.Context) error {
-	if len(platform.posted) == 0 || platform.application == 0 {
+	if !platform.hasDeliverableEvents() {
 		return nil
 	}
 	queued := platform.posted
@@ -429,7 +433,7 @@ func (platform *NativePlatform) Tick(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if platform.frame == nil || platform.frame.function == 0 {
-		return heard || ended || len(platform.posted) > 0, nil
+		return heard || ended || platform.hasDeliverableEvents(), nil
 	}
 	// The schedule is read after those two and not before: both run the
 	// title's own listeners, and a listener that re-arms replaces the schedule
@@ -482,10 +486,13 @@ func (platform *NativePlatform) Speed() float64 {
 const nativeSoundPoll = 50 * time.Millisecond
 
 // NextFrame reports when a tick next has something to do, on the title's own
-// clock: the title's frame, or with no frame the end of the timed service or
-// the next look at the sound the title is waiting on. A Host waiting for it
+// clock. A queued event is due now. Otherwise the frame, timed service or
+// sound poll supplies the next deadline. A Host waiting for it
 // wants NativeSession.NextDeadline, which is the same instant on the Host's.
 func (platform *NativePlatform) NextFrame() (time.Time, bool) {
+	if platform.hasDeliverableEvents() {
+		return platform.clock.Now(), true
+	}
 	if platform.frame != nil && platform.frame.function != 0 {
 		return platform.frame.due, true
 	}
@@ -508,7 +515,11 @@ func (platform *NativePlatform) NextFrame() (time.Time, bool) {
 func (platform *NativePlatform) UntilNextFrame() time.Duration {
 	due, ok := platform.NextFrame()
 	if !ok {
-		return 0
+		if _, manual := platform.source.(*wipicrt.ManualClock); manual {
+			return 0
+		}
+		// A real-time host waits for input when the guest has no deadline.
+		return 16 * time.Millisecond
 	}
 	if wait := due.Sub(platform.clock.Now()); wait > 0 {
 		return platform.pace.SourceDuration(wait)

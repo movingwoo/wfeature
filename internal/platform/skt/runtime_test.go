@@ -954,6 +954,22 @@ func TestUnconditionalDestroyIgnoresStateChangeException(t *testing.T) {
 	}
 }
 
+func TestConditionalDestroyRefusalRestoresHostSuspension(t *testing.T) {
+	runtime := startLifecycleFixture(t)
+	if err := runtime.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Destroy(false); !errors.Is(err, ErrMIDletDestroyRefused) {
+		t.Fatalf("conditional destroy of parked MIDlet: %v", err)
+	}
+	if runtime.State() != StatePaused || runtime.resumeWorkers == nil {
+		t.Fatal("refused destroy lost the parked MIDlet or its worker suspension")
+	}
+	if err := runtime.Destroy(true); err != nil || runtime.State() != StateDestroyed || runtime.resumeWorkers != nil {
+		t.Fatalf("forced destroy of parked MIDlet: state %v, error %v", runtime.State(), err)
+	}
+}
+
 func TestRuntimeProcessesMIDletNotificationsThroughEventLoop(t *testing.T) {
 	runtime := startLifecycleFixture(t)
 
@@ -990,6 +1006,10 @@ func TestResumeRequestQueuedDuringPause(t *testing.T) {
 		t.Fatalf("Pause() error = %v", err)
 	}
 	// The request resumes it, and a resume runs no second startApp.
+	assertLifecycleState(t, runtime, StateActive, 3)
+	if err := runtime.Resume(); err != nil {
+		t.Fatalf("Host reconnect after resumeRequest: %v", err)
+	}
 	assertLifecycleState(t, runtime, StateActive, 3)
 }
 

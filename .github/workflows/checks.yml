@@ -229,6 +229,9 @@ jobs:
           CGO_ENABLED: "0"
         run: go build -trimpath -ldflags="-s -w -X main.version=ci" -o build/smoke/${{ matrix.binary }} ./cmd/server
 
+      - name: Shared servers use the same account database
+        run: node web/acceptance/account-database.mjs build/smoke/${{ matrix.binary }}
+
       # The archive layout is what makes the binary choose the folder beside it
       # as its data root rather than whatever directory it was started from.
       - name: Stage it the way an archive does

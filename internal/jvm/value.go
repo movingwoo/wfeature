@@ -32,11 +32,12 @@ type Object struct {
 	Native    any
 	monitor   monitor
 	identity  atomic.Uint32
-	thread    atomic.Pointer[guestThread]
 	// aotAddress is the guest address this object is bound behind, or zero
 	// while it is Go-only. It lives on the object rather than in a second map
 	// so the binding costs nothing per object to look up or to forget.
-	aotAddress atomic.Uint32
+	aotAddress  atomic.Uint32
+	thread      atomic.Pointer[guestThread]
+	yieldSignal *yieldSignal // guarded by fieldMu
 	// aotRetain holds the objects this one's guest payload names, and only
 	// while the platform has released it — see ReleaseAOTObject for why the
 	// guest's reference graph has to be mirrored into Go's for exactly that
@@ -76,9 +77,10 @@ type ByteArrayReader interface {
 }
 
 type Array struct {
-	Component Type
-	storage   ArrayStorage
-	mu        sync.RWMutex
+	Component   Type
+	storage     ArrayStorage
+	yieldSignal *yieldSignal // guarded by mu
+	mu          sync.RWMutex
 }
 
 // valueStorage is the default in-heap element storage.
@@ -124,15 +126,16 @@ func (array *Array) inRange(offset, count int) bool {
 	return offset >= 0 && count >= 0 && offset+count <= array.storage.Len()
 }
 
+func (array *Array) indexError(index int) error {
+	return guestException("java/lang/ArrayIndexOutOfBoundsException", fmt.Sprintf("index %d for length %d", index, array.storage.Len()))
+}
+
 // Load reads one element.
 func (array *Array) Load(index int) (Value, error) {
 	array.mu.RLock()
 	defer array.mu.RUnlock()
 	if !array.inRange(index, 1) {
-		return VoidValue(), guestException(
-			"java/lang/ArrayIndexOutOfBoundsException",
-			fmt.Sprintf("index %d for length %d", index, array.storage.Len()),
-		)
+		return VoidValue(), array.indexError(index)
 	}
 	return array.storage.Load(index)
 }
@@ -143,10 +146,11 @@ func (array *Array) Store(index int, value Value) error {
 	array.mu.Lock()
 	defer array.mu.Unlock()
 	if !array.inRange(index, 1) {
-		return guestException(
-			"java/lang/ArrayIndexOutOfBoundsException",
-			fmt.Sprintf("index %d for length %d", index, array.storage.Len()),
-		)
+		return array.indexError(index)
+	}
+	if array.yieldSignal != nil {
+		array.yieldSignal.wake()
+		array.yieldSignal = nil
 	}
 	return array.storage.Store(index, value)
 }
@@ -167,6 +171,10 @@ func (array *Array) StoreRange(offset int, values []Value) error {
 	defer array.mu.Unlock()
 	if !array.inRange(offset, len(values)) {
 		return guestException("java/lang/ArrayIndexOutOfBoundsException", "array range")
+	}
+	if array.yieldSignal != nil {
+		array.yieldSignal.wake()
+		array.yieldSignal = nil
 	}
 	return array.storage.StoreRange(offset, values)
 }
@@ -236,6 +244,10 @@ func BindArrayStorage(object *Object, storage ArrayStorage) error {
 		}
 	}
 	array.storage = storage
+	if array.yieldSignal != nil {
+		array.yieldSignal.wake()
+		array.yieldSignal = nil
+	}
 	return nil
 }
 

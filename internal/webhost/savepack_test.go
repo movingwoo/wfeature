@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,6 +75,29 @@ func savePackRequest(t *testing.T, server *Server, method, game string, body []b
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)
 	return recorder
+}
+
+func TestSaveListingAndExportReportTreeOverBudget(t *testing.T) {
+	server, directory, _, game := savePackFixture(t)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(directory, "state")
+	if err := os.WriteFile(entry, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Sparse metadata reaches the byte budget without writing a large fixture.
+	if err := os.Truncate(entry, 64<<20); err != nil {
+		t.Fatal(err)
+	}
+	for _, reply := range []*httptest.ResponseRecorder{
+		get(t, server, "/api/saves/skt/"+url.PathEscape(filepath.Base(directory))),
+		savePackRequest(t, server, http.MethodGet, game, nil),
+	} {
+		if reply.Code != http.StatusRequestEntityTooLarge || reply.Body.String() != pageSentence(t, "savepack.tree-too-large") {
+			t.Errorf("over-budget response: %d (%d bytes)", reply.Code, reply.Body.Len())
+		}
+	}
 }
 
 func TestSavePackExportsAndImportsOneGamesSaves(t *testing.T) {

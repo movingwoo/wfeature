@@ -156,7 +156,22 @@ func checkSharedJavaCheckpointContinuation(t *testing.T, s *Session, expected sh
 	if err := s.ReleaseHeldInput(t.Context()); err != nil || len(s.HeldKeys()) != 0 {
 		t.Fatalf("release restored input: %v", err)
 	}
+	value, err := s.sktRuntime().VM.StaticField("CheckpointMIDlet", "worker", "Ljava/lang/Thread;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := value.Reference()
+	if err != nil || worker == nil {
+		t.Fatalf("restored worker reference: %v", err)
+	}
+	if _, err := s.sktRuntime().VM.InvokeVirtual(worker, "interrupt", "()V"); err != nil {
+		t.Fatal(err)
+	}
 	if expected.Paused {
+		time.Sleep(25 * time.Millisecond)
+		if got := sharedJavaCheckpointInt(t, s.sktRuntime().VM, "after"); got != 0 {
+			t.Fatalf("interrupted worker advanced while restored session was parked: %d", got)
+		}
 		if _, err := s.Tick(t.Context(), 0); !errors.Is(err, ErrPaused) {
 			t.Fatalf("restored paused session tick: %v", err)
 		}
@@ -168,17 +183,6 @@ func checkSharedJavaCheckpointContinuation(t *testing.T, s *Session, expected sh
 		if got := sharedJavaCheckpointInt(t, s.sktRuntime().VM, "starts"); got != 1 {
 			t.Fatalf("explicit resume left startApp run %d times, want only the first", got)
 		}
-	}
-	value, err := s.sktRuntime().VM.StaticField("CheckpointMIDlet", "worker", "Ljava/lang/Thread;")
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker, err := value.Reference()
-	if err != nil || worker == nil {
-		t.Fatalf("restored worker reference: %v", err)
-	}
-	if _, err := s.sktRuntime().VM.InvokeVirtual(worker, "interrupt", "()V"); err != nil {
-		t.Fatal(err)
 	}
 	waitSharedJavaCheckpointInt(t, s, "after", 1)
 	if got := sharedJavaCheckpointInt(t, s.sktRuntime().VM, "before"); got != 1 {

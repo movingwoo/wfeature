@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -333,7 +334,12 @@ func decodeSavePackPayload(payload []byte) ([]SaveEntry, error) {
 // Paths are read back to keys the way the directory's names read (see
 // saveEntryKey): an export carries keys, never the names on disk, so a backup
 // this build writes is the one an earlier build wrote of the same saves.
+// SaveOverLimit reports a tree that exceeds the backup's entry or byte budget.
 func ReadSaveTree(root string) ([]SaveEntry, error) {
+	return readSaveTree(root, maxSnapshotSaveEntries, savePackLimit)
+}
+
+func readSaveTree(root string, maxEntries int, maxPayload int64) ([]SaveEntry, error) {
 	if root == "" {
 		return nil, errors.New("backend: the save tree has no root")
 	}
@@ -346,6 +352,30 @@ func ReadSaveTree(root string) ([]SaveEntry, error) {
 	if err := store.recoverSaveReplacement(); err != nil {
 		return nil, err
 	}
+	rootInfo, err := os.Stat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []SaveEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !rootInfo.IsDir() {
+		return nil, fmt.Errorf("save tree %q is not a directory", root)
+	}
+	// Name conversion and key selection both use sorted directory listings.
+	// Bound their metadata first, using the same traversal budget as a snapshot.
+	directories := []string{root}
+	remainingEntries := 2 * maxEntries
+	for len(directories) > 0 {
+		last := len(directories) - 1
+		path := directories[last]
+		directories = directories[:last]
+		children, err := checkSaveDirectoryEntries(path, &remainingEntries)
+		if err != nil {
+			return nil, err
+		}
+		directories = append(directories, children...)
+	}
 	names, err := store.settleSaveNames()
 	if err != nil {
 		return nil, err
@@ -357,15 +387,86 @@ func ReadSaveTree(root string) ([]SaveEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]SaveEntry, 0, len(choice))
-	for _, key := range choice.keys() {
-		data, err := os.ReadFile(choice[key].path)
+	if len(choice) > maxEntries {
+		return nil, fmt.Errorf("%w: save tree exceeds %d entries", errSaveLimit, maxEntries)
+	}
+	// Charge the complete payload, including its framing, before opening any
+	// save. Keep the measured sizes as read limits in case a file grows.
+	keys := choice.keys()
+	infos := make([]fs.FileInfo, len(keys))
+	remaining := maxPayload
+	for i, key := range keys {
+		info, err := choice[key].entry.Info()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("save %q changed during listing", key)
+		}
+		remaining -= int64(6 + len(key))
+		if info.Size() < 0 || info.Size() > remaining {
+			return nil, fmt.Errorf("%w: save tree exceeds %d bytes", errSaveLimit, maxPayload)
+		}
+		remaining -= info.Size()
+		infos[i] = info
+	}
+	entries := make([]SaveEntry, 0, len(keys))
+	for i, key := range keys {
+		data, err := readSaveTreeFile(choice[key].path, key, infos[i])
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, SaveEntry{Key: key, Data: data})
 	}
 	return entries, nil
+}
+
+// Count directory entries in batches so a wide directory cannot allocate its
+// full listing before the tree-wide budget is checked.
+func checkSaveDirectoryEntries(path string, remaining *int) ([]string, error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var directories []string
+	for {
+		entries, err := dir.ReadDir(min(256, *remaining+1))
+		*remaining -= len(entries)
+		if *remaining < 0 {
+			return nil, fmt.Errorf("%w: save directory traversal exceeds entry limit", errSaveLimit)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				directories = append(directories, filepath.Join(path, entry.Name()))
+			}
+		}
+		if err == io.EOF {
+			return directories, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func readSaveTreeFile(path, key string, expected fs.FileInfo) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(expected, info) {
+		return nil, fmt.Errorf("save %q changed during listing", key)
+	}
+	if info.Size() > expected.Size() {
+		return nil, saveLimitError(key, info.Size(), expected.Size())
+	}
+	return readSaveBounded(file, key, expected.Size())
 }
 
 // collectSaveTree finds every save an owner directory holds, by key, and the

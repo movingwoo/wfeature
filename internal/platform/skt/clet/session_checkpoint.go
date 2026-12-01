@@ -249,6 +249,14 @@ func (prepared *PreparedSession) Discard() {
 	*prepared = PreparedSession{}
 }
 
+// ValidateSaves checks the prepared Clet's open storage objects without
+// attaching the live store to a running guest.
+func (prepared *PreparedSession) ValidateSaves(live backend.SaveStore) error {
+	client := prepared.session.Client
+	defer func() { client.SaveStore = prepared.placeholder }()
+	return client.bindRestoredStorage(prepared.storage, live)
+}
+
 // Commit publishes the restored program over the live save store and replaces
 // no save. previous is the running session being displaced, or nil for a load
 // into a fresh process. A failure leaves previous running and the saves as

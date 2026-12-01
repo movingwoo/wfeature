@@ -42,6 +42,7 @@ under a non-UTF-8 locale (`LC_ALL=C`, for example) `javac` refuses them.
 | `NativeCheckpointProbe.java` | a native-only execution record refuses an active bytecode caller and leaves that caller able to finish | `native_state_test.go` |
 | `HeapCheckpointProbe.java` | heap restore: shared and cyclic array references, a mutated `StringBuffer`, counters advanced after restoration, Calendar calls for restored timezone history, and an initialized static marker that detects an accidental rerun of class initialization | `heap_state_test.go` |
 | `BytecodeCheckpointProbe.java` | nested bytecode continuation, shared references, wide locals, exceptions and forwarding `Thread.run` calls | `bytecode_state_test.go` |
+| `YieldWorker.java` | field and array mutation at an idle worker yield, interruption, checkpoint, and teardown | `yield_test.go` |
 | `ThreadCheckpointProbe.java` | worker barriers and restoration of a sleeping thread holding a recursive monitor | `thread_checkpoint_test.go` |
 | `WaitCheckpointProbe.java` | wait, notification, join, contended monitor entry, and synchronized native entry with wide arguments and an aliased object | `thread_checkpoint_test.go` |
 

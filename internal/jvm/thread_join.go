@@ -48,6 +48,9 @@ func (vm *VM) interruptThread(thread *Object) {
 	default:
 	}
 	state.mu.Unlock()
+	if vm.config.WorkerIdle != nil {
+		vm.wakeIdleYields()
+	}
 }
 
 func (vm *VM) consumeThreadInterrupt(thread *Object) bool {
@@ -74,14 +77,19 @@ func (vm *VM) waitCheckpointJoin(execution *execution, thread *Object) error {
 	}
 	waiter, target := vm.threadState(current), vm.threadState(thread)
 	for {
-		vm.threadMu.Lock()
-		wake := vm.checkpointWake
-		vm.threadMu.Unlock()
-		if vm.checkpointPause.Load() != nil && execution.thread != nil {
-			if err := vm.parkThread(execution); err != nil {
-				return err
+		// A host invocation, including a reentrant native callback, cannot
+		// park. Only a worker needs the checkpoint wakeup in its select.
+		var wake <-chan struct{}
+		if execution.thread != nil {
+			vm.threadMu.Lock()
+			wake = vm.checkpointWake
+			vm.threadMu.Unlock()
+			if vm.checkpointPause.Load() != nil {
+				if err := vm.parkThread(execution); err != nil {
+					return err
+				}
+				continue
 			}
-			continue
 		}
 		select {
 		case <-target.done:

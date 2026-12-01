@@ -201,6 +201,24 @@ func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error
 	return data, err
 }
 
+// ValidateCheckpoint prepares a dormant runtime and checks that its open saves
+// can be read from the destination store. The prepared runtime is discarded
+// without running guest callbacks, publishing output or writing saves.
+func ValidateCheckpoint(ctx context.Context, archive, data []byte, options Options) error {
+	return (PreparedArchive{data: archive}).ValidateCheckpoint(ctx, data, options)
+}
+
+// ValidateCheckpoint checks the destination saves and the prepared game's identity.
+func (a PreparedArchive) ValidateCheckpoint(ctx context.Context, data []byte, options Options) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = backend.GuestPanic(options.Logger, "session checkpoint validation", recovered)
+		}
+	}()
+	_, err = a.restoreCheckpoint(ctx, data, options, nil, true)
+	return err
+}
+
 // RestoreCheckpoint constructs a session after process restart without replaying
 // guest startup. The caller must own the destination save directory. Output and
 // input reconciliation belong to the Host after this function succeeds.
@@ -210,13 +228,18 @@ func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error
 // Whatever the checkpoint says the game had open is filled from that store,
 // with reads only; a save that cannot be read refuses the restoration with
 // backend.ErrCheckpointSaveRead.
-func RestoreCheckpoint(ctx context.Context, archive, data []byte, options Options) (restored *Session, err error) {
+func RestoreCheckpoint(ctx context.Context, archive, data []byte, options Options) (*Session, error) {
+	return (PreparedArchive{data: archive}).RestoreCheckpoint(ctx, data, options)
+}
+
+// RestoreCheckpoint restores this archive after the Host claims its save directory.
+func (a PreparedArchive) RestoreCheckpoint(ctx context.Context, data []byte, options Options) (restored *Session, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			restored, err = nil, backend.GuestPanic(options.Logger, "session checkpoint restoration", recovered)
 		}
 	}()
-	return restoreCheckpoint(ctx, archive, data, options, nil)
+	return a.restoreCheckpoint(ctx, data, options, nil, false)
 }
 
 // LoadCheckpoint atomically adopts a prepared replacement on this session's
@@ -249,7 +272,8 @@ func (s *Session) LoadCheckpoint(ctx context.Context, archive, data []byte) erro
 		if backend.SaveIdentity(archive) != s.archiveIdentity {
 			return backend.ErrCheckpointIdentity
 		}
-		restored, err := restoreCheckpoint(ctx, archive, data, s.options, s)
+		current := PreparedArchive{data: archive, summary: s.summary}
+		restored, err := current.restoreCheckpoint(ctx, data, s.options, s, false)
 		if err != nil {
 			return err
 		}
@@ -258,11 +282,11 @@ func (s *Session) LoadCheckpoint(ctx context.Context, archive, data []byte) erro
 	})
 }
 
-func restoreCheckpoint(ctx context.Context, archive, data []byte, options Options, previous *Session) (*Session, error) {
+func (a PreparedArchive) restoreCheckpoint(ctx context.Context, data []byte, options Options, previous *Session, validateOnly bool) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	identity := backend.SaveIdentity(archive)
+	identity := backend.SaveIdentity(a.data)
 	checkpoint, err := backend.DecodeCheckpoint(data, identity)
 	if err != nil {
 		return nil, err
@@ -286,9 +310,12 @@ func restoreCheckpoint(ctx context.Context, archive, data []byte, options Option
 	if err != nil {
 		return nil, err
 	}
-	summary, err := Inspect(archive)
-	if err != nil {
-		return nil, err
+	summary := a.summary
+	if summary.Platform == "" {
+		summary, err = Inspect(a.data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if summary.Platform != string(platform) {
 		return nil, ErrCheckpointUnsupported
@@ -301,11 +328,10 @@ func restoreCheckpoint(ctx context.Context, archive, data []byte, options Option
 	if previous != nil {
 		restored.now = previous.now
 	}
-	// Every shared record was validated before the running session is
-	// displaced. Each platform validates against a placeholder store and is
-	// handed the live one only by Commit, which is the single place a restored
-	// runtime meets the saves.
-	if restored.engine, err = restoreEngine(ctx, archive, checkpoint, platform, saved, options, previous); err != nil {
+	// Every shared record is validated before the running session can be
+	// displaced. Each platform prepares against a placeholder store. A probe
+	// checks the live saves and discards the engine. Commit adopts it.
+	if restored.engine, err = restoreEngine(ctx, a.data, checkpoint, platform, saved, options, previous, validateOnly); err != nil || validateOnly {
 		return nil, err
 	}
 	restored.options.Speed = saved.Speed
@@ -322,7 +348,8 @@ func restoreCheckpoint(ctx context.Context, archive, data []byte, options Option
 // same kind. Each kind first refuses the holds it cannot have: a pointer on
 // every platform but KTF's descriptor package, and a repeat or pad on the ones
 // whose keys are a press and a release.
-func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Checkpoint, platform detect.Platform, saved checkpointSessionState, options Options, previous *Session) (engine, error) {
+// Validation stops after checking the prepared engine's open saves.
+func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Checkpoint, platform detect.Platform, saved checkpointSessionState, options Options, previous *Session, validateOnly bool) (engine, error) {
 	switch {
 	case checkpoint.Variant == backend.CheckpointSKTScript:
 		if saved.Pointer.Down || saved.Pad.Down || saved.Repeat.Held {
@@ -345,6 +372,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
 		script, err := prepared.Commit(ctx, old.script, options.SaveStore, surface)
 		if err != nil {
 			return nil, err
@@ -371,6 +401,12 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
+		if saved.Paused {
+			prepared.SuspendWorkers()
+		}
 		runtime, err := prepared.Commit(ctx, old.runtime, options.SaveStore, surface, options.AudioSink)
 		if err != nil {
 			return nil, err
@@ -399,6 +435,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
 		committed, err := prepared.Commit(ctx, old.session, options.SaveStore)
 		if err != nil {
 			return nil, err
@@ -424,6 +463,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
 		committed, err := prepared.Commit(ctx, old.session, options.SaveStore)
 		if err != nil {
 			return nil, err
@@ -446,6 +488,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
 		committed, err := prepared.Commit(ctx, old.session, options.SaveStore)
 		if err != nil {
 			return nil, err
@@ -465,6 +510,9 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		warnPreparationStoreCalls(options, prepared)
+		if validateOnly {
+			return nil, validateCheckpointSaves(ctx, options.SaveStore, prepared)
+		}
 		committed, err := prepared.Commit(ctx, old.session, options.SaveStore)
 		if err != nil {
 			return nil, err
@@ -472,6 +520,19 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 		committed.TimeHostPhases(options.TraceLimit > 0)
 		return ktfEngine{committed}, nil
 	}
+}
+
+func validateCheckpointSaves(ctx context.Context, store backend.SaveStore, prepared interface{ ValidateSaves(backend.SaveStore) error }) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if store == nil {
+		return fmt.Errorf("checkpoint validation requires a save store")
+	}
+	if err := prepared.ValidateSaves(store); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // sameSpeed refuses a checkpoint whose platform record and session record were

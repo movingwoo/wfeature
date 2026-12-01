@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -107,4 +108,33 @@ func TestCooperativeJoinRefusesLiveThread(t *testing.T) {
 		t.Fatalf("join = %v", err)
 	}
 	vm.EndGuestThread(thread)
+}
+
+func TestReentrantJoinDoesNotListenForWorkerCheckpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		target := &Object{ClassName: ThreadClass}
+		result := make(chan error, 1)
+		var vm *VM
+		vm = newThreadCheckpointVM(t, func(*Invocation, []Value) (Value, error) {
+			value, err := vm.InvokeVirtual(target, "join", "()V")
+			result <- err
+			return value, err
+		})
+		defer vm.Close()
+		state := vm.threadState(target)
+		state.started, state.alive = true, true
+		startCheckpointThread(t, vm, 60000)
+		synctest.Wait()
+		// A suspension closes this channel. A join that cannot enter the
+		// barrier would keep taking the closed channel until reconnect.
+		select {
+		case vm.checkpointWake <- struct{}{}:
+			t.Error("reentrant join subscribed to the worker checkpoint")
+		default:
+		}
+		vm.EndGuestThread(target)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	})
 }

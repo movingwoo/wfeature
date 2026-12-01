@@ -1,9 +1,12 @@
 package skt
 
 import (
+	"context"
 	_ "embed"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -479,4 +482,60 @@ func TestAResumeThroughStartRunsTheEndedLoopAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResumeThroughStartWaitsForSleepingLoop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		archive, err := Open(restartLoopJAR)
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := testRuntimeOptions(t)
+		options.JVM.RestartableThreads = true
+		options.Speed = 0.25 // The loop's 50 ms sleep outlasts the host pause grace.
+		runtime, err := Start(archive, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.Destroy(true)
+		runtime.resumeThroughStart = true
+		for cycle := int32(1); cycle <= 3; cycle++ {
+			synctest.Wait()
+			if err := runtime.Pause(); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.Resume(); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if runs := invokeFixtureInt(t, runtime, "RestartLoopMIDlet", "runs"); runs != 1+cycle {
+				t.Fatalf("resume %d: worker started %d times", cycle, runs)
+			}
+		}
+	})
+}
+
+func TestResumeThroughStartRefusesToOverlapAnUnfinishedWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		archive, err := Open(restartingJAR) // This fixture keeps its worker alive in pauseApp.
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime, err := Start(archive, testRuntimeOptions(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.VM.Close()
+		runtime.resumeThroughStart = true
+		synctest.Wait()
+		if err := runtime.Pause(); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.Resume(); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("restart with live worker: %v", err)
+		}
+		if starts := invokeFixtureInt(t, runtime, "RestartingMIDlet", "starts"); starts != 1 {
+			t.Fatalf("startApp called %d times", starts)
+		}
+	})
 }

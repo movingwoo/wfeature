@@ -152,6 +152,11 @@ type PreparedJavaSession struct {
 
 func (p *PreparedJavaSession) Speed() float64 { return p.runtime.Speed() }
 func (p *PreparedJavaSession) Paused() bool   { return p.runtime.State() == StatePaused }
+
+// SuspendWorkers restores a Host pause before the first worker can run.
+// The MIDlet's own lifecycle state is independent of page visibility.
+func (p *PreparedJavaSession) SuspendWorkers() { p.runtime.suspendWorkers(0) }
+
 func (p *PreparedJavaSession) Frame() (backend.Frame, uint64) {
 	return p.runtime.checkpointSurface.snapshot()
 }
@@ -266,6 +271,11 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	return p, nil
 }
 
+// ValidateSaves rebuilds open storage objects while guest threads are detached.
+func (p *PreparedJavaSession) ValidateSaves(live backend.SaveStore) error {
+	return p.heap.rebuildCheckpointSaves(live)
+}
+
 // Commit reads the current saves before displacing the old session, flushes
 // only its previously issued writes, then rebuilds once more if they changed
 // those saves. All failure paths leave the old runtime alive.
@@ -301,7 +311,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 			return nil, err
 		}
 	}
-	if err = p.heap.rebuildCheckpointSaves(live); err != nil {
+	if err = p.ValidateSaves(live); err != nil {
 		return nil, err
 	}
 	if previous != nil {
@@ -310,7 +320,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 			return nil, err
 		}
 		if wrote {
-			if err = p.heap.rebuildCheckpointSaves(live); err != nil {
+			if err = p.ValidateSaves(live); err != nil {
 				return nil, err
 			}
 		}
@@ -322,6 +332,7 @@ func (p *PreparedJavaSession) Commit(ctx context.Context, previous *Runtime, liv
 		previous.AttachSaveStore(nil)
 		previous.audioTimeline().SetSink(nil)
 		previous.transition("checkpoint replacement", StateDestroyed)
+		previous.wakeWorkers()
 	}
 	runtime.pace.Rebase(time.Unix(0, p.saved.Instant))
 	_ = runtime.vibrator.RestoreState(p.saved.Vibration)

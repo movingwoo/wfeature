@@ -119,6 +119,10 @@ type Options struct {
 	Speed       func() float64
 	AsyncError  func(error)
 	ThreadYield func() error
+	// WorkerIdle identifies a monitor-free, clock-independent fixed point of a
+	// particular worker's run() at a Thread.yield bytecode offset. The predicate
+	// reads every dependency through the observation and has no side effects.
+	WorkerIdle func(*YieldObservation, *Object, int) bool
 	// ByteDecoder converts platform byte content to text for the String byte
 	// constructors and ByteEncoder is its String.getBytes inverse. Platforms
 	// with a non-UTF-8 default charset, such as KTF's EUC-KR, install both;
@@ -251,8 +255,9 @@ type VM struct {
 	closeOnce         sync.Once
 	closed            chan struct{}
 	checkpointMu      sync.Mutex
-	checkpointPause   atomic.Pointer[ParkedThreads]
+	checkpointPause   atomic.Pointer[threadBarrier]
 	checkpointWake    chan struct{} // guarded by threadMu
+	yieldSignal       *yieldSignal  // guarded by threadMu
 	aotClasses        map[string]AOTClassMetadata
 	aotAddresses      map[uint32]string
 	aotRevisions      map[string]uint64 // by class name; see AOTClassRevision
@@ -1046,12 +1051,7 @@ func (vm *VM) setInstanceValue(object *Object, reference classfile.Reference, va
 		return err
 	}
 	key := vm.resolveField(reference.Class, reference.Name, reference.Descriptor).key
-	object.fieldMu.Lock()
-	if object.Fields == nil {
-		object.Fields = make(map[string]Value)
-	}
-	object.Fields[key] = value
-	object.fieldMu.Unlock()
+	object.SetFieldValue(key, value)
 	return nil
 }
 
@@ -1617,6 +1617,9 @@ func (vm *VM) SetStoreObserver(f func(StoreEvent)) {
 		return
 	}
 	vm.storeObserver.Store(&f)
+	if vm.config.WorkerIdle != nil {
+		vm.wakeIdleYields()
+	}
 }
 
 // observeStore shows one store to the observer if there is one.

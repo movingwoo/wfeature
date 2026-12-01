@@ -75,11 +75,9 @@ VM starts a finished thread again (`jvm.Options.RestartableThreads`); a thread
 still running is refused as before. Every other title keeps the rule above:
 the same two changes as a rule left 91 of the 96 local archives playing on
 after a park, where the rule leaves 94 and the exception brings back the other
-two. A park shorter than one of the two's loop takes to stop (`-park tick:0`
-in the CLI) lets its `startApp` turn the loop's flag back on before the old
-loop has seen it go off, and the old loop runs beside the one `startApp`
-starts, at double rate; from a 100 ms park both play on as unparked, and a
-park the page makes lasts at least a reconnect.
+two. On the earlier runtime an immediate reconnect could call `startApp`
+before the old loop saw its stop flag, leaving two loops running. Both titles
+played at their usual rate with a 100 ms park.
 
 The repaint after a resume resets the one screen Graphics while a title that
 draws through it from its own thread, pushing frames with `XDisplay.refresh`,
@@ -91,10 +89,9 @@ a handset's threads could. The state lock comes before the render lock that
 guards the pixels, and nothing waits for it while holding the render lock: the
 `Toolkit` class initializer, which asks for the screen Graphics on a title's
 first read of a `Toolkit` field, did, and stopped for good against a draw on
-the screen from another of the title's threads. A park of no length
-(`-park tick:0` in the CLI) leaves one Jlet's earlier timer thread running
-beside the one its `resumeApp` starts; a park the page makes gives that thread
-time to stop. See [the resume rule](history/skt.md#skt-resume-2026-11-10).
+the screen from another of the title's threads. The same pause grace lets a
+Jlet's timer thread exit before its `resumeApp` starts another.
+[Resume compatibility](history/skt.md#skt-resume-2026-11-10)
 
 Thread state belongs to the Thread object. Only active threads and the main
 thread remain roots; completion and failed starts preserve restart prohibition
@@ -104,9 +101,16 @@ only itself, not a run started in the moment between. Untimed `Thread.join()`
 supports multiple waiters, interruption, and VM shutdown. Joining a live cooperative thread is
 explicitly unsupported. `VM.Close` does not wait for arbitrary Host native calls.
 
-Pause/resume callbacks and stopped Host ticks do not prove that every guest
-thread or clock freezes. Real-phone suspension and active soundtrack recovery
-remain separate acceptance requirements.
+After `pauseApp` and its queued lifecycle notifications finish, a Host pause
+allows existing workers up to 100 ms to exit. Remaining JVM-owned workers
+suspend at their next bytecode or wait boundary. A checkpoint holds the same
+boundary independently. A restored Host pause suspends workers before their
+first instruction. On a host reconnect, the two `skt.resume_through_start`
+revisions wait for the retiring workers before `startApp` can re-enable their
+loops. The wait uses the host call bound. Other reconnect and destroy callbacks
+run with workers available. A native callback reentering the VM to join a worker
+waits for completion, interruption or closure throughout suspension.
+The guest wall clock continues to reflect elapsed time.
 
 ## Java and device surfaces
 

@@ -14,10 +14,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/cheat"
+	"github.com/movingwoo/wfeature/internal/session"
+	"github.com/movingwoo/wfeature/internal/testfixture"
 	"github.com/movingwoo/wfeature/internal/wipic"
 	"github.com/movingwoo/wfeature/internal/wsproto"
 )
@@ -843,4 +846,35 @@ func TestTheSessionReportFollowsTheDebugLogRules(t *testing.T) {
 	if len(entries) != debugLogBurst {
 		t.Fatalf("the log directory holds %d reports, want %d", len(entries), debugLogBurst)
 	}
+}
+
+func TestQueuedKeysInvalidateIdleWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data, err := testfixture.KTFNativeSaveArchiveWithoutFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		game, err := session.Start(t.Context(), data, session.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer game.Close()
+		r := &sessionRunner{game: game, gameCtx: t.Context(), commands: make(chan clientMessage, 2)}
+		for _, key := range []int32{'1', '2'} {
+			r.commands <- clientMessage{Kind: clientKey, Action: session.KeyPress, Code: key}
+		}
+		progress, err := game.Tick(t.Context(), tickBudget)
+		if err != nil || progress.Wait <= 0 {
+			t.Fatalf("idle tick: wait %v, error %v", progress.Wait, err)
+		}
+		before := time.Now()
+		r.drainCommands(t.Context(), progress.Wait)
+		if elapsed := time.Since(before); elapsed != 0 || len(r.heldKeys) != 2 {
+			t.Fatalf("drained %d keys in %v of idle wait", len(r.heldKeys), elapsed)
+		}
+		r.drainCommands(t.Context(), progress.Wait)
+		if elapsed := time.Since(before); elapsed != progress.Wait {
+			t.Fatalf("empty command queue waited %v, want %v", elapsed, progress.Wait)
+		}
+	})
 }

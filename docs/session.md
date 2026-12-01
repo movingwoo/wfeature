@@ -42,7 +42,7 @@ the page can match it to its request:
 | Page message | Fields | Purpose |
 | --- | --- | --- |
 | `start` | `game`, `token`, `quick_load`, `value` (initial scale 1–4), `width`, `height` (32–1024), `confirmation` | Start an archive from its `games.json` path. Without a screen size the archive decides: a KTF descriptor's `DisplaySize`, an SKT archive's resource names, and otherwise 240×320. The page leaves it out only for `자동`; a chosen size is always sent. |
-| `resume` | `token`, `takeover` | Find the browser token's retained game; `takeover: true` transfers control from another connected page. |
+| `resume` | `token`, `takeover` | Find the personal browser token's or shared account's retained game. `takeover: true` transfers control from another connected page. |
 | `park` / `stop` | — | Retain the game without control, or end it. |
 | `key` | `action` (`press`, `release`), `code` | One key event with the MIDP-style code the keypad sends. A `repeat` from an older page is dropped; the session makes the handset's repeat itself. |
 | `pointer` | `action` (`press`, `drag`, `release`), `x`, `y` | One touch in the guest's own screen coordinates; the page removes its own magnification and letterboxing first. |
@@ -85,9 +85,38 @@ seconds ends the connection. Each pass of the session loop starts guest rounds
 for up to 32 ms (`tickBudget`) before it reads input again; a round already
 running is not cut short.
 
+The server inspects the selected archive once per start and uses that metadata
+to claim its save directory, start the runtime or restore its quick save. The
+prepared archive belongs to the current request. Restoration also checks the
+checkpoint identity against the archive bytes.
+
+## Active session measurements
+
+The shared-server comparison used separate authenticated TLS WebSockets on an
+Apple M1 and the release PGO build. Each archive first started with the implicit
+handset and an empty save directory, then started again with its own saves.
+During play, four clients sent keypad transitions every 250 ms. Acknowledgements
+of interleaved control requests measure time through the session queue. Guest
+clock speed and frame counts show how much work finished during the sample.
+
+- Across six paired rounds on four runtime variants, reusing the inspected
+  archive reduced first-launch server CPU by 9–23% and allocation by 10–25%.
+  All 48 pairs produced identical first full pictures, including relaunches.
+- With one Go execution slot, two stationary SKT Java screens previously
+  kept a worker runnable. Each verified yield woke for a guest key write and
+  for checkpoint capture, and qualified again after startup restoration.
+  See [worker yield waits](jvm.md#worker-yield-waits).
+- The LGT dungeon comparison also used a fixed guest workload. After the same
+  input sequence, 160 ticks retired 399,879,818 instructions, presented 64
+  frames and advanced the guest clock by 3.722 s. The first, field and final
+  images matched the interpreter. See [ARM execution](armcore.md#execution-and-threads).
+
+The [paired measurements](https://github.com/movingwoo/wfeature/pull/296) include
+the lighter and demanding four-player mixes, process CPU and p95 control latency.
+
 ## Retention and control
 
-The server retains up to four active and parked games together. A game can
+The personal server retains up to four active and parked games together. A game can
 outlive its controlling socket with no elapsed-time eviction. Returning with the
 same browser token resumes it; moving control from another connected page
 requires explicit takeover, which the server completes within ten seconds or
@@ -101,10 +130,33 @@ whose saves a game attached to another page is using is refused. Active games
 cannot be evicted to make room. The four-game limit is not a
 resident-memory budget or a limit on sockets or archive-inspection requests.
 
+With `-multi`, the login cookie on the upgrade identifies the account. All its
+browsers find the same slot even with a new browser token. A start reserves
+that slot before reading the archive or inspecting a quick save. Another
+connected page receives `occupied` and can request takeover or choose a
+different game. A replacement confirmation belongs to one proposed archive
+and one specific running or parked instance. The server checks the archive,
+screen settings, save directory and requested quick slot while the original
+game keeps its controller or parked slot and its save claim. After validation
+the old game closes and the new game starts. Following a refusal, the picker
+can resume the original game.
+There is no global game-count limit.
+
+A lost connection, logout or login expiry parks the controlling game. A timer
+closes a game still parked after 5 minutes and releases its slot and save
+claim. Resuming cancels that park's deadline. A later park gets a full new
+window. Guest memory can be lost when a park expires or the process stops.
+[Shared server setup and save ownership](running.md#shared-hosting)
+
 Parking releases held input, detaches presentation and drives the platform's
-pause boundary. Resuming reattaches presentation and drives resume, then sends
-the picture the game had. These callbacks do not establish that all guest
-threads and clocks freeze.
+pause boundary. After the pause callback, SKT Java gives workers up to 100 ms
+to exit, then suspends remaining workers at bytecode and wait boundaries. A
+worker inside a native call joins them when it returns. Capturing or restoring
+a parked checkpoint preserves this suspension. Reconnection and shutdown wake
+workers before calling back into the game. On the two SKT Java revisions that
+restart a loop through `startApp`, reconnect waits for the old workers to
+finish. The SKT Java clock continues to reflect elapsed wall time.
+Resuming reattaches presentation and sends the current picture.
 
 Stopping the server ends every game it holds. A parked game is closed on a
 goroutine of its own and keeps its save folder claimed until its close has

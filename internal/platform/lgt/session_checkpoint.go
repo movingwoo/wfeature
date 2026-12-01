@@ -336,6 +336,13 @@ func (prepared *PreparedSession) Discard() {
 	*prepared = PreparedSession{}
 }
 
+// ValidateSaves checks storage rehydration on the detached client.
+func (prepared *PreparedSession) ValidateSaves(live backend.SaveStore) error {
+	client := prepared.session.client
+	defer func() { client.saveStore = prepared.placeholder }()
+	return client.bindRestoredStorage(prepared.archive, prepared.adapters, live)
+}
+
 // Commit publishes the restored session over the live save store and replaces
 // no save.
 //
