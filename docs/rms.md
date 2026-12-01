@@ -275,10 +275,11 @@ build it once per session.
 ```sh
 fixture_dir="$(mktemp -d /tmp/wfeature-rms-fixture.XXXXXX)"
 javac -source 1.8 -target 1.8 -g:none -cp "$stub_dir/classes" \
-  -d "$fixture_dir" internal/platform/skt/testdata/src/RecordStoreMIDlet.java
+  -d "$fixture_dir" internal/platform/skt/testdata/src/RecordStoreMIDlet.java \
+  internal/platform/skt/testdata/src/JoiningRecordWriter.java
 mkdir -p "$fixture_dir/META-INF"
 cp internal/platform/skt/testdata/RECORDSTORE.MF "$fixture_dir/META-INF/MANIFEST.MF"
 (cd "$fixture_dir" && zip -X -q "$fixture_dir/recordstore.jar" \
-  META-INF/MANIFEST.MF RecordStoreMIDlet*.class)
+  META-INF/MANIFEST.MF RecordStoreMIDlet*.class JoiningRecordWriter.class)
 cp "$fixture_dir/recordstore.jar" internal/platform/skt/testdata/recordstore.jar
 ```

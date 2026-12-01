@@ -610,6 +610,9 @@ func (r *sessionRunner) drainCommands(ctx context.Context, wait time.Duration) {
 				return
 			}
 			r.handle(ctx, message)
+			// The command can present a frame or change the next deadline.
+			// Finish the queued batch, then tick with the new guest state.
+			wait = 0
 			continue
 		default:
 		}
@@ -807,7 +810,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: err.Error()})
 		return
 	}
-	summary, err := session.Inspect(archive)
+	prepared, err := session.PrepareArchive(archive)
 	if err != nil {
 		// A bag of games is the one refusal a person can act on, so it is
 		// said the way the rest of this page speaks to them: what the file
@@ -833,6 +836,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: "invalid screen size"})
 		return
 	}
+	summary := prepared.Summary()
 	directory := paths.saveDirectory(summary.Platform, summary.SaveOwner)
 	// **A game that has saves of its own is not started without a place to
 	// keep them.** An owner saveDirectory refuses would give it no store: it
@@ -873,7 +877,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 		checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))
 		if err == nil {
 			options.SaveStore = r.server.saveStoreIn(directory)
-			err = session.ValidateCheckpoint(ctx, archive, checkpoint, options)
+			err = prepared.ValidateCheckpoint(ctx, checkpoint, options)
 		}
 		if err != nil {
 			r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointStarting, label, err)})
@@ -905,10 +909,10 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 			checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))
 		}
 		if err == nil {
-			started, err = session.RestoreCheckpoint(r.gameCtx, archive, checkpoint, options)
+			started, err = prepared.RestoreCheckpoint(r.gameCtx, checkpoint, options)
 		}
 	} else {
-		started, err = session.Start(r.gameCtx, archive, options)
+		started, err = prepared.Start(r.gameCtx, options)
 	}
 	if err != nil {
 		r.gameCancel()

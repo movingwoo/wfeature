@@ -112,6 +112,7 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
 | `GuestThreadStarter` | one goroutine per thread | replaces `Thread.start` for a platform whose guest threads share one cooperative core |
 | `RestartableThreads` | off | lets `Thread.start` run a thread again once it is no longer alive — its run returned, or its start failed — on a fresh state; a live thread is still refused. SKT turns it on for the class sets of `skt.resume_through_start` ([SKVM](skvm.md)) |
 | `ThreadYield` | unset (no-op) | what `Thread.yield` does |
+| `WorkerIdle` | unset | observe a registered SKT worker at a verified idle yield |
 | `ByteDecoder`, `ByteEncoder` | UTF-8 with replacement | the platform's default charset; KTF and SKT install EUC-KR |
 | `Exit` | unset | what `System.exit` does |
 | `AsyncError` | logger | receives a guest thread's failure |
@@ -1011,3 +1012,19 @@ read instead: over all ninety-one local archives (2026-09-04) the state and the
 error text were unchanged, one title that destroys itself reached its own exit
 eleven ticks sooner, and the one archive whose lit-pixel count moved is a
 cross-fade both builds agree on when it is run alone rather than six at a time.
+
+## Worker yield waits
+
+Two SKT class sets register an idle predicate for one offset in their top-level
+`Runnable.run()`. At the stationary map yield, the frame counter returns to
+zero and no redraw or transition is pending. At the save-list yield, the guest
+frame sentinel must be 50, the panel counter must have reached 10000, and all
+ten dirty rectangles must be empty. Other offsets, including the timed branch
+of the same worker, continue in the interpreter. The compatibility registry
+matches the complete class set before using either predicate.
+
+The VM reads the guard again when subscribing to the observed objects and
+array. A write wakes the worker, which resumes at the original bytecode. A
+checkpoint or host pause reaches the usual bytecode barrier. Teardown and
+interrupts also release a wait. Single-instruction tracing, store observation
+and a platform scheduler all retain ordinary yield behavior.

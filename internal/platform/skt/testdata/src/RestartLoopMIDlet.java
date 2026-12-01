@@ -44,7 +44,7 @@ public final class RestartLoopMIDlet extends MIDlet implements Runnable {
         while (running) {
             frames++;
             try {
-                Thread.sleep(10);
+                Thread.sleep(50);
             } catch (InterruptedException stopped) {
                 return;
             }

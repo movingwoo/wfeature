@@ -105,7 +105,11 @@ After `pauseApp` and its queued lifecycle notifications finish, a Host pause
 allows existing workers up to 100 ms to exit. Remaining JVM-owned workers
 suspend at their next bytecode or wait boundary. A checkpoint holds the same
 boundary independently. A restored Host pause suspends workers before their
-first instruction. Reconnect and destroy callbacks run with workers available.
+first instruction. On a host reconnect, the two `skt.resume_through_start`
+revisions wait for the retiring workers before `startApp` can re-enable their
+loops. The wait uses the host call bound. Other reconnect and destroy callbacks
+run with workers available. A native callback reentering the VM to join a worker
+waits for completion, interruption or closure throughout suspension.
 The guest wall clock continues to reflect elapsed time.
 
 ## Java and device surfaces

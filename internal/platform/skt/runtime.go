@@ -402,6 +402,12 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 		}
 	}
 	fixes := archive.classSetFixes()
+	switch {
+	case fixes.mapYieldWait:
+		options.JVM.WorkerIdle = mapWorkerIdle
+	case fixes.saveListYieldWait:
+		options.JVM.WorkerIdle = saveListWorkerIdle
+	}
 	if adapted := prepareTutorialCompatibility(archive, fixes); len(adapted) != 0 {
 		source = append(jvm.ClassSources{adapted}, source...)
 	}
@@ -567,8 +573,17 @@ func (runtime *Runtime) Resume() error {
 	defer runtime.dispatchMu.Unlock()
 	suspended := runtime.wakeWorkers()
 	return runtime.dispatchLocked("resume", func() error {
-		if suspended && runtime.State() == StateActive { // pauseApp queued resumeRequest.
-			return nil
+		if suspended {
+			if runtime.State() == StateActive { // pauseApp queued resumeRequest.
+				return nil
+			}
+			// These revisions stop their loops in pauseApp and restart them
+			// in startApp. A slowed sleep can outlast the host's pause grace.
+			if runtime.resumeThroughStart && runtime.startCompleted && runtime.State() == StatePaused {
+				if err := runtime.VM.WaitForWorkers(backend.WaitBound); err != nil {
+					return fmt.Errorf("wait for paused workers before startApp: %w", err)
+				}
+			}
 		}
 		return runtime.resume(true)
 	})

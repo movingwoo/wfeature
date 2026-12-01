@@ -104,6 +104,12 @@ MIDlet-Vendor: wfeature
 
 ## Execution and checkpoints
 
+`src/IdleYieldMIDlet.java` and `idle-yield.jar` exercise a Canvas with an idle
+worker. The worker paints a new colour after a key arrives. The test pauses
+and resumes the MIDlet and restores its checkpoint before delivering the key.
+Compile against the MIDP signatures and package the two fixture classes with
+`IdleYieldMIDlet` as `MIDlet-1`.
+
 `src/BytecodeCheckpointMIDlet.java` and `bytecode-checkpoint.jar` exercise
 restoration of an active bytecode call chain inside a lifecycle callback. The
 JAR contains only `BytecodeCheckpointMIDlet.class` and the authored
@@ -283,7 +289,7 @@ JAR's `META-INF/MANIFEST.MF`.
 | `display.jar` | `src/DisplayMIDlet.java` | `DISPLAY.MF` | `runtime_test.go` (display selection) |
 | `canvas.jar` | `src/CanvasMIDlet.java`, resources `fixture.png` and `data.bin` from `FIXTURE.PNG.b64` and `DATA.BIN.b64` | `CANVAS.MF` | `runtime_test.go`, `internal/platform/detect` |
 | `connector.jar` | `src/ConnectorMIDlet.java` | `CONNECTOR.MF` | `connector_test.go` |
-| `recordstore.jar` | `src/RecordStoreMIDlet.java` | `RECORDSTORE.MF` | `rms_test.go`; recipe in [`rms.md`](../../../../docs/rms.md) |
+| `recordstore.jar` | `src/RecordStoreMIDlet.java`, `src/JoiningRecordWriter.java` | `RECORDSTORE.MF` | `rms_test.go`; recipe in [`rms.md`](../../../../docs/rms.md) |
 | `ui.jar` | `src/UIMIDlet.java` | `UI.MF` | `lcdui_test.go`; recipe in [`lcdui.md`](../../../../docs/lcdui.md) |
 | `skvm.jar` | `src/SKVMMIDlet.java` | `SKVM.MF` | `skt_test.go`; recipe in [SKT history](../../../../docs/history/skt.md#implementation-validation) |
 | `jvm-contracts.jar` | `src/JVMContractsMIDlet.java` | `JVM_CONTRACTS.MF` | `jvm_contracts_test.go` (interpreter and core-library contracts through a MIDlet JAR) |

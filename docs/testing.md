@@ -544,6 +544,15 @@ process, with 100% representing one fully occupied core.
   stopped and relaunched on their own saves. The machine also ran local QA
   jobs, so these timings describe this workload and host.
 
+The reconnect check also ran both restartable SKT Java archives at 0.25× and
+0.1×. Each retained two live workers after three disconnects at each speed.
+A packaged MIDlet wrote an RMS record from a worker and joined a sleeping
+thread in its listener. The parked process used under 0.2 ms of CPU in each
+300 ms sample. On the idle KTF native screen, a CLI quick-load with a manual
+clock completed 30 ticks in 22–33 µs without advancing guest time. A guest
+handler that posted a second event ran it at the same guest instant on the
+CLI and web tick paths, before a frame scheduled 7 ms later.
+
 ## Grid keypad
 
 The contract is in [the web host reference](../web/README.md#grid-keypad);

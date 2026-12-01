@@ -336,9 +336,9 @@ func (session *NativeSession) GuestElapsed() time.Duration {
 	return session.clock.Now().Sub(session.started)
 }
 
-// NextDeadline reports when the title's frame is next due, on the Host's own
-// clock: it is what a Host waits until and what one on a manual clock jumps
-// to, and neither can use an instant on a clock that runs at another rate.
+// NextDeadline reports when the next guest work is due, converted to the
+// host clock. Real-time hosts can wait until then and manual clocks can skip
+// to it even when the guest runs at a different speed.
 func (session *NativeSession) NextDeadline() (time.Time, bool) {
 	if session == nil || session.platform == nil {
 		return time.Time{}, false
@@ -350,8 +350,8 @@ func (session *NativeSession) NextDeadline() (time.Time, bool) {
 	return session.platform.pace.SourceInstant(due), true
 }
 
-// SkipToNextDeadline moves a manual clock to the next frame. It answers false
-// on a wall clock, which cannot be moved, and on a title with no frame.
+// SkipToNextDeadline moves a manual clock to the next guest deadline. A
+// posted event is due now. A wall clock or an empty schedule returns false.
 func (session *NativeSession) SkipToNextDeadline() bool {
 	if session == nil {
 		return false

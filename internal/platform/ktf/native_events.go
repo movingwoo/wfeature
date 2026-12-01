@@ -486,10 +486,13 @@ func (platform *NativePlatform) Speed() float64 {
 const nativeSoundPoll = 50 * time.Millisecond
 
 // NextFrame reports when a tick next has something to do, on the title's own
-// clock: the title's frame, or with no frame the end of the timed service or
-// the next look at the sound the title is waiting on. A Host waiting for it
+// clock. A queued event is due now. Otherwise the frame, timed service or
+// sound poll supplies the next deadline. A Host waiting for it
 // wants NativeSession.NextDeadline, which is the same instant on the Host's.
 func (platform *NativePlatform) NextFrame() (time.Time, bool) {
+	if platform.hasDeliverableEvents() {
+		return platform.clock.Now(), true
+	}
 	if platform.frame != nil && platform.frame.function != 0 {
 		return platform.frame.due, true
 	}
@@ -510,12 +513,12 @@ func (platform *NativePlatform) NextFrame() (time.Time, bool) {
 // is what is left of the interval the title asked for, and never negative: a
 // frame that is already due is what a tick is for.
 func (platform *NativePlatform) UntilNextFrame() time.Duration {
-	if platform.hasDeliverableEvents() {
-		return 0
-	}
 	due, ok := platform.NextFrame()
 	if !ok {
-		// Host input wakes the wait. An empty schedule needs no immediate tick.
+		if _, manual := platform.source.(*wipicrt.ManualClock); manual {
+			return 0
+		}
+		// A real-time host waits for input when the guest has no deadline.
 		return 16 * time.Millisecond
 	}
 	if wait := due.Sub(platform.clock.Now()); wait > 0 {

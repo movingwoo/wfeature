@@ -204,13 +204,18 @@ func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error
 // ValidateCheckpoint prepares a dormant runtime and checks that its open saves
 // can be read from the destination store. The prepared runtime is discarded
 // without running guest callbacks, publishing output or writing saves.
-func ValidateCheckpoint(ctx context.Context, archive, data []byte, options Options) (err error) {
+func ValidateCheckpoint(ctx context.Context, archive, data []byte, options Options) error {
+	return (PreparedArchive{data: archive}).ValidateCheckpoint(ctx, data, options)
+}
+
+// ValidateCheckpoint checks the destination saves and the prepared game's identity.
+func (a PreparedArchive) ValidateCheckpoint(ctx context.Context, data []byte, options Options) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = backend.GuestPanic(options.Logger, "session checkpoint validation", recovered)
 		}
 	}()
-	_, err = restoreCheckpoint(ctx, archive, data, options, nil, true)
+	_, err = a.restoreCheckpoint(ctx, data, options, nil, true)
 	return err
 }
 
@@ -223,13 +228,18 @@ func ValidateCheckpoint(ctx context.Context, archive, data []byte, options Optio
 // Whatever the checkpoint says the game had open is filled from that store,
 // with reads only; a save that cannot be read refuses the restoration with
 // backend.ErrCheckpointSaveRead.
-func RestoreCheckpoint(ctx context.Context, archive, data []byte, options Options) (restored *Session, err error) {
+func RestoreCheckpoint(ctx context.Context, archive, data []byte, options Options) (*Session, error) {
+	return (PreparedArchive{data: archive}).RestoreCheckpoint(ctx, data, options)
+}
+
+// RestoreCheckpoint restores this archive after the Host claims its save directory.
+func (a PreparedArchive) RestoreCheckpoint(ctx context.Context, data []byte, options Options) (restored *Session, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			restored, err = nil, backend.GuestPanic(options.Logger, "session checkpoint restoration", recovered)
 		}
 	}()
-	return restoreCheckpoint(ctx, archive, data, options, nil, false)
+	return a.restoreCheckpoint(ctx, data, options, nil, false)
 }
 
 // LoadCheckpoint atomically adopts a prepared replacement on this session's
@@ -262,7 +272,8 @@ func (s *Session) LoadCheckpoint(ctx context.Context, archive, data []byte) erro
 		if backend.SaveIdentity(archive) != s.archiveIdentity {
 			return backend.ErrCheckpointIdentity
 		}
-		restored, err := restoreCheckpoint(ctx, archive, data, s.options, s, false)
+		current := PreparedArchive{data: archive, summary: s.summary}
+		restored, err := current.restoreCheckpoint(ctx, data, s.options, s, false)
 		if err != nil {
 			return err
 		}
@@ -271,11 +282,11 @@ func (s *Session) LoadCheckpoint(ctx context.Context, archive, data []byte) erro
 	})
 }
 
-func restoreCheckpoint(ctx context.Context, archive, data []byte, options Options, previous *Session, validateOnly bool) (*Session, error) {
+func (a PreparedArchive) restoreCheckpoint(ctx context.Context, data []byte, options Options, previous *Session, validateOnly bool) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	identity := backend.SaveIdentity(archive)
+	identity := backend.SaveIdentity(a.data)
 	checkpoint, err := backend.DecodeCheckpoint(data, identity)
 	if err != nil {
 		return nil, err
@@ -299,9 +310,12 @@ func restoreCheckpoint(ctx context.Context, archive, data []byte, options Option
 	if err != nil {
 		return nil, err
 	}
-	summary, err := Inspect(archive)
-	if err != nil {
-		return nil, err
+	summary := a.summary
+	if summary.Platform == "" {
+		summary, err = Inspect(a.data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if summary.Platform != string(platform) {
 		return nil, ErrCheckpointUnsupported
@@ -317,7 +331,7 @@ func restoreCheckpoint(ctx context.Context, archive, data []byte, options Option
 	// Every shared record is validated before the running session can be
 	// displaced. Each platform prepares against a placeholder store. A probe
 	// checks the live saves and discards the engine. Commit adopts it.
-	if restored.engine, err = restoreEngine(ctx, archive, checkpoint, platform, saved, options, previous, validateOnly); err != nil || validateOnly {
+	if restored.engine, err = restoreEngine(ctx, a.data, checkpoint, platform, saved, options, previous, validateOnly); err != nil || validateOnly {
 		return nil, err
 	}
 	restored.options.Speed = saved.Speed

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/api/midp"
@@ -549,4 +550,37 @@ func TestRecordStoreRefusesMoreSlotsThanASaveCanHold(t *testing.T) {
 	if len(records.records) != backend.MaxSaveRecords {
 		t.Fatalf("store grew to %d slots", len(records.records))
 	}
+}
+
+func TestRecordListenerCanJoinAcrossHostPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := startRecordStoreFixture(t, nil)
+		defer runtime.Destroy(true)
+		target, err := runtime.VM.InvokeStatic("JoiningRecordWriter", "begin", "()Ljava/lang/Thread;")
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		stage := func() int32 { return invokeFixtureInt(t, runtime, "JoiningRecordWriter", "stage") }
+		if got := stage(); got != 1 {
+			t.Fatalf("listener before pause = %d", got)
+		}
+		if err := runtime.Pause(); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.Resume(); err != nil {
+			t.Fatal(err)
+		}
+		thread, err := target.Reference()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtime.VM.InvokeVirtual(thread, "interrupt", "()V"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := stage(); got != 2 {
+			t.Fatalf("listener after target exit = %d", got)
+		}
+	})
 }

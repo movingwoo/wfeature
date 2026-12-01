@@ -853,6 +853,9 @@ func (memory *Memory) decodeARM(address uint32) (armForm, uint32, error) {
 			// rather than cached as a form.
 			return form, instruction, nil
 		}
+		if instruction&0xfffff000 == 0xe59d1000 && !memory.standInsRefused && matchesDepthSpan(page.data[offset:]) {
+			form = armDepthSpan
+		}
 		*slot = form
 	}
 	return *slot, instruction, nil

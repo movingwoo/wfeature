@@ -289,9 +289,15 @@ func (vm *VM) registerThreadBuiltins() {
 	//
 	// The platform hook stays: a runtime that really does need to hand a token
 	// over installs `Options.ThreadYield` and gets it. Nothing here does.
-	vm.contextBuiltin(ThreadClass, "yield", "()V", func(vm *VM, _ *execution, _ []Value) (Value, error) {
+	yield := func(vm *VM, _ *execution, _ []Value) (Value, error) {
 		return VoidValue(), vm.threadYield()
-	})
+	}
+	if vm.config.WorkerIdle != nil && vm.config.ThreadYield == nil && vm.config.GuestThreadStarter == nil && !vm.traceInstructions {
+		yield = func(vm *VM, state *execution, _ []Value) (Value, error) {
+			return VoidValue(), vm.waitAtIdleYield(state)
+		}
+	}
+	vm.contextBuiltin(ThreadClass, "yield", "()V", yield)
 }
 
 func (vm *VM) registerDataInputBuiltins() {
