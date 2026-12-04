@@ -103,6 +103,50 @@ func TestCheckpointRecordBudgetsBeforeTypedAllocation(t *testing.T) {
 	}
 }
 
+func TestCheckpointRecordAcceptsOmittedZeroFields(t *testing.T) {
+	type record struct {
+		ID   int
+		Area [2]int32 `json:",omitzero"`
+	}
+	const previous = `{"ID":7}`
+	for _, input := range []string{previous, `{"ID":7,"Area":[0,0]}`} {
+		got := record{Area: [2]int32{4, 8}}
+		if err := DecodeCheckpointRecord([]byte(input), &got); err != nil || got != (record{ID: 7}) {
+			t.Fatalf("decode %s: %+v, %v", input, got, err)
+		}
+		encoded, err := EncodeCheckpointRecord(got)
+		if err != nil || string(encoded) != previous {
+			t.Fatalf("encode default geometry: %s, %v", encoded, err)
+		}
+	}
+	want := record{ID: 7, Area: [2]int32{8, 3}}
+	encoded, err := EncodeCheckpointRecord(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got record
+	if err := DecodeCheckpointRecord(encoded, &got); err != nil || got != want {
+		t.Fatalf("decode nonzero geometry: %+v, %v", got, err)
+	}
+	for _, input := range []string{`{}`, `{"ID":7,"Area":null}`, `{"ID":7,"Area":[1]}`, `{"ID":7,"Area":[0,0],"Area":[0,0]}`} {
+		if err := DecodeCheckpointRecord([]byte(input), &got); !errors.Is(err, ErrCheckpointDamaged) || got != want {
+			t.Fatalf("decode invalid %s: %+v, %v", input, got, err)
+		}
+	}
+	for _, invalid := range []any{
+		struct {
+			ID int `json:",omitempty"`
+		}{},
+		struct {
+			ID int `json:"id,omitzero"`
+		}{},
+	} {
+		if _, err := EncodeCheckpointRecord(invalid); err == nil {
+			t.Fatalf("accepted unsupported field tag in %T", invalid)
+		}
+	}
+}
+
 func FuzzCheckpointRecord(f *testing.F) {
 	seed, err := EncodeCheckpointRecord(checkpointRecordFixture{Version: 1, Name: "authored", Rows: []checkpointRecordRow{{Number: -1}}})
 	if err != nil {

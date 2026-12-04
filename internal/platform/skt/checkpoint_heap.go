@@ -108,7 +108,7 @@ type checkpointGraphics struct {
 	TranslateX, TranslateY int32
 	Color                  uint32
 	Alpha                  uint8
-	Dotted                 bool
+	Dotted                 bool `json:",omitzero"`
 }
 type checkpointFont struct {
 	Face, Style, Size       int32

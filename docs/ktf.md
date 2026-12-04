@@ -83,7 +83,10 @@ single-frame SAF 2 artwork. The latter may keep the dynamic DEFLATE header
 in a separate record. Decoding checks both the exact raster size and the
 stream's Adler-32. An active BREW text control draws keypad digits within its edit rectangle.
 The database manager stores numbered records with their field types and
-values under the applet's own save root.
+values at `brew-db/<name>` under the applet's save root. It also reads earlier
+`fs/db/<name>` records until the applet writes that database in the new
+location. An ordinary file named `db` can coexist with either layout. If
+the old database directory occupies `fs/db`, the file uses `brew-files/db`.
 
 When no frame, timer, sound poll or deliverable event is pending, a real-time
 host waits 16 ms between ticks. A manual clock stays at the same instant with no host wait.

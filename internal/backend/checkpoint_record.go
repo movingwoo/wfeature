@@ -24,8 +24,9 @@ func defaultCheckpointRecordLimits() checkpointRecordLimits {
 }
 
 // Checkpoint records contain only explicit, exported struct fields, scalars,
-// arrays, slices and optional pointers. Object graphs use IDs. Dynamic maps,
-// interfaces, tags and custom JSON methods are deliberately outside the schema.
+// arrays, slices and optional pointers. Object graphs use IDs. Fields added
+// with a zero default can opt into the earlier wire shape with omitzero.
+// Other JSON tags, dynamic maps, interfaces and custom codecs are unsupported.
 type checkpointRecordWalk struct {
 	limits checkpointRecordLimits
 	bytes  uint64
@@ -115,7 +116,8 @@ func (walk *checkpointRecordWalk) schema(t reflect.Type) (map[string]int, error)
 		fields = make(map[string]int, t.NumField())
 		for i := 0; i < t.NumField(); i++ {
 			field := t.Field(i)
-			if !field.IsExported() || field.Anonymous || field.Tag.Get("json") != "" {
+			tag := field.Tag.Get("json")
+			if !field.IsExported() || field.Anonymous || (tag != "" && tag != ",omitzero") {
 				return nil, fmt.Errorf("checkpoint record has an implicit or tagged field")
 			}
 			fields[field.Name] = i
@@ -346,7 +348,7 @@ func (walk *checkpointRecordWalk) inspect(decoder *json.Decoder, token json.Toke
 				} else {
 					walk.audio.omitted |= added
 				}
-			} else if !present {
+			} else if !present && t.Field(index).Tag.Get("json") != ",omitzero" {
 				return fmt.Errorf("checkpoint record is missing fields")
 			}
 		}

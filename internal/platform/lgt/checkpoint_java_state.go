@@ -188,7 +188,7 @@ type javaKeyedSurfaceState struct {
 
 type javaWidgetState struct {
 	Object                 uint32
-	Box                    [4]int32
+	Box                    [4]int32 `json:",omitzero"`
 	Text                   []byte
 	MaxLength              int32
 	Revision               uint64

@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
-	"github.com/movingwoo/wfeature/internal/backend"
 )
 
 // IDBMgr opens a named database. The generated database and record vtables
@@ -18,6 +17,7 @@ const (
 	nativeDBRecordSize = 24
 	nativeDBMaxRecords = 1024
 	nativeDBMaxFields  = 256
+	nativeDBPrefix     = "db/"
 )
 
 func (p *NativePlatform) installDatabase() {
@@ -57,10 +57,12 @@ func (p *NativePlatform) databaseData(key string) ([]byte, bool, error) {
 	if data, ok := p.written[key]; ok {
 		return data, true, nil
 	}
-	if p.saves != nil {
-		return backend.ReadSave(p.saves, nativeSaveKey(key))
-	}
-	return nil, false, nil
+	return readNativeSave(p.saves, key)
+}
+
+func nativeDatabaseName(name string) (string, bool) {
+	name = nativeFileKey(name)
+	return name, name != "" && name != "." && name != ".." && name != "/" && len(name) < nativeMaxFileName
 }
 
 func (p *NativePlatform) openDatabase(thread *armcore.Thread) (uint32, error) {
@@ -72,11 +74,11 @@ func (p *NativePlatform) openDatabase(thread *armcore.Thread) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	name = nativeFileKey(name)
-	if name == "" || name == "." || name == ".." || len(name) >= nativeMaxFileName || args[2] > 1 {
+	name, valid := nativeDatabaseName(name)
+	if !valid || args[2] > 1 {
 		return 0, nil
 	}
-	key := "db/" + name
+	key := nativeDBPrefix + name
 	data, ok, err := p.databaseData(key)
 	if err != nil {
 		return 0, err
@@ -148,7 +150,11 @@ func (p *NativePlatform) recordsForDatabase(db uint32) (string, [][]byte, error)
 	if err != nil {
 		return "", nil, err
 	}
-	key := "db/" + nativeFileKey(name)
+	name, valid := nativeDatabaseName(name)
+	if !valid {
+		return "", nil, nil
+	}
+	key := nativeDBPrefix + name
 	data, ok, err := p.databaseData(key)
 	if err != nil {
 		return "", nil, err

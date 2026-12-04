@@ -238,6 +238,11 @@ as `quickSave` does, and then replaces the running game. The restored game reads
 the saves on disk and writes on top of them. With nothing pending, a load writes
 nothing.
 
+SKT Java quick saves from before stroke styles restore graphics with a solid
+stroke. LGT Java quick saves from before widget bounds restore those bounds
+as zero and preserve the widget's text and focus. New slots record dotted
+strokes and nonzero bounds when present.
+
 Either command is refused, with the running game left running and no save
 reverted or removed, when the archive or the slot is invalid, the runtime is in
 a state a record cannot describe, the store refuses the game's pending writes, or

@@ -1,6 +1,7 @@
 package lgt
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -1005,6 +1006,68 @@ func TestCheckpointRefusesALayoutThatCannotBeWalked(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJavaWidgetGeometryRestoresAcrossQuickSaveVersions(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	fixture := newJavaThreadFixture(t, store)
+	client := fixture.client
+	const shellClass = "org/kwis/msp/lwc/ShellComponent"
+	const fieldClass = "org/kwis/msp/lwc/TextFieldComponent"
+	shell, err := newTestObject(t, client, shellClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustJavaCall(t, client, shellClass+".<init>(IIII)V", shell, 2, 3, 12, 5)
+	field := newJavaTextField(t, client, "entered")
+	mustJavaCall(t, client, fieldClass+".setMaxLength(I)V", field, 8)
+	mustJavaCall(t, client, shellClass+".addComponent(Lorg/kwis/msp/lwc/Component;)I", shell, field)
+	other := newJavaTextField(t, client, "second")
+	mustJavaCall(t, client, shellClass+".addComponent(Lorg/kwis/msp/lwc/Component;)I", shell, other)
+	mustJavaCall(t, client, shellClass+".show()V", shell)
+	mustJavaCall(t, client, "org/kwis/msp/lwc/Component.setFocus()V", field)
+	fixture.settle()
+
+	current := roundTripCheckpoint(t, fixture.archive, fixture.session)
+	restoredEditor := func(checkpoint backend.Checkpoint, want [4]int32) {
+		t.Helper()
+		session := fixture.restore(checkpoint)
+		if got := session.client.javaWidgetState(shell).box; got != want {
+			t.Fatalf("restored shell bounds = %v, want %v", got, want)
+		}
+		input, err := session.TextInput(t.Context())
+		if err != nil || input.Text != "entered" || input.MaxLength != 8 {
+			t.Fatalf("restored editor = %+v, err = %v", input, err)
+		}
+		if err := input.Commit(t.Context(), "updated"); err != nil {
+			t.Fatal(err)
+		}
+		value := mustJavaCall(t, session.client, "org/kwis/msp/lwc/TextComponent.getString()Ljava/lang/String;", field)
+		if got, ok := session.client.javaText(value); !ok || got != "updated" {
+			t.Fatalf("guest reads %q from restored field, valid = %t", got, ok)
+		}
+	}
+	restoredEditor(current, [4]int32{2, 3, 12, 5})
+
+	// The old writer kept the editor and its parent but had no geometry field.
+	legacy := current
+	legacy.Runtime = bytes.ReplaceAll(legacy.Runtime, []byte(`,"Box":[0,0,0,0]`), nil)
+	legacy.Runtime = bytes.ReplaceAll(legacy.Runtime, []byte(`,"Box":[2,3,12,5]`), nil)
+	if bytes.Contains(legacy.Runtime, []byte(`"Box":`)) {
+		t.Fatal("legacy fixture still has geometry")
+	}
+	damaged := legacy
+	damaged.Runtime = bytes.Replace(legacy.Runtime, []byte(`,"MaxLength":8`), nil, 1)
+	if bytes.Equal(damaged.Runtime, legacy.Runtime) {
+		t.Fatal("fixture has no field with a maximum length of 8")
+	}
+	if prepared, err := PrepareSessionCheckpoint(fixture.archive, damaged, SessionOptions{SaveStore: store}); !errors.Is(err, backend.ErrCheckpointDamaged) {
+		if prepared != nil {
+			prepared.Discard()
+		}
+		t.Fatalf("prepare without MaxLength = %v, want a damaged checkpoint", err)
+	}
+	restoredEditor(legacy, [4]int32{})
 }
 
 // The tables behind a Java title's objects survive a round trip: the text of
