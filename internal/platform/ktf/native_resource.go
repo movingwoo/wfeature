@@ -29,6 +29,7 @@ import (
 //
 // See docs/history/ktf.md, "An earlier KTF package".
 const (
+	nativeObjectLoadResourceString = 0x44
 	// nativeObjectLoadResource takes a file name, a number and a kind, and
 	// answers a block holding one item of that file.
 	nativeObjectLoadResource = 0x48
@@ -195,6 +196,44 @@ func (platform *NativePlatform) resourceFile(name string) (*nativeResourceFile, 
 	return file, true, nil
 }
 
+func (platform *NativePlatform) resourceItem(name string, number, kind uint16) ([]byte, error) {
+	file, ok, err := platform.resourceFile(name)
+	if err != nil || !ok {
+		return nil, err
+	}
+	item, ok := file.item(kind, number)
+	if !ok {
+		platform.note(fmt.Sprintf("%s carries no resource %d of kind %d", name, number, kind))
+	}
+	return item, nil
+}
+
+// ISHELL_LoadResString writes a kind-1 BAR item into the caller's AECHAR
+// buffer. Its capacity is in bytes. The FE FE tag precedes narrow handset
+// text, whose length comes from the BAR index.
+func (platform *NativePlatform) loadResourceString(thread *armcore.Thread) (uint32, error) {
+	arguments, err := nativeArguments(thread, 4)
+	if err != nil {
+		return 0, err
+	}
+	size, err := platform.varargs(thread, 4)(1)
+	if err != nil || arguments[3] == 0 || int32(size) < 2 {
+		return 0, err
+	}
+	name, err := platform.readName(arguments[1])
+	if err != nil {
+		return 0, err
+	}
+	item, err := platform.resourceItem(name, uint16(arguments[2]), 1)
+	if err != nil || len(item) < 2 || item[0] != 0xfe || item[1] != 0xfe {
+		return 0, err
+	}
+	room := min(int(size), nativeMaxString*2) &^ 1
+	wide := nativeWideCharacters(item[2:], room-2)
+	length := uint32(len(wide) / 2)
+	return length, platform.client.core.Memory().Write(arguments[3], append(wide, 0, 0))
+}
+
 // loadResource answers the object's resource loader.
 func (platform *NativePlatform) loadResource(thread *armcore.Thread) (uint32, error) {
 	arguments, err := nativeArguments(thread, 4)
@@ -205,20 +244,9 @@ func (platform *NativePlatform) loadResource(thread *armcore.Thread) (uint32, er
 	if err != nil {
 		return 0, err
 	}
-	file, ok, err := platform.resourceFile(name)
-	if err != nil {
+	item, err := platform.resourceItem(name, uint16(arguments[2]), uint16(arguments[3]))
+	if err != nil || len(item) == 0 {
 		return 0, err
-	}
-	if !ok {
-		return 0, nil
-	}
-	item, ok := file.item(uint16(arguments[3]), uint16(arguments[2]))
-	if !ok {
-		platform.note(fmt.Sprintf("%s carries no resource %d of kind %d", name, arguments[2], arguments[3]))
-		return 0, nil
-	}
-	if len(item) == 0 {
-		return 0, nil
 	}
 	block, err := platform.client.Allocate(uint32(len(item)))
 	if err != nil {

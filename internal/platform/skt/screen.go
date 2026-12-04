@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 )
 
 // PackagedScreen answers the handset an archive was packaged for, when the
@@ -57,8 +58,8 @@ import (
 // handset for that width. That narrowness is what makes it different from the
 // KTF case. There the declaration is present in thirteen archives and wrong in
 // twelve of them, so honouring it would shrink twelve working titles to fix
-// one; across the ninety-one local archives here it answers for three, and one
-// of those three is the default it would have run on anyway.
+// one. If the archive supplies no size, the registry can identify a fixed
+// layout by its complete class set.
 func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 	if archive == nil {
 		return 0, 0, false
@@ -72,7 +73,13 @@ func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 			return w, h, true
 		}
 	}
-	return packagedScreenFromNames(archive.Entries)
+	if w, h, ok := packagedScreenFromNames(archive.Entries); ok {
+		return w, h, true
+	}
+	if archive.MainClass != nil && compatibility.HasFix("skt", compatibility.JavaClassSet, archive.clipCodeDigest(), compatibility.SKTCompactDisplay) {
+		return 128, 160, true
+	}
+	return 0, 0, false
 }
 
 // packagedScreenHandsets maps a declared width to the handset this project

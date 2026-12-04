@@ -469,6 +469,14 @@ func (session *Session) Tick(ctx context.Context) (bool, error) {
 	}
 	client := session.Client
 	client.Costs.Rounds++
+	if client.modalOpen.Load() {
+		client.Run.Lock()
+		modal, painted, err := client.serviceModalPaint(ctx)
+		client.Run.Unlock()
+		if modal {
+			return painted, client.absorbUncaughtCallback("paint", err)
+		}
+	}
 
 	phase := client.PhaseClock()
 	ranTimers, timerErr := client.ServiceTimers(ctx, timerLimit)
@@ -547,7 +555,31 @@ func (session *Session) Tick(ctx context.Context) (bool, error) {
 	if collectErr != nil {
 		return true, collectErr
 	}
+	if err := session.deliverModalLifecycle(ctx); err != nil {
+		return true, err
+	}
 	return ranTimers > 0 || ranThreads > 0 || ranEvents > 0 || painted, nil
+}
+
+// The first full round after doModal returns services the work the guest
+// posted from its paint. Visibility changes that arrived later can then enter
+// the client thread at their normal boundary, in order.
+func (session *Session) deliverModalLifecycle(ctx context.Context) error {
+	client := session.Client
+	client.Run.Lock()
+	if client.modalOpen.Load() || len(client.modalLifecycle) == 0 {
+		client.Run.Unlock()
+		return nil
+	}
+	queue := client.modalLifecycle
+	client.modalLifecycle = nil
+	client.Run.Unlock()
+	for _, name := range queue {
+		if err := session.lifecycleResult(client.invokeJletLifecycle(ctx, name, "()V"), name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // TickFor runs service rounds until the guest has nothing due, a frame is
@@ -718,7 +750,14 @@ func (session *Session) behindOnPaint() bool {
 // for the clock — it is waiting on something the clock will not deliver — so
 // the Host keeps ticking rather than sleeping.
 func (session *Session) waitBeforeNextRound() (time.Duration, bool) {
-	deadline, parked := session.NextDeadline()
+	deadline, dialog := session.Client.modalDeadline()
+	parked := dialog
+	if dialog && deadline.IsZero() {
+		return wipicrt.MinGuestFramePeriod, true
+	}
+	if !dialog {
+		deadline, parked = session.Client.NextDeadline()
+	}
 	if !parked {
 		return 0, false
 	}
@@ -827,8 +866,11 @@ func (session *Session) Speed() float64 {
 // all, because then the guest is waiting on something the clock will not
 // deliver.
 func (session *Session) NextDeadline() (time.Time, bool) {
-	if session == nil {
+	if session == nil || session.Client == nil {
 		return time.Time{}, false
+	}
+	if deadline, open := session.Client.modalDeadline(); open {
+		return deadline, !deadline.IsZero()
 	}
 	return session.Client.NextDeadline()
 }
@@ -837,8 +879,19 @@ func (session *Session) NextDeadline() (time.Time, bool) {
 // reports whether it moved; see Client.SkipToNextDeadline. A session on the
 // wall clock always reports false.
 func (session *Session) SkipToNextDeadline() bool {
-	if session == nil {
+	if session == nil || session.Client == nil {
 		return false
+	}
+	if deadline, open := session.Client.modalDeadline(); open {
+		manual, ok := session.Client.Clock.(interface {
+			Now() time.Time
+			Set(time.Time)
+		})
+		if !ok || deadline.IsZero() || !deadline.After(manual.Now()) {
+			return false
+		}
+		manual.Set(deadline)
+		return true
 	}
 	return session.Client.SkipToNextDeadline()
 }

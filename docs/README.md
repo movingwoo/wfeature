@@ -52,6 +52,7 @@ the page screenshots the root `README.md` shows.
 
 | Record | Contents |
 | --- | --- |
+| [TEST archive QA, 2026-12-04](history/test-corpus-2026-12-04.md) | Launch and first-play results for 16 archives, with repair evidence, offline retry instructions and browser handset comparisons. |
 | [KTF](history/ktf.md), [LGT](history/lgt.md), [SKT](history/skt.md) | Detailed layouts, original investigations, routes, compatibility follow-up, and the dated QA and new-archive records from 2026-09-19 on. |
 | [ARM](history/armcore.md) | Interpreter optimizations, benchmarks, and profile evidence. |
 | [Sessions](history/session.md) | Protocol and retention decisions, previous measurements, and the 2026-09-23 CPU saturation investigation. |

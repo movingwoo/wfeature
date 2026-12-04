@@ -1,9 +1,11 @@
 package ktf
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -23,6 +25,9 @@ type Client struct {
 
 	authentication backend.AuthenticationStatus
 	image          ClientImage
+	importsDialog  bool
+	modalOpen      atomic.Bool
+	modalLifecycle []string
 	revision       compatibility.NativeRevision
 	pickerRevision uint64
 	// mapped is what the image occupies in guest memory, entry is the address
@@ -257,6 +262,9 @@ func (client *Client) ServicePaint(ctx context.Context) (bool, error) {
 	if client.runtime == nil {
 		return false, fmt.Errorf("KTF client initialization has not completed")
 	}
+	if handled, painted, err := client.serviceModalPaint(ctx); handled {
+		return painted, err
+	}
 	if !client.ClientThreadDue() {
 		return false, nil
 	}
@@ -269,13 +277,18 @@ func (client *Client) ServicePaint(ctx context.Context) (bool, error) {
 	if !runtime.repaintQueued() && (client.forcedSlice || client.Now().Before(client.NextRoundPaint)) {
 		return false, nil
 	}
-	defer client.BeginHostService(ctx)()
+	serviceContext := ctx
+	if client.importsDialog || runtime.classes[runtimeDialogComponentClass] != 0 {
+		runtime.modalPaint = &lwcModalPaint{Context: ctx}
+		serviceContext = runtime.modalPaint
+	}
+	defer client.BeginHostService(serviceContext)()
 	previousThread, previousContext := runtime.CurrentThread, runtime.CurrentContext
-	runtime.CurrentThread, runtime.CurrentContext = client.Thread, ctx
+	runtime.CurrentThread, runtime.CurrentContext = client.Thread, serviceContext
 	defer func() {
 		runtime.CurrentThread, runtime.CurrentContext = previousThread, previousContext
 	}()
-	painted, err := runtime.paintTopCard()
+	painted, err := runtime.paintWithDialogs(ctx)
 	// **The next frame is armed whether or not this one drew.** paintTopCard
 	// declines a round while the guest is publishing its own frames, and a
 	// declined round is still a round the Host has to come back from: the rule
@@ -440,6 +453,9 @@ func (client *Client) SendKey(ctx context.Context, eventType, key int32) error {
 		return fmt.Errorf("KTF client initialization has not completed")
 	}
 	runtime := client.runtime
+	if runtime.modalKey(eventType, key) {
+		return nil
+	}
 	if key == inputMethodCarrier {
 		runtime.javaInput.discardUICCarrier = false
 	}
@@ -510,6 +526,9 @@ func (client *Client) SendPointer(ctx context.Context, eventType, x, y int32) er
 		return fmt.Errorf("KTF client initialization has not completed")
 	}
 	runtime := client.runtime
+	if runtime.modalPaint != nil && runtime.modalPaint.dialog != nil {
+		return nil
+	}
 	if runtime.GuestEventLoop {
 		runtime.PostGuestEvent(wipicrt.GuestEvent{Kind: wipicrt.EventKindPointer, Param1: eventType, Param2: x, Param3: y})
 		return nil
@@ -625,6 +644,21 @@ func (client *Client) invokeJletLifecycle(ctx context.Context, name, descriptor 
 		return fmt.Errorf("KTF client initialization has not completed")
 	}
 	runtime := client.runtime
+	if name == jletDestroyApp {
+		runtime.stopModalPaint(ctx)
+		client.modalLifecycle = nil
+	} else if client.modalOpen.Load() {
+		// The root paint owns the client thread until its dialog returns.
+		// Keep visibility notifications behind the work it already posted.
+		queue := client.modalLifecycle
+		if len(queue) == 0 || queue[len(queue)-1] != name {
+			if len(queue) == maxPendingThreads {
+				queue = queue[2:] // The oldest complete visibility cycle.
+			}
+			client.modalLifecycle = append(queue, name)
+		}
+		return nil
+	}
 	if client.workersStopped {
 		// The session is being torn down. Whatever this was going to tell the
 		// application, the application is about to stop existing.
@@ -735,13 +769,14 @@ func LoadClient(image ClientImage, options armcore.CoreOptions) (*Client, error)
 	engine := wipicrt.NewClient(ktfPlatform, core, armcore.NewThread(initial), image.MappedSize())
 	engine.SubscriberNumber = HandsetNumber()
 	client := &Client{
-		Client:   engine,
-		image:    image,
-		revision: compatibility.IdentifyNative("ktf", image.Data),
-		mapped:   mappedSize,
-		entry:    entry,
-		argument: argument,
-		module:   relocatable,
+		Client:        engine,
+		image:         image,
+		importsDialog: bytes.Contains(image.Data, []byte(runtimeDialogComponentClass)),
+		revision:      compatibility.IdentifyNative("ktf", image.Data),
+		mapped:        mappedSize,
+		entry:         entry,
+		argument:      argument,
+		module:        relocatable,
 
 		moduleSegment: segmentBase,
 	}

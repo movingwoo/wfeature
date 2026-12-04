@@ -75,6 +75,32 @@ func TestSKTRootSlotOrder(t *testing.T) {
 	}
 }
 
+func TestSKTCallocReturnsPayloadAfterHandle(t *testing.T) {
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), nil)
+	defer session.Close()
+	runtime := session.Client.runtime
+	ctx := armcore.NewContext()
+	ctx.Registers[0] = 1
+	handle, err := runtime.handleCletCall(armcore.NewThread(ctx), wipicrt.WIPICKernelCalloc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := runtime.ReadWord(handle)
+	if err != nil || data != handle+4 {
+		t.Fatalf("calloc data = %#x, %v, want handle %#x + 4", data, err, handle)
+	}
+	if got := wipicrttest.ReadBytes(t, runtime.Client, data, 1)[0]; got != 0 {
+		t.Fatalf("calloc payload = %#x, want zero", got)
+	}
+	ctx.Registers[0] = data - 4
+	if _, err := runtime.handleCletCall(armcore.NewThread(ctx), wipicrt.WIPICKernelFree); err != nil {
+		t.Fatal(err)
+	}
+	if _, live := runtime.WIPICAllocations[handle]; live {
+		t.Error("free did not release the payload's handle")
+	}
+}
+
 func TestSKTExtendedGraphicsThroughGuestTable(t *testing.T) {
 	store, _ := backend.NewMemorySaveStore(nil)
 	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)

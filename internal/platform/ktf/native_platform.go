@@ -326,6 +326,7 @@ func (platform *NativePlatform) Install() error {
 	client.Serve(NativeEntryObject, nativeObjectSchedule, platform.schedule)
 	client.Serve(NativeEntryObject, nativeObjectPostEvent, platform.postEvent)
 	client.Serve(NativeEntryObject, nativeObjectCancelTimer, platform.cancelTimer)
+	client.Serve(NativeEntryObject, nativeObjectLoadResourceString, platform.loadResourceString)
 	client.Serve(NativeEntryObject, nativeObjectLoadResource, platform.loadResource)
 	client.Serve(NativeEntryObject, nativeObjectFreeResource, platform.freeResource)
 

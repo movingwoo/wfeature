@@ -625,6 +625,7 @@ func runtimeComponentShown(shown bool) runtimeJavaImplementation {
 		if err != nil {
 			return jvm.VoidValue(), err
 		}
+		previousForm, _ := runtime.textButtonForm()
 		value := int32(0)
 		if shown {
 			value = 1
@@ -637,7 +638,11 @@ func runtimeComponentShown(shown bool) runtimeJavaImplementation {
 			delete(runtime.runtimeObjects, runtimeLWCShownShellObject)
 		}
 		runtime.recordShellHistory(receiver, shown)
-		if form, ok := runtime.textButtonForm(); shown && ok && form.shell == receiver {
+		form, ok := runtime.textButtonForm()
+		if previousForm.shell != form.shell {
+			runtime.client.DisplayUpdates++
+		}
+		if shown && ok && form.shell == receiver {
 			focus := form.controls[form.focusIndex(runtime)]
 			if runtime.runtimeObjects["lwc:focus"] != focus {
 				return runtimeComponentSetFocus(runtime, runtime.client.vm, []jvm.Value{jvm.ReferenceValue(focus)})

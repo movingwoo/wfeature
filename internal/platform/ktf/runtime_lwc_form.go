@@ -12,11 +12,11 @@ import (
 	"github.com/movingwoo/wfeature/internal/jvm"
 )
 
-// The stock vertical form and the toolkit's explicitly positioned form both
-// move focus through their controls and submit through the guest's button.
+// Stock forms and the toolkit's explicitly positioned form traverse their
+// controls in declaration order and submit through the focused guest button.
 type lwcTextForm struct {
-	shell, form, label, button *jvm.Object
-	controls                   []*jvm.Object
+	shell, form, label, button, buttonRow *jvm.Object
+	controls                              []*jvm.Object
 }
 
 func (rt *initializationRuntime) textButtonForm() (lwcTextForm, bool) {
@@ -40,11 +40,22 @@ func (rt *initializationRuntime) textButtonForm() (lwcTextForm, bool) {
 	if len(kids) < 2 || len(kids) > 16 {
 		return lwcTextForm{}, false
 	}
-	button := kids[len(kids)-1]
-	if button == nil || button.ClassName != runtimeButtonComponentClass {
-		return lwcTextForm{}, false
+	if shell.ClassName == runtimeShellComponentClass && form.ClassName == runtimeFormComponentClass && componentNumber(form, "vertical:Z", 1) != 0 &&
+		len(kids) == 2 && kids[0] != nil && kids[0].ClassName == runtimeLabelComponentClass &&
+		kids[1] != nil && kids[1].ClassName == runtimeFormComponentClass && componentNumber(kids[1], "vertical:Z", 1) == 0 {
+		buttons := runtimeComponentChildren(kids[1])
+		if len(buttons) == 0 || len(buttons) > 16 {
+			return lwcTextForm{}, false
+		}
+		for _, button := range buttons {
+			if !listenedFormButton(button) {
+				return lwcTextForm{}, false
+			}
+		}
+		return lwcTextForm{shell: shell, form: form, label: kids[0], buttonRow: kids[1], controls: buttons}, true
 	}
-	if listener, _ := button.Fields[componentActionListenerField].Reference(); listener == nil {
+	button := kids[len(kids)-1]
+	if !listenedFormButton(button) {
 		return lwcTextForm{}, false
 	}
 	result := lwcTextForm{shell: shell, form: form, button: button, controls: kids}
@@ -76,13 +87,21 @@ func (rt *initializationRuntime) textButtonForm() (lwcTextForm, bool) {
 	return result, true
 }
 
+func listenedFormButton(button *jvm.Object) bool {
+	if button == nil || button.ClassName != runtimeButtonComponentClass {
+		return false
+	}
+	listener, _ := button.Fields[componentActionListenerField].Reference()
+	return listener != nil
+}
+
 func (form lwcTextForm) focusIndex(rt *initializationRuntime) int {
 	return max(0, slices.Index(form.controls, rt.runtimeObjects["lwc:focus"]))
 }
 
 func (form lwcTextForm) textField(rt *initializationRuntime) *jvm.Object {
 	focused := form.controls[form.focusIndex(rt)]
-	if focused == form.button || focused.ClassName == runtimeChoiceTextClass {
+	if focused.ClassName == runtimeButtonComponentClass || focused.ClassName == runtimeChoiceTextClass {
 		return nil
 	}
 	return focused
@@ -111,24 +130,35 @@ func (rt *initializationRuntime) dispatchTextFormKey(event, key int32) (bool, er
 	}
 	index := form.focusIndex(rt)
 	focused := form.controls[index]
+	if form.buttonRow != nil {
+		switch key {
+		case KeyLeft:
+			key = KeyUp
+		case KeyRight:
+			key = KeyDown
+		}
+	}
 	switch key {
 	case KeyUp, KeyDown:
 		next := max(0, index-1)
 		if key == KeyDown {
 			next = min(len(form.controls)-1, index+1)
 		}
+		if index != next {
+			rt.client.DisplayUpdates++
+		}
 		_, err := runtimeComponentSetFocus(rt, rt.client.vm, []jvm.Value{jvm.ReferenceValue(form.controls[next])})
 		return true, err
 	case KeyFire:
-		if focused != form.button {
+		if focused.ClassName != runtimeButtonComponentClass {
 			return true, nil
 		}
-		listener, _ := form.button.Fields[componentActionListenerField].Reference()
-		data, ok := form.button.Fields[componentActionDataField]
+		listener, _ := focused.Fields[componentActionListenerField].Reference()
+		data, ok := focused.Fields[componentActionDataField]
 		if !ok {
 			data = jvm.ReferenceValue(nil)
 		}
-		_, err := rt.client.vm.InvokeVirtual(listener, "action", "(Lorg/kwis/msp/lwc/Component;Ljava/lang/Object;)V", jvm.ReferenceValue(form.button), data)
+		_, err := rt.client.vm.InvokeVirtual(listener, "action", "(Lorg/kwis/msp/lwc/Component;Ljava/lang/Object;)V", jvm.ReferenceValue(focused), data)
 		return true, err
 	case KeyLeft, KeyRight:
 		if focused.ClassName == runtimeChoiceTextClass {
@@ -207,35 +237,40 @@ func (rt *initializationRuntime) displayTextForm(form lwcTextForm, rgba []byte, 
 		return frame.Pix
 	}
 	y := inner.Min.Y
-	gap := int(max(componentNumber(form.form, "gab:I", 0), 0))
+	gap := int(min(max(componentNumber(form.form, "gab:I", 0), 0), int32(inner.Dy())))
 	focused := form.controls[form.focusIndex(rt)]
-	field := form.controls[0]
-	for _, line := range []struct {
-		widget *jvm.Object
-		text   string
-	}{
-		{form.shell, widgetString(form.shell, componentTitleTextField)},
-		{form.label, widgetString(form.label, "m_str:Ljava/lang/String;")},
-		{field, runtimeComponentText(field)},
-		{form.button, runtimeComponentText(form.button)},
-	} {
-		if y >= inner.Max.Y {
-			break
+	drawLine := func(widget *jvm.Object, text string, area image.Rectangle, password bool) int {
+		if area.Empty() || y >= area.Max.Y {
+			return y
 		}
-		if line.text == "" && line.widget != field {
-			continue
-		}
-		lineInk, explicit := componentColour(line.widget, "fg:I")
+		lineInk, explicit := componentColour(widget, "fg:I")
 		if !explicit {
 			lineInk = ink
 		}
-		password := line.widget == field && componentNumber(field, componentConstraintField, 0) == textConstraintPassword
-		y = rt.drawShellText(frame, inner, image.Pt(inner.Min.X, y), int32(inner.Dx()), lineInk, line.text, true, password)
-		if line.widget == focused {
-			underline := image.Rect(inner.Min.X, y, inner.Max.X, y+1).Intersect(inner)
+		bottom := rt.drawShellText(frame, area, image.Pt(area.Min.X, y), int32(area.Dx()), lineInk, text, true, password)
+		if widget == focused {
+			underline := image.Rect(area.Min.X, bottom, area.Max.X, bottom+1).Intersect(area)
 			draw.Draw(frame, underline, image.NewUniform(lineInk), image.Point{}, draw.Src)
 		}
-		y += 2 + min(gap, inner.Dy())
+		return bottom + 2 + gap
+	}
+	if title := widgetString(form.shell, componentTitleTextField); title != "" {
+		y = drawLine(form.shell, title, inner, false)
+	}
+	if label := widgetString(form.label, "m_str:Ljava/lang/String;"); label != "" {
+		y = drawLine(form.label, label, inner, false)
+	}
+	if form.buttonRow != nil {
+		for i, button := range form.controls {
+			cell := inner
+			cell.Min.X = inner.Min.X + i*inner.Dx()/len(form.controls)
+			cell.Max.X = inner.Min.X + (i+1)*inner.Dx()/len(form.controls)
+			drawLine(button, runtimeComponentText(button), cell, false)
+		}
+	} else {
+		field := form.controls[0]
+		y = drawLine(field, runtimeComponentText(field), inner, componentNumber(field, componentConstraintField, 0) == textConstraintPassword)
+		drawLine(form.button, runtimeComponentText(form.button), inner, false)
 	}
 	return frame.Pix
 }

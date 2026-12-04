@@ -14,6 +14,33 @@ import (
 // it recognizes, which stays local: each reads an absolute archive path from
 // its own environment variable.
 
+func TestLocalCompactHandsets(t *testing.T) {
+	paths := testlocal.Value(t, "WFEATURE_SKT_COMPACT_ARCHIVES", "the local compact handset archives")
+	for _, path := range strings.Split(paths, string(os.PathListSeparator)) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := Open(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive.Descriptor.Name = "Renamed"
+		if w, h, ok := PackagedScreen(archive); !ok || w != 128 || h != 160 {
+			t.Fatalf("packaged screen = %dx%d, %t", w, h, ok)
+		}
+		for name, original := range archive.Entries {
+			if strings.HasSuffix(name, ".class") {
+				archive.Entries[name] = append(bytes.Clone(original), 0)
+				break
+			}
+		}
+		if _, _, ok := PackagedScreen(archive); ok {
+			t.Fatal("changed class set retained the compact handset")
+		}
+	}
+}
+
 // The real archive stays local. This also proves that changing any class
 // disables the exception without relying on a title or container filename.
 func TestLocalClipCompatibilityArchive(t *testing.T) {

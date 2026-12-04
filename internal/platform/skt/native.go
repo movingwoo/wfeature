@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/movingwoo/wfeature/internal/platform/detect"
 )
 
 // A native SKT package is the directory a handset installed a WIPI-C title
 // into, copied out whole: the executable `<id>.daf`, the descriptor
-// `<id>.mod`, the icons `<id>.wmr`, and whatever files the title keeps beside
+// `<id>.mod` or `<id>.mob`, the icons `<id>.wmr`, and whatever files the title keeps beside
 // them — its data and the saves it had written. The ten-digit id is the
 // title's program number, and it names both the files and, usually, the
 // directory around them.
@@ -38,50 +40,15 @@ type NativeArchive struct {
 	Files map[string][]byte
 }
 
-// IsNativeArchive reports whether data is a native package. It reads the
-// central directory and nothing else, for the reason the KTF loader's
-// equivalent does: a Host asks it on the way to every other question.
+// IsNativeArchive reports whether the package contains a native executable
+// and a matching install descriptor.
 func IsNativeArchive(data []byte) bool {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return false
 	}
-	names := make([]string, 0, len(reader.File))
-	for _, file := range reader.File {
-		names = append(names, file.Name)
-	}
-	_, ok := nativeExecutableName(names)
-	return ok
-}
-
-// nativeExecutableName finds the one executable whose descriptor sits beside
-// it under the same name. The pair is what marks the package: a `.daf` alone
-// could be anything, and a `.mod` alone is the Java package's descriptor too.
-func nativeExecutableName(names []string) (string, bool) {
-	found := ""
-	descriptors := make(map[string]bool)
-	for _, name := range names {
-		clean := path.Clean(strings.ReplaceAll(name, "\\", "/"))
-		if strings.EqualFold(path.Ext(clean), nativeDescriptorExtension) {
-			descriptors[strings.ToLower(strings.TrimSuffix(clean, path.Ext(clean)))] = true
-		}
-	}
-	for _, name := range names {
-		clean := path.Clean(strings.ReplaceAll(name, "\\", "/"))
-		if !strings.EqualFold(path.Ext(clean), nativeExecutableExtension) {
-			continue
-		}
-		if found != "" {
-			// Two executables are two titles, and choosing one would be a
-			// guess about which the person meant.
-			return "", false
-		}
-		if !descriptors[strings.ToLower(strings.TrimSuffix(clean, path.Ext(clean)))] {
-			return "", false
-		}
-		found = name
-	}
-	return found, found != ""
+	executable, _ := detect.SKTNativePackage(reader)
+	return executable != nil
 }
 
 // OpenNative reads a native package. It is bounded the way the Java package
@@ -95,20 +62,16 @@ func openNativeWithin(data []byte, limits archiveLimits) (*NativeArchive, error)
 	if err != nil {
 		return nil, fmt.Errorf("open SKT native package: %w", err)
 	}
-	names := make([]string, 0, len(reader.File))
-	for _, file := range reader.File {
-		names = append(names, file.Name)
+	payload, descriptor := detect.SKTNativePackage(reader)
+	if payload == nil {
+		return nil, fmt.Errorf("open SKT native package: no single .daf beside a matching .mod or .mob descriptor")
 	}
-	executableName, ok := nativeExecutableName(names)
-	if !ok {
-		return nil, fmt.Errorf("open SKT native package: no single %s beside a %s of the same name", nativeExecutableExtension, nativeDescriptorExtension)
-	}
-	clean := path.Clean(strings.ReplaceAll(executableName, "\\", "/"))
+	clean := path.Clean(strings.ReplaceAll(payload.Name, "\\", "/"))
 	id := strings.TrimSuffix(path.Base(clean), path.Ext(clean))
 	if !validNativeID(id) {
 		return nil, fmt.Errorf("open SKT native package: executable name %q is not a program number", path.Base(clean))
 	}
-	image, err := readArchiveEntry(reader, executableName, spent)
+	image, err := readArchiveEntry(reader, payload.Name, spent)
 	if err != nil {
 		return nil, fmt.Errorf("open SKT native package: %w", err)
 	}
@@ -116,7 +79,7 @@ func openNativeWithin(data []byte, limits archiveLimits) (*NativeArchive, error)
 	if err != nil {
 		return nil, fmt.Errorf("open SKT native package %s: %w", path.Base(clean), err)
 	}
-	files, err := nativeFiles(reader, spent, executableName)
+	files, err := nativeFiles(reader, spent, payload, descriptor)
 	if err != nil {
 		return nil, fmt.Errorf("open SKT native package: %w", err)
 	}
@@ -142,11 +105,11 @@ func validNativeID(id string) bool {
 // either way a file is filed by its path below the executable's directory,
 // which is the name the title opens it by. A file outside that directory is
 // not the title's and is left out.
-func nativeFiles(reader *zip.Reader, spent *budget, executableName string) (map[string][]byte, error) {
-	home := path.Dir(path.Clean(strings.ReplaceAll(executableName, "\\", "/")))
+func nativeFiles(reader *zip.Reader, spent *budget, executable, descriptor *zip.File) (map[string][]byte, error) {
+	home := path.Dir(path.Clean(strings.ReplaceAll(executable.Name, "\\", "/")))
 	files := make(map[string][]byte)
 	for _, file := range reader.File {
-		if file.FileInfo().IsDir() || file.Name == executableName {
+		if file.FileInfo().IsDir() || file == executable || file == descriptor {
 			continue
 		}
 		name, err := safeEntryName(file.Name)

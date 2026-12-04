@@ -8,8 +8,24 @@ import (
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt/wipicrttest"
 )
+
+func TestCardViewportKeepsReservedRowsOutsideDrawing(t *testing.T) {
+	for _, tc := range []struct{ lcd, drawable uint32 }{
+		{160, 146}, {220, 204}, {320, 296}, {188, 188}, {204, 204}, {400, 400},
+	} {
+		lcd := wipicrt.WIPICFramebuffer{Width: 176, Height: tc.lcd, Bpl: 352}
+		view := lcd
+		view.Height = cardViewportHeight(lcd.Height)
+		state := runtimeGraphicsState{target: view, clipWidth: 176, clipHeight: int32(tc.lcd)}
+		_, _, w, h, ok := state.clip(0, 0, 176, int32(tc.lcd))
+		if !ok || w != 176 || h != int32(tc.drawable) {
+			t.Errorf("LCD height %d: clipped drawing area = %dx%d, %t", tc.lcd, w, h, ok)
+		}
+	}
+}
 
 func gfxGraphics(t *testing.T, rt *initializationRuntime, width, height int32) (*runtimeGraphicsState, jvm.Value) {
 	t.Helper()

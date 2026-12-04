@@ -18,16 +18,15 @@ implementation started from.
 ## The package
 
 A native package is a handset's installed application directory, copied whole:
-one directory named by the title's ten-digit program number, holding
-`<id>.daf` (the executable), `<id>.mod` (the descriptor), `<id>.wmr` (the icons
-as BMP records), and the title's own data and save files. Detection claims it
-when exactly one `.daf` sits beside a `.mod` of the same name; the pair is the
-marker, because a `.daf` alone could be anything and a `.mod` alone is the Java
-package's descriptor too. The test runs after every named marker and the class
-scan, so an archive another shape already claimed keeps its answer
-(`internal/platform/detect`). The descriptor names no title, screen or main
-class, so the executable is what is read. The identity for the save directory
-is the program number.
+one directory named by the title's program number, holding `<id>.daf` (the
+executable), `<id>.mod` or `<id>.mob` (the install descriptor), `<id>.wmr`
+(the icons), and the title's own data and saves. Detection and loading share
+the same rule. A single DAF and its descriptor must have the same path stem.
+A MOB export also needs three length-prefixed fields after its 24-byte header.
+They contain `CONTENT`, the matching decimal program number, and
+`application/x-wipi-app`, in that order. Only the selected MOB is installation
+metadata. Other MOB assets remain available to the game. The program number
+owns the saves. [Export evidence](history/test-corpus-2026-12-04.md#runtime-repairs)
 
 Every zip is bounded the way the Java container is: the input, the entry count,
 each entry and the total read (`skt.OpenNative`). The title's files are filed by
@@ -115,10 +114,11 @@ The indirect handle is where the platform's data model differs from KTF's. A
 memory identifier's data pointer (`MC_GETDPTR`) and a framebuffer's pixel
 pointer are the identifier's first word on SKT, where they are eight bytes past
 it on KTF; one SKT title copies a resource out of `*id` and reads a
-framebuffer's fields at `**id`. The engine reads the layout from the platform's
-`Platform.HandleFirstWord` and `Platform.HandleData`, so the payload data starts
-twelve bytes in on both and only the first word differs
-(`internal/platform/skt/clet/engine.go`).
+framebuffer's fields at `**id`. A Clet's allocation wrapper checks that
+`*id == id + 4` in bytes and subtracts four from the payload address to free
+it. New SKT allocations have a four-byte header. Restored allocations retain
+the data pointer recorded in guest memory. KTF allocations use a twelve-byte
+header.
 
 A context's pixel operation is the other difference: an SKT Clet's operations
 take the pixel already on the surface first and the one being drawn second,

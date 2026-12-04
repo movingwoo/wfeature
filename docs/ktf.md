@@ -217,11 +217,14 @@ and the WIPI-C input-method editor; when none of them names a field, the same
 routes are asked again under relaxed rules, so a field on screen is offered
 even when the title gives no exact evidence for it. Every route refuses text
 outside KSC5601.
-The guest owns acceptance and persistence. `doModal` (LWC `DialogComponent`,
-KFC `GForm`) returns at once without presenting anything: a dialog answers OK,
-or timeout when it has no buttons, and the call is counted in diagnostics, so
-a field reached only through `doModal` gets no Host text input. See
-[native text input](native-text-input.md) for target ownership and validation.
+The guest owns acceptance and persistence. A label-based LWC dialog opened by
+the main card's paint callback presents its title, message and buttons. The
+callback resumes with the player's selection or the dialog's timeout. A quick
+save requested while the paint is suspended reports busy. Horizontal form rows
+of listened buttons support directional focus and FIRE. Text-entry modals and
+KFC `GForm.doModal` still use the immediate return path. [Dialog and retry
+evidence](history/test-corpus-2026-12-04.md#runtime-repairs) · [Text input and
+target ownership](native-text-input.md)
 
 ## Graphics and sound
 

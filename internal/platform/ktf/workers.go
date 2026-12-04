@@ -267,6 +267,9 @@ func (client *Client) StopThreads() {
 	}
 	client.Run.Lock()
 	defer client.Run.Unlock()
+	if client.runtime != nil {
+		client.runtime.stopModalPaint(context.Background())
+	}
 	if client.workersStopped {
 		return
 	}

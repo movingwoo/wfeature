@@ -444,16 +444,7 @@ func (platform *NativePlatform) widen(thread *armcore.Thread) (uint32, error) {
 		}
 	}
 	room := min(int(size), nativeMaxString*2) &^ 1
-	wide := make([]byte, 0, min(room, 2*len(text)+2))
-	for index := 0; index < len(text) && len(wide)+2 <= room; index++ {
-		character := text[index]
-		if character < 0x80 || index+1 == len(text) {
-			wide = append(wide, character, 0)
-			continue
-		}
-		index++
-		wide = append(wide, character, text[index])
-	}
+	wide := nativeWideCharacters(text, room)
 	if len(wide)+2 <= room {
 		wide = append(wide, 0, 0)
 	}
@@ -461,6 +452,25 @@ func (platform *NativePlatform) widen(thread *armcore.Thread) (uint32, error) {
 		return 0, fmt.Errorf("write %d bytes of wide text at %#x: %w", len(wide), destination, err)
 	}
 	return 0, nil
+}
+
+// nativeWideCharacters packs each Korean byte pair or single ASCII character
+// into one handset AECHAR. The caller owns the space for its terminator.
+func nativeWideCharacters(text []byte, room int) []byte {
+	wide := make([]byte, 0, min(room, 2*len(text)+2))
+	for index := 0; index < len(text) && len(wide)+2 <= room; index++ {
+		character := text[index]
+		if character == 0 {
+			break
+		}
+		if character < 0x80 || index+1 == len(text) {
+			wide = append(wide, character, 0)
+			continue
+		}
+		index++
+		wide = append(wide, character, text[index])
+	}
+	return wide
 }
 
 // format renders into a caller-supplied buffer. The variadic arguments follow
