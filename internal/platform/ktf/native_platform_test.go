@@ -112,7 +112,7 @@ func TestNativeLibrarySlots(t *testing.T) {
 	if got := string(nativeRead(t, platform, destination, 4)); got != "abcz" {
 		t.Errorf("copy wrote %q, want %q", got, "abcz")
 	}
-	if got := nativeCall(t, platform.stringCopy, destination, source); got != destination {
+	if got := nativeCall(t, platform.stringCopy(1), destination, source); got != destination {
 		t.Errorf("string copy returned %#x, want %#x", got, destination)
 	}
 	if got := nativeCall(t, platform.stringSize, destination); got != 6 {
@@ -128,6 +128,56 @@ func TestNativeLibrarySlots(t *testing.T) {
 	rendered := string(nativeRead(t, platform, destination, int(written)))
 	if rendered != "n=7 s=abcdef" {
 		t.Errorf("format wrote %q, want %q", rendered, "n=7 s=abcdef")
+	}
+}
+
+// A menu reuses the resource dialog's buffer. WSTRCPY must replace its old
+// contents with the source halfwords and stop at the first zero halfword.
+func TestNativeLibraryCopiesWideStrings(t *testing.T) {
+	platform := newLaterNativePlatform(t)
+	copyWide := servedSlot(t, platform, NativePlatformTable, 0x24)
+	before := bytes.Repeat([]byte{0xee}, 12)
+	for _, item := range []struct {
+		name   string
+		source []byte
+		length int
+	}{
+		{"mixed halfwords", []byte{'A', 0, 0, 1, 0xb0, 0xa1, 0, 0, 'X', 0}, 8},
+		{"empty", []byte{0, 0, 'X', 0}, 2},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			destination := nativeTextAt(t, platform, before)
+			source := nativeTextAt(t, platform, item.source)
+			if got := nativeCall(t, copyWide, destination, source); got != destination {
+				t.Fatalf("WSTRCPY returned %#x, want %#x", got, destination)
+			}
+			want := bytes.Clone(before)
+			copy(want, item.source[:item.length])
+			if got := nativeRead(t, platform, destination, len(want)); !bytes.Equal(got, want) {
+				t.Errorf("WSTRCPY wrote %x, want %x", got, want)
+			}
+		})
+	}
+}
+
+func TestNativeLibraryWideCopyRefusesUnterminatedSource(t *testing.T) {
+	platform := newLaterNativePlatform(t)
+	copyWide := servedSlot(t, platform, NativePlatformTable, 0x24)
+	source := nativeTextAt(t, platform, bytes.Repeat([]byte{'A', 0}, nativeMaxString))
+	before := []byte{'B', 0, 0, 0}
+	destination := nativeTextAt(t, platform, before)
+	thread := armcore.NewThread(armcore.NewContext())
+	if err := thread.SetRegister(0, destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := thread.SetRegister(1, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyWide(thread); err == nil {
+		t.Fatal("WSTRCPY accepted a source without a terminator in range")
+	}
+	if got := nativeRead(t, platform, destination, len(before)); !bytes.Equal(got, before) {
+		t.Errorf("failed WSTRCPY changed the destination to %x", got)
 	}
 }
 
@@ -1829,6 +1879,7 @@ func TestNativeEarlierModuleKeepsItsHelperAnswers(t *testing.T) {
 		{nativeSlotSeconds, nil},
 		{nativeSlotDate, []uint32{0, out}},
 		{nativeSlotMemoryOrder, []uint32{first, second, 2}},
+		{0x24, []uint32{out, first}},
 		{nativeSlotWiden, []uint32{first, 2, out, 32}},
 	} {
 		if got := nativeCall(t, servedSlot(t, platform, NativePlatformTable, slot.offset), slot.arguments...); got != 0 {

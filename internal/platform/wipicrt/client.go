@@ -159,10 +159,27 @@ func (client *Client) ServiceTimersLocked(ctx context.Context, limit int) (int, 
 	if err != nil {
 		return 0, err
 	}
+	return client.servicePendingTimers(ctx, limit, netServiced, false)
+}
+
+// ServiceTimerTasks starts due tasks on their own workers while a modal
+// paint owns the client thread.
+func (client *Client) ServiceTimerTasks(ctx context.Context, limit int) (int, error) {
+	if client == nil || client.core == nil || client.Thread == nil {
+		return 0, fmt.Errorf("%s client is not initialized", client.platformName())
+	}
+	client.Run.Lock()
+	defer client.Run.Unlock()
+	if client.Runtime == nil {
+		return 0, fmt.Errorf("%s client initialization has not completed", client.platformName())
+	}
+	return client.servicePendingTimers(ctx, limit, 0, true)
+}
+
+func (client *Client) servicePendingTimers(ctx context.Context, limit, serviced int, tasksOnly bool) (int, error) {
 	pending := client.Runtime.PendingTimers
 	client.Runtime.PendingTimers = nil
 	now := client.Now()
-	serviced := netServiced
 	for index, timer := range pending {
 		if serviced >= limit {
 			// Preserve the rest for the next service round.
@@ -172,7 +189,7 @@ func (client *Client) ServiceTimersLocked(ctx context.Context, limit int) (int, 
 		if timer.Callback == 0 && timer.Task == nil {
 			continue
 		}
-		if now.Before(timer.Due) {
+		if now.Before(timer.Due) || tasksOnly && timer.Task == nil {
 			client.Runtime.PendingTimers = append(client.Runtime.PendingTimers, timer)
 			continue
 		}
@@ -186,9 +203,11 @@ func (client *Client) ServiceTimersLocked(ctx context.Context, limit int) (int, 
 				continue
 			}
 			if client.Hooks.StartTimerTask == nil {
+				client.Runtime.requeueTimers(pending[index:])
 				return serviced, fmt.Errorf("%s has no runner for a timer task", client.platformName())
 			}
 			if err := client.Hooks.StartTimerTask(timer); err != nil {
+				client.Runtime.requeueTimers(pending[index:])
 				return serviced, err
 			}
 			if timer.Period > 0 {

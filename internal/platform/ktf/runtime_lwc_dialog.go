@@ -8,6 +8,8 @@ import (
 	"image/color"
 	"image/draw"
 	"iter"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -24,6 +26,7 @@ type lwcModalPaint struct {
 	stop             func()
 	show             func(*jvm.Object) bool
 	dialog           *jvm.Object
+	cardReleases     []int32
 	selected, action int32
 	deadline         time.Time
 	painted          bool
@@ -58,7 +61,21 @@ func (rt *initializationRuntime) advanceModalPaint(m *lwcModalPaint, ctx context
 		rt.client.DisplayUpdates++
 	}
 	m.stop()
+	// Releases for presses made on the card waited for this paint to
+	// unwind. Deliver them before the Host can send another press.
+	if err := rt.client.releaseCardKeys(ctx, m.cardReleases); err != nil {
+		return m.painted, errors.Join(m.err, err)
+	}
 	return m.painted, m.err
+}
+
+func (client *Client) releaseCardKeys(ctx context.Context, keys []int32) error {
+	for _, key := range keys {
+		if err := client.deliverKey(ctx, KeyReleased, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (rt *initializationRuntime) waitForLabelDialog(dialog *jvm.Object) (jvm.Value, bool, error) {
@@ -108,7 +125,7 @@ func (client *Client) serviceModalPaint(ctx context.Context) (handled, painted b
 	return true, painted, err
 }
 
-func (rt *initializationRuntime) stopModalPaint(ctx context.Context) {
+func (rt *initializationRuntime) stopModalPaint(ctx context.Context) []int32 {
 	if m := rt.modalPaint; m != nil && m.dialog != nil {
 		m.Context = ctx
 		thread, previousContext := rt.CurrentThread, rt.CurrentContext
@@ -116,28 +133,49 @@ func (rt *initializationRuntime) stopModalPaint(ctx context.Context) {
 		rt.CurrentThread, rt.CurrentContext = thread, previousContext
 		rt.modalPaint = nil
 		rt.client.modalOpen.Store(false)
+		return m.cardReleases
 	}
+	return nil
 }
+
+// Dialog-owned presses can outlive the paint that accepted them. The named
+// toolkit root carries those holds through the existing JVM heap checkpoint.
+const dialogKeyRoot = "lwc:dialogKeys"
+const maxDialogKeys = 64 // Maximum simultaneous Host key holds.
 
 func (rt *initializationRuntime) modalKey(event, key int32) bool {
 	m := rt.modalPaint
-	if event != KeyPressed {
-		held := rt.dialogKeys[key]
-		if event == KeyReleased {
-			delete(rt.dialogKeys, key)
-		}
-		return held || m != nil && m.dialog != nil
-	}
-	delete(rt.dialogKeys, key)
-	if m == nil || m.dialog == nil {
+	open := m != nil && m.dialog != nil
+	keys := rt.runtimeObjects[dialogKeyRoot]
+	if !open && keys == nil {
 		return false
 	}
-	// The press that submits can close the dialog before its release.
-	if rt.dialogKeys == nil {
-		rt.dialogKeys = make(map[int32]bool)
+	field := strconv.FormatInt(int64(key), 10)
+	owned := false
+	if keys != nil {
+		_, owned = keys.Fields[field]
+		if event == KeyReleased || event == KeyPressed && !open {
+			delete(keys.Fields, field)
+			if len(keys.Fields) == 0 {
+				delete(rt.runtimeObjects, dialogKeyRoot)
+			}
+		}
 	}
-	if len(rt.dialogKeys) < 16 {
-		rt.dialogKeys[key] = true
+	if !open {
+		return owned && event != KeyPressed
+	}
+	if event != KeyPressed {
+		if event == KeyReleased && !owned && len(m.cardReleases) < maxDialogKeys && !slices.Contains(m.cardReleases, key) {
+			m.cardReleases = append(m.cardReleases, key)
+		}
+		return true
+	}
+	if keys == nil {
+		keys = &jvm.Object{ClassName: jvm.ObjectClass, Fields: make(map[string]jvm.Value)}
+		rt.runtimeObjects[dialogKeyRoot] = keys
+	}
+	if len(keys.Fields) < maxDialogKeys {
+		keys.Fields[field] = jvm.IntValue(1)
 	}
 	kind := componentNumber(m.dialog, runtimeDialogTypeField, runtimeDialogTypeNone)
 	if kind == runtimeDialogTypeNone || m.action != -2 {
@@ -166,22 +204,45 @@ func (rt *initializationRuntime) modalKey(event, key int32) bool {
 	return true
 }
 
-// An infinite dialog wakes on input. Real-time hosts can check the input at
-// their normal frame interval, and a manual host must never skip past it.
-func (client *Client) modalDeadline() (deadline time.Time, open bool) {
+// A parked paint can resume on input or timeout. Private workers retain their
+// own deadlines. A manual clock can skip a yielding worker to the next wake.
+func (client *Client) modalDeadline(futureOnly bool) (deadline time.Time, open bool) {
 	if !client.modalOpen.Load() {
 		return time.Time{}, false
 	}
 	client.Run.Lock()
 	defer client.Run.Unlock()
-	if rt := client.runtime; rt != nil && rt.modalPaint != nil && rt.modalPaint.dialog != nil {
-		m := rt.modalPaint
-		if m.action != -2 {
-			return client.Now(), true
-		}
-		return m.deadline, true
+	rt := client.runtime
+	if rt == nil || rt.modalPaint == nil || rt.modalPaint.dialog == nil {
+		return time.Time{}, false
 	}
-	return time.Time{}, false
+	m := rt.modalPaint
+	now := client.Now()
+	if m.action != -2 || len(rt.pendingThreads) != 0 {
+		return now, true
+	}
+	consider := func(at time.Time) {
+		if at.Before(now) {
+			at = now
+		}
+		if deadline.IsZero() || at.Before(deadline) {
+			deadline = at
+		}
+	}
+	if !m.deadline.IsZero() {
+		consider(m.deadline)
+	}
+	for _, worker := range client.workers {
+		if !futureOnly || !worker.started || worker.wakeAt.After(now) {
+			consider(worker.wakeAt)
+		}
+	}
+	for _, timer := range rt.PendingTimers {
+		if timer.Task != nil && !client.timerTaskRunning(timer) {
+			consider(timer.Due)
+		}
+	}
+	return deadline, true
 }
 
 var dialogButtons = [...]struct {

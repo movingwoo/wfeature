@@ -221,7 +221,6 @@ type initializationRuntime struct {
 	cInputCardOwner *jvm.Object
 	uicText         uicTextPaint
 	modalPaint      *lwcModalPaint
-	dialogKeys      map[int32]bool
 	// collecting guards the collector against being entered from inside itself.
 	// It releases guest memory, and a release is not an allocation, so this only
 	// ever fires if a future edit makes one. See collect.go.

@@ -1138,6 +1138,9 @@ func (runtime *Runtime) AllocateWIPIC(size uint32) (uint32, error) {
 	}
 	platform := runtime.Client.Platform
 	total := uint64(size) + uint64(platform.AllocationHeaderSize())
+	// Earlier checkpoint readers require a live block larger than the old
+	// twelve-byte header. Pad small blocks without moving the guest payload.
+	total = max(total, uint64(WIPICAllocationOverhead)+1)
 	address, err := runtime.Allocate(total)
 	if err != nil {
 		return 0, err

@@ -111,6 +111,7 @@ answers ActiveApplet with the title's own ClassID, and its `+0x30` is
 CancelTimer, which earlier builds ran as a request to be called once more. The
 image factory is SetupNativeImage: beside a later module's image it fills the
 image's description and sets the flag saying the image is a block of its own.
+Later modules use helper slot `0x24` (WSTRCPY) to copy a terminated AECHAR string and receive the destination pointer.
 The 2005 module, which is not in the local corpus, keeps the answers it has
 always run with from those helpers and that factory
 ([history](history/ktf.md#ktf-new-archives-2026-10-21-helper-table)).
@@ -220,8 +221,11 @@ outside KSC5601.
 The guest owns acceptance and persistence. A label-based LWC dialog opened by
 the main card's paint callback presents its title, message and buttons. The
 callback resumes with the player's selection or the dialog's timeout. A quick
-save requested while the paint is suspended reports busy. Horizontal form rows
-of listened buttons support directional focus and FIRE. Text-entry modals and
+save requested while the paint is suspended reports busy. Independent Java
+threads and TimerTasks can still run. Key releases return to the screen that
+received the press. If the Host closes a parked session, queued Jlet visibility
+callbacks run before unconditional destruction so `pauseApp` can persist progress.
+Horizontal form rows of listened buttons support directional focus and FIRE. Text-entry modals and
 KFC `GForm.doModal` still use the immediate return path. [Dialog and retry
 evidence](history/test-corpus-2026-12-04.md#runtime-repairs) · [Text input and
 target ownership](native-text-input.md)
@@ -556,6 +560,13 @@ ordinary answer to a save it does not accept.
 [History](history/ktf.md#ktf-first-launch-2026-11-21-save-owner)
 
 ## Quick save and quick load
+
+KTF Java and module captures keep the LCD and widget presentation count in the
+existing field. A reader also accepts captures that stored widget redraws
+separately. A held dialog key stays with its dialog across restoration. On the
+fixed-viewport revision, restoring an older capture clears the reserved rows in
+both the retained LCD and the guest screen buffer. Offscreen images keep their
+saved dimensions.
 
 All three kinds of KTF package can be recorded between two rounds and restored
 later: the Java/AOT descriptor package, the older descriptor module and the

@@ -116,9 +116,11 @@ pointer are the identifier's first word on SKT, where they are eight bytes past
 it on KTF; one SKT title copies a resource out of `*id` and reads a
 framebuffer's fields at `**id`. A Clet's allocation wrapper checks that
 `*id == id + 4` in bytes and subtracts four from the payload address to free
-it. New SKT allocations have a four-byte header. Restored allocations retain
-the data pointer recorded in guest memory. KTF allocations use a twelve-byte
-header.
+it. New SKT allocations have a four-byte header and reserve at least 13 bytes
+in the arena so earlier quick-save readers can restore and free them. Restored
+allocations retain the data pointer recorded in guest memory. A resumed heap
+with smaller live blocks uses a [separate quick-save slot](architecture.md#envelope-and-slot).
+KTF allocations use a twelve-byte header.
 
 A context's pixel operation is the other difference: an SKT Clet's operations
 take the pixel already on the surface first and the one being drawn second,

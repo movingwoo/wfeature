@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -244,5 +245,110 @@ func TestCheckpointSlotBesideALinkedOwner(t *testing.T) {
 	}
 	if data, exists, err := fresh.ReadSave("fs/progress"); err != nil || !exists || string(data) != "ordinary save" {
 		t.Fatalf("the save = %q, %t, %v", data, exists, err)
+	}
+}
+
+func TestCompactCletCheckpointPreservesTheRollbackSlot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "owner")
+	store := NewDirectorySaveStore(root)
+	id := SaveIdentity([]byte("native archive"))
+	encode := func(compact bool, payload string) []byte {
+		t.Helper()
+		saved := Checkpoint{Identity: id, Variant: CheckpointSKTClet, CompactCletHeap: compact, Runtime: []byte(payload)}
+		data, err := EncodeCheckpoint(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeCheckpoint(data, id)
+		if err != nil || got.CompactCletHeap != compact {
+			t.Fatalf("compact heap round trip = %t, %v", got.CompactCletHeap, err)
+		}
+		return data
+	}
+	checkLoad := func(want []byte) {
+		t.Helper()
+		fresh := NewDirectorySaveStore(root)
+		if found, err := fresh.HasCheckpoint(id); !found || err != nil {
+			t.Fatalf("slot presence = %t, %v", found, err)
+		}
+		data, found, err := fresh.LoadCheckpoint(id)
+		if !found || err != nil {
+			t.Fatalf("selected checkpoint found %t, error %v", found, err)
+		}
+		gotState, err := DecodeCheckpoint(data, id)
+		wantState, wantErr := DecodeCheckpoint(want, id)
+		if err != nil || wantErr != nil || !reflect.DeepEqual(gotState, wantState) {
+			t.Fatalf("selected runtime %q, want %q, errors %v, %v", gotState.Runtime, wantState.Runtime, err, wantErr)
+		}
+	}
+	older, compact, current := encode(false, "old state"), encode(true, "compact heap"), encode(false, "new state")
+	if err := store.StoreCheckpoint(id, compact); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(compact) // No earlier file at all.
+	paths, err := replacementPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(paths.directory, checkpointSlotName(id))
+	if err := os.Mkdir(oldPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCheckpoint(id, older); err == nil {
+		t.Fatal("compatible save replaced a blocked destination")
+	}
+	checkLoad(compact)
+	if err := os.Remove(oldPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCheckpoint(id, older); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(older)
+	if err := store.StoreCheckpoint(id, compact); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCheckpoint(id, compact); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(compact)
+	if data, err := os.ReadFile(oldPath); err != nil || !bytes.Equal(data, older) {
+		t.Fatalf("rollback slot changed, %v", err)
+	}
+	// An older binary only knows the v3 name. A damaged replacement must
+	// leave the compact capture usable.
+	damaged := bytes.Clone(current)
+	damaged[len(damaged)-1] ^= 1
+	if err := writeSaveFile(oldPath, damaged); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(compact)
+	// A valid replacement selects the older binary's progress on upgrade,
+	// even if the file timestamps are the same.
+	compactPath := filepath.Join(paths.directory, compactCletSlotName(id))
+	info, err := os.Stat(compactPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSaveFile(oldPath, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(oldPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(current)
+	if err := store.StoreCheckpoint(id, compact); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(compact)
+	if err := store.StoreCheckpoint(id, current); err != nil {
+		t.Fatal(err)
+	}
+	checkLoad(current)
+	if data, err := os.ReadFile(oldPath); err != nil || !bytes.Equal(data, current) {
+		t.Fatalf("old reader did not get the compatible capture, %v", err)
+	}
+	if _, err := EncodeCheckpoint(Checkpoint{Identity: id, Variant: CheckpointKTFJava, CompactCletHeap: true}); !errors.Is(err, ErrCheckpointVersion) {
+		t.Fatalf("compact heap on another platform = %v", err)
 	}
 }

@@ -32,6 +32,29 @@ The SKT allocation change was also replayed on 20 earlier native archives, each 
 
 Release and debug tests, the internal Go race suite and `go vet ./...` passed from a source-only snapshot of the working tree. The release test run includes 599 web client tests. [Gate results](../../var/acceptance/repair-1204/gates/release-check/results.json)
 
+## Save compatibility and regression checks
+
+All 15 archives that could produce a quick save on the preceding main build
+restored on the updated build. The sixteenth archive first became runnable in
+this change. The updated build also restored all 16 sets of slots made during
+the initial repair. Ordinary save hashes matched across restoration and
+immediate recapture. Chromium restored the same older KTF slot through the
+player's quick-load key. [Slot comparisons](../../var/acceptance/pr300-fixes/verified-nwxicmi1/checkpoint-matrix.json) · [Browser result](../../var/acceptance/pr300-fixes/verified-nwxicmi1/browser/fixed/result.json)
+
+Across 21 installed SKT Clets, fresh captures loaded in both directions and
+29 ordinary save files matched. Six heaps made by the intermediate build still
+contained short live allocations. Their version 4 captures resumed while the
+older executable could still load its own version 3 file. In all six cases the
+older executable then saved new progress, the upgrade restored that progress,
+and the next compatible save retired the compact slot. [Clet comparisons](../../var/acceptance/pr300-review/clet-fixed/matrix-final.json) · [Downgrade and re-upgrade](../../var/acceptance/pr300-review/clet-fixed/slot-witness.json)
+
+The KTF dialog tests cover saving in `pauseApp` before shutdown, worker and
+timer progress, a card key released under the dialog and a dialog confirmation
+key held across quick load. K03 matched a fresh execution pixel for pixel across
+36 frames from restoration through battle. A BREW applet restored all seven
+menu captions, and the six ordinary files produced across 23 BREW applets
+matched their earlier hashes. [Dialog tests](../../var/acceptance/pr300-fixes/modal-tests.log) · [K03 frame comparison](../../var/acceptance/pr300-review/K03-viewport/fixed-pixels.json) · [BREW comparison](../../var/acceptance/pr300-review/brew-fixed-corpus/summary.json)
+
 ## Blockers
 
 | ID | Reproduction and result |

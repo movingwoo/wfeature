@@ -469,17 +469,15 @@ func (session *Session) Tick(ctx context.Context) (bool, error) {
 	}
 	client := session.Client
 	client.Costs.Rounds++
-	if client.modalOpen.Load() {
-		client.Run.Lock()
-		modal, painted, err := client.serviceModalPaint(ctx)
-		client.Run.Unlock()
-		if modal {
-			return painted, client.absorbUncaughtCallback("paint", err)
-		}
-	}
-
+	modal := client.modalOpen.Load()
+	var ranTimers int
+	var timerErr error
 	phase := client.PhaseClock()
-	ranTimers, timerErr := client.ServiceTimers(ctx, timerLimit)
+	if modal {
+		ranTimers, timerErr = client.ServiceTimerTasks(ctx, timerLimit)
+	} else {
+		ranTimers, timerErr = client.ServiceTimers(ctx, timerLimit)
+	}
 	client.SincePhase(phase, &client.Costs.Timers)
 	if timerErr = client.absorbUncaughtCallback("timer", timerErr); timerErr != nil {
 		client.Log("KTF timer service failed", "error", timerErr)
@@ -492,6 +490,15 @@ func (session *Session) Tick(ctx context.Context) (bool, error) {
 	if threadErr = client.absorbUncaughtCallback("thread", threadErr); threadErr != nil {
 		client.Log("KTF thread service failed", "error", threadErr)
 		return ranTimers+ranThreads > 0, threadErr
+	}
+
+	if modal {
+		// Private worker stacks can advance while doModal owns the client
+		// thread. Its own callbacks wait for paint to return.
+		client.Run.Lock()
+		defer client.Run.Unlock()
+		_, painted, err := client.serviceModalPaint(ctx)
+		return ranTimers+ranThreads > 0 || painted, client.absorbUncaughtCallback("paint", err)
 	}
 
 	phase = client.PhaseClock()
@@ -575,7 +582,7 @@ func (session *Session) deliverModalLifecycle(ctx context.Context) error {
 	client.modalLifecycle = nil
 	client.Run.Unlock()
 	for _, name := range queue {
-		if err := session.lifecycleResult(client.invokeJletLifecycle(ctx, name, "()V"), name); err != nil {
+		if err := client.lifecycleResult(client.invokeJletLifecycle(ctx, name, "()V"), name); err != nil {
 			return err
 		}
 	}
@@ -750,7 +757,7 @@ func (session *Session) behindOnPaint() bool {
 // for the clock — it is waiting on something the clock will not deliver — so
 // the Host keeps ticking rather than sleeping.
 func (session *Session) waitBeforeNextRound() (time.Duration, bool) {
-	deadline, dialog := session.Client.modalDeadline()
+	deadline, dialog := session.Client.modalDeadline(false)
 	parked := dialog
 	if dialog && deadline.IsZero() {
 		return wipicrt.MinGuestFramePeriod, true
@@ -800,25 +807,25 @@ func (session *Session) Pause(ctx context.Context) error {
 	if session == nil || session.Client == nil {
 		return nil
 	}
-	return session.lifecycleResult(session.Client.PauseApp(ctx), "pauseApp")
+	return session.Client.lifecycleResult(session.Client.PauseApp(ctx), "pauseApp")
 }
 
 func (session *Session) Resume(ctx context.Context) error {
 	if session == nil || session.Client == nil {
 		return nil
 	}
-	return session.lifecycleResult(session.Client.ResumeApp(ctx), "resumeApp")
+	return session.Client.lifecycleResult(session.Client.ResumeApp(ctx), "resumeApp")
 }
 
-func (session *Session) lifecycleResult(err error, callback string) error {
+func (client *Client) lifecycleResult(err error, callback string) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrGuestExited):
 		return err
 	}
-	session.Client.Log("KTF lifecycle callback failed", "callback", callback, "error", err)
-	if runtime := session.Client.runtime; runtime != nil {
+	client.Log("KTF lifecycle callback failed", "callback", callback, "error", err)
+	if runtime := client.runtime; runtime != nil {
 		runtime.CountDiagnostic("lifecycle callback failed")
 	}
 	return nil
@@ -869,7 +876,7 @@ func (session *Session) NextDeadline() (time.Time, bool) {
 	if session == nil || session.Client == nil {
 		return time.Time{}, false
 	}
-	if deadline, open := session.Client.modalDeadline(); open {
+	if deadline, open := session.Client.modalDeadline(false); open {
 		return deadline, !deadline.IsZero()
 	}
 	return session.Client.NextDeadline()
@@ -882,7 +889,7 @@ func (session *Session) SkipToNextDeadline() bool {
 	if session == nil || session.Client == nil {
 		return false
 	}
-	if deadline, open := session.Client.modalDeadline(); open {
+	if deadline, open := session.Client.modalDeadline(true); open {
 		manual, ok := session.Client.Clock.(interface {
 			Now() time.Time
 			Set(time.Time)
@@ -915,7 +922,7 @@ func (session *Session) Close() {
 	timeout := min(session.Client.WaitAllowance(), backend.EndingBound)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	_ = session.lifecycleResult(session.Client.DestroyApp(ctx), jletDestroyApp)
+	_ = session.Client.lifecycleResult(session.Client.DestroyApp(ctx), jletDestroyApp)
 }
 
 // Frame exposes the last flushed RGBA frame with its size and flush count.

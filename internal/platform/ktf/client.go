@@ -154,7 +154,7 @@ func (client *Client) ServiceThreads(ctx context.Context, limit int) (int, error
 	// paint was finally due in. It ran four hundred frames of its loop and
 	// drew nothing.
 	serialRan := 0
-	if len(runtime.pendingSerial) > 0 && client.ClientThreadDue() && !runtime.repaintQueued() &&
+	if len(runtime.pendingSerial) > 0 && !client.modalOpen.Load() && client.ClientThreadDue() && !runtime.repaintQueued() &&
 		(len(runtime.pendingSerial) > 1 || !client.Now().Before(runtime.serialDueAt)) {
 		runnable := runtime.pendingSerial[0]
 		runtime.pendingSerial = runtime.pendingSerial[1:]
@@ -456,6 +456,12 @@ func (client *Client) SendKey(ctx context.Context, eventType, key int32) error {
 	if runtime.modalKey(eventType, key) {
 		return nil
 	}
+	return client.deliverKey(ctx, eventType, key)
+}
+
+// deliverKey runs with the client lock held and the root thread available.
+func (client *Client) deliverKey(ctx context.Context, eventType, key int32) error {
+	runtime := client.runtime
 	if key == inputMethodCarrier {
 		runtime.javaInput.discardUICCarrier = false
 	}
@@ -645,9 +651,20 @@ func (client *Client) invokeJletLifecycle(ctx context.Context, name, descriptor 
 	}
 	runtime := client.runtime
 	if name == jletDestroyApp {
-		runtime.stopModalPaint(ctx)
+		releases := runtime.stopModalPaint(ctx)
+		if err := client.releaseCardKeys(ctx, releases); err != nil {
+			client.Log("KTF key release on close failed", "error", err)
+		}
+		queue := client.modalLifecycle
 		client.modalLifecycle = nil
-	} else if client.modalOpen.Load() {
+		// A parked Jlet may save in pauseApp. Once its paint has unwound,
+		// deliver its pending visibility changes before unconditional teardown.
+		for _, pending := range queue {
+			if err := client.lifecycleResult(client.callJletLifecycle(ctx, pending, "()V"), pending); err != nil {
+				break
+			}
+		}
+	} else if client.modalOpen.Load() || len(client.modalLifecycle) > 0 {
 		// The root paint owns the client thread until its dialog returns.
 		// Keep visibility notifications behind the work it already posted.
 		queue := client.modalLifecycle
@@ -659,6 +676,12 @@ func (client *Client) invokeJletLifecycle(ctx context.Context, name, descriptor 
 		}
 		return nil
 	}
+	return client.callJletLifecycle(ctx, name, descriptor, arguments...)
+}
+
+// callJletLifecycle enters a guest callback with Run held and the root thread available.
+func (client *Client) callJletLifecycle(ctx context.Context, name, descriptor string, arguments ...jvm.Value) error {
+	runtime := client.runtime
 	if client.workersStopped {
 		// The session is being torn down. Whatever this was going to tell the
 		// application, the application is about to stop existing.

@@ -3,6 +3,7 @@ package ktf
 import (
 	"bytes"
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -143,5 +144,69 @@ func TestDialogButtonCaptionsFollowTheGuestType(t *testing.T) {
 	_, err := runtimeDialogSetButtonString(rt, client.vm, []jvm.Value{jvm.ReferenceValue(dialog), jvm.IntValue(-1), caption})
 	if !isGuestException(err, "java/lang/IllegalArgumentException") {
 		t.Fatalf("undefined button = %v", err)
+	}
+}
+
+func installLabelDialogCard(t *testing.T, s *Session) *jvm.Object {
+	t.Helper()
+	client, rt := s.Client, s.Client.runtime
+	dialog := newWidget(runtimeDialogComponentClass)
+	callShellInput(t, s, runtimeDialogConstructor, dialog, jvm.ReferenceValue(newWidget(runtimeLabelComponentClass)), jvm.ReferenceValue(client.vm.NewString("Continue?")), jvm.IntValue(runtimeDialogTypeOKCancel))
+	if _, err := rt.ensureJavaClass(runtimeDialogComponentClass); err != nil {
+		t.Fatal(err)
+	}
+	card := newWidget("test/ModalCard")
+	rt.displayCards = []*jvm.Object{card}
+	shown := false
+	if err := client.vm.RegisterNative(card.ClassName, "paint", "(Lorg/kwis/msp/lcdui/Graphics;)V", func(vm *jvm.VM, _ []jvm.Value) (jvm.Value, error) {
+		if shown {
+			return jvm.VoidValue(), nil
+		}
+		shown = true
+		_, err := runtimeDialogDoModal(rt, vm, []jvm.Value{jvm.ReferenceValue(dialog)})
+		return jvm.VoidValue(), err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return card
+}
+
+func TestLabelDialogReleasesTheCoveredCardsKey(t *testing.T) {
+	client, _ := newPacedTestRuntime(t, wipicrt.NewManualClock(time.Unix(2, 0)), 1)
+	s := &Session{Client: client}
+	defer s.Close()
+	card := installLabelDialogCard(t, s)
+	var events []int32
+	if err := client.vm.RegisterNative(card.ClassName, "keyNotify", "(II)Z", func(_ *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		event, _ := args[1].Int32()
+		key, _ := args[2].Int32()
+		if key != KeyLeft {
+			t.Errorf("unexpected card key %d", key)
+		}
+		events = append(events, event)
+		return jvm.IntValue(0), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKey(t.Context(), KeyPressed, KeyLeft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ServicePaint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKey(t.Context(), KeyReleased, KeyLeft); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKey(t.Context(), KeyPressed, KeyFire); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKey(t.Context(), KeyReleased, KeyFire); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(events, []int32{KeyPressed, KeyReleased}) {
+		t.Fatalf("card events = %v", events)
 	}
 }

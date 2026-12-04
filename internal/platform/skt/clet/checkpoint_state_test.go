@@ -176,6 +176,85 @@ func fixtureCheckpoint(t *testing.T) (CletProgram, backend.Checkpoint, *backend.
 	return program, checkpoint, store
 }
 
+func TestCheckpointSmallAllocationFitsEarlierReaders(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)
+	defer session.Close()
+	runtime := session.Client.runtime
+	before := runtime.Arena.Used()
+	handle, err := runtime.AllocateWIPIC(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := session.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := decodeCheckpointState(checkpoint.Runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range saved.Runtime.WIPICAllocations {
+		if block.Address != handle {
+			continue
+		}
+		// Earlier readers require a live block to extend past a 12-byte header.
+		if block.Size <= 12 {
+			t.Fatalf("checkpoint block is %d bytes, want at least 13", block.Size)
+		}
+		if used := runtime.Arena.Used() - before; used != wipicrt.AlignArenaSize(block.Size) {
+			t.Fatalf("arena used %d bytes for recorded block size %d", used, block.Size)
+		}
+		runtime.FreeWIPIC(handle)
+		if used := runtime.Arena.Used(); used != before {
+			t.Fatalf("arena used %d bytes after free, want %d", used, before)
+		}
+		return
+	}
+	t.Fatal("checkpoint omitted the allocation")
+}
+
+func TestCheckpointSelectsCompactSlotUntilLastSmallBlockIsFreed(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)
+	defer session.Close()
+	runtime := session.Client.runtime
+	if _, err := runtime.AllocateWIPIC(1); err != nil {
+		t.Fatal(err)
+	}
+	checkSlot := func(wantCompact bool) {
+		t.Helper()
+		checkpoint, err := session.CaptureCheckpoint(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checkpoint.CompactCletHeap != wantCompact {
+			t.Fatalf("compact slot = %t, want %t", checkpoint.CompactCletHeap, wantCompact)
+		}
+	}
+	checkSlot(false)
+
+	// Recreate two live blocks from the allocator that stored the four-byte
+	// header plus payload and no trailing padding in its allocation table.
+	var handles []uint32
+	for _, size := range []uint64{5, 12} {
+		handle, err := runtime.Allocate(size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.WriteWord(handle, handle+4); err != nil {
+			t.Fatal(err)
+		}
+		runtime.WIPICAllocations[handle] = size
+		handles = append(handles, handle)
+	}
+	checkSlot(true)
+	runtime.FreeWIPIC(handles[0])
+	checkSlot(true)
+	runtime.FreeWIPIC(handles[1])
+	checkSlot(false)
+}
+
 // A program the registry gives its own service allowance runs under it, not
 // the session default, and a checkpoint of it restores under the same
 // allowance although the session options name none. A checkpoint taken under a

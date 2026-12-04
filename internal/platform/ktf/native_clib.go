@@ -29,9 +29,10 @@ const (
 	// nativeSlotStringOrder is BREW's strcmp. A later title looks its
 	// resources up by name with it, and a trap's zero matched the first
 	// entry of every directory: the size it then computed was negative.
-	nativeSlotStringOrder = 0x10
-	nativeSlotStringSize  = 0x14
-	nativeSlotFormat      = 0x20
+	nativeSlotStringOrder    = 0x10
+	nativeSlotStringSize     = 0x14
+	nativeSlotFormat         = 0x20
+	nativeSlotWideStringCopy = 0x24
 	// nativeSlotDecimal is BREW's atoi. A later title reads a count out of
 	// a one-digit text field with it and sizes a table by the answer.
 	nativeSlotDecimal = 0x90
@@ -83,11 +84,12 @@ func (platform *NativePlatform) installLibrary() {
 	client := platform.client
 	client.Serve(NativePlatformTable, nativeSlotMemoryCopy, platform.memoryCopy)
 	client.Serve(NativePlatformTable, nativeSlotMemorySet, platform.memorySet)
-	client.Serve(NativePlatformTable, nativeSlotStringCopy, platform.stringCopy)
+	client.Serve(NativePlatformTable, nativeSlotStringCopy, platform.stringCopy(1))
 	client.Serve(NativePlatformTable, nativeSlotStringJoin, platform.stringJoin)
 	client.Serve(NativePlatformTable, nativeSlotStringOrder, platform.laterOnly(platform.stringOrder))
 	client.Serve(NativePlatformTable, nativeSlotStringSize, platform.stringSize)
 	client.Serve(NativePlatformTable, nativeSlotFormat, platform.format)
+	client.Serve(NativePlatformTable, nativeSlotWideStringCopy, platform.laterOnly(platform.stringCopy(2)))
 	client.Serve(NativePlatformTable, nativeSlotDecimal, platform.laterOnly(platform.decimal))
 	client.Serve(NativePlatformTable, nativeSlotFloatOperation, platform.laterOnly(platform.floatOperation))
 	client.Serve(NativePlatformTable, nativeSlotFloatCompare, platform.laterOnly(platform.floatCompare))
@@ -129,15 +131,20 @@ func nativeArguments(thread *armcore.Thread, count int) ([]uint32, error) {
 
 // readString reads a terminated string out of guest memory.
 func (platform *NativePlatform) readString(address uint32) ([]byte, error) {
+	return platform.readTerminatedString(address, 1)
+}
+
+func (platform *NativePlatform) readTerminatedString(address, unit uint32) ([]byte, error) {
 	if address == 0 {
 		return nil, fmt.Errorf("KTF native library call on a null string")
 	}
-	text, terminated, err := wipicrt.ReadGuestString(platform.client.core.Memory(), address, nativeMaxString, 1)
+	limit := nativeMaxString * unit
+	text, terminated, err := wipicrt.ReadGuestString(platform.client.core.Memory(), address, limit, unit)
 	if err != nil {
 		return nil, fmt.Errorf("read KTF native string at %#x: %w", address, err)
 	}
 	if !terminated {
-		return nil, fmt.Errorf("KTF native string at %#x is not terminated within %d bytes", address, nativeMaxString)
+		return nil, fmt.Errorf("KTF native string at %#x is not terminated within %d bytes", address, limit)
 	}
 	return text, nil
 }
@@ -219,19 +226,23 @@ func (platform *NativePlatform) memorySet(thread *armcore.Thread) (uint32, error
 	return destination, nil
 }
 
-func (platform *NativePlatform) stringCopy(thread *armcore.Thread) (uint32, error) {
-	arguments, err := nativeArguments(thread, 2)
-	if err != nil {
-		return 0, err
+// STRCPY and WSTRCPY copy bytes verbatim, including the terminating byte or
+// AECHAR. A zero byte inside a nonzero AECHAR belongs to the string.
+func (platform *NativePlatform) stringCopy(unit uint32) NativeSlotHandler {
+	return func(thread *armcore.Thread) (uint32, error) {
+		arguments, err := nativeArguments(thread, 2)
+		if err != nil {
+			return 0, err
+		}
+		text, err := platform.readTerminatedString(arguments[1], unit)
+		if err != nil {
+			return 0, err
+		}
+		if err := platform.client.core.Memory().Write(arguments[0], append(text, make([]byte, unit)...)); err != nil {
+			return 0, fmt.Errorf("write %d string bytes at %#x: %w", len(text), arguments[0], err)
+		}
+		return arguments[0], nil
 	}
-	text, err := platform.readString(arguments[1])
-	if err != nil {
-		return 0, err
-	}
-	if err := platform.client.core.Memory().Write(arguments[0], append(text, 0)); err != nil {
-		return 0, fmt.Errorf("write %d string bytes at %#x: %w", len(text), arguments[0], err)
-	}
-	return arguments[0], nil
 }
 
 func (platform *NativePlatform) stringJoin(thread *armcore.Thread) (uint32, error) {

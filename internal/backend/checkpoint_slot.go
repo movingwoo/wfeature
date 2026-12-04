@@ -1,6 +1,9 @@
 package backend
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -10,12 +13,12 @@ import (
 )
 
 // Checkpoint slots are Host files beside the owner directory, never SaveStore
-// keys. One archive has one slot, and a guest save export does not include it.
+// keys. The active slot belongs to the exact archive and stays out of save exports.
 // Hosts retain their directory claim while capturing and writing a slot or
 // while loading and adopting one.
 //
-// The file name carries the envelope version. A slot written in an earlier
-// format keeps its earlier name and is never written, renamed or removed here:
+// The file name carries the envelope version. A version 1 or version 2 slot
+// keeps its earlier name and is never written, renamed or removed here:
 // it is reported as present, refused when it is loaded, and left for its owner.
 // A new quick save is written beside it under the current name, so no build
 // overwrites another format's slot.
@@ -53,7 +56,13 @@ func (store *DirectorySaveStore) checkpointDirectory(create bool) (string, bool,
 	return paths.directory, true, nil
 }
 
-func checkpointSlotName(identity [32]byte) string { return fmt.Sprintf("%x.v3.wfq", identity) }
+func checkpointSlotName(identity [32]byte) string {
+	return fmt.Sprintf("%x.v%d.wfq", identity, checkpointVersion)
+}
+
+func compactCletSlotName(identity [32]byte) string {
+	return fmt.Sprintf("%x.v%d.wfq", identity, compactCletCheckpointVersion)
+}
 
 // legacyCheckpointSlotNames are the names earlier envelope versions were stored
 // under, newest first: version 2, which 0.5.2 wrote, and version 1.
@@ -61,18 +70,23 @@ func legacyCheckpointSlotNames(identity [32]byte) []string {
 	return []string{fmt.Sprintf("%x.v2.wfq", identity), fmt.Sprintf("%x.wfq", identity)}
 }
 
-func checkpointSlotInfo(directory *os.Root, identity [32]byte) (bool, error) {
-	info, err := directory.Lstat(checkpointSlotName(identity))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+// A version 4 capture becomes active without replacing the version 3 file
+// that a rollback can still read. The next compatible capture switches back.
+func currentCheckpointSlot(directory *os.Root, identity [32]byte) (string, bool, error) {
+	for _, name := range []string{compactCletSlotName(identity), checkpointSlotName(identity)} {
+		info, err := directory.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() < checkpointHeaderSize || info.Size() > CheckpointLimit {
+			return "", false, fmt.Errorf("checkpoint slot is not a regular file within size limits")
+		}
+		return name, true, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() || info.Size() < checkpointHeaderSize || info.Size() > CheckpointLimit {
-		return false, fmt.Errorf("checkpoint slot is not a regular file within size limits")
-	}
-	return true, nil
+	return "", false, nil
 }
 
 // legacyCheckpointSlot names the newest regular file under an earlier name. Its
@@ -140,7 +154,7 @@ func (store *DirectorySaveStore) HasCheckpoint(identity [32]byte) (bool, error) 
 		return false, err
 	}
 	defer done()
-	if exists, err := checkpointSlotInfo(directory, identity); err != nil || exists {
+	if _, exists, err := currentCheckpointSlot(directory, identity); err != nil || exists {
 		return exists, err
 	}
 	return legacyCheckpointSlotInfo(directory, identity)
@@ -167,7 +181,7 @@ func (store *DirectorySaveStore) LoadCheckpoint(identity [32]byte) ([]byte, bool
 		return nil, false, err
 	}
 	defer done()
-	exists, err := checkpointSlotInfo(directory, identity)
+	name, exists, err := currentCheckpointSlot(directory, identity)
 	if err != nil {
 		return nil, false, err
 	}
@@ -178,29 +192,95 @@ func (store *DirectorySaveStore) LoadCheckpoint(identity [32]byte) ([]byte, bool
 		}
 		return nil, true, fmt.Errorf("%w: %s was left in place", ErrCheckpointLegacy, name)
 	}
-	file, err := directory.Open(checkpointSlotName(identity))
+	data, err := readCheckpointSlot(directory, name)
 	if err != nil {
 		return nil, false, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, CheckpointLimit+1))
-	closeErr := file.Close()
-	if err := errors.Join(readErr, closeErr); err != nil {
-		return nil, false, err
-	}
-	if len(data) > CheckpointLimit {
-		return nil, false, ErrCheckpointDamaged
+	if name == compactCletSlotName(identity) {
+		// Validate the compact record before using the rollback digest it
+		// carries. An older executable can replace only the version 3 slot.
+		saved, err := checkpointEnvelope(data, identity)
+		if err != nil {
+			return nil, false, err
+		}
+		if !saved.CompactCletHeap {
+			return nil, false, ErrCheckpointDamaged
+		}
+		digest, found, err := rollbackSlotDigest(directory, identity)
+		if err != nil {
+			return nil, false, err
+		}
+		if found && !bytes.Equal(digest[:], data[checkpointHeaderSize:compactCletHeaderSize]) {
+			rollback, err := readCheckpointSlot(directory, checkpointSlotName(identity))
+			if err != nil {
+				return nil, false, err
+			}
+			// Only a valid replacement can supersede the intact compact capture.
+			if candidate, err := checkpointEnvelope(rollback, identity); err == nil && candidate.Variant == CheckpointSKTClet && !candidate.CompactCletHeap {
+				data = rollback
+			}
+		}
 	}
 	return data, true, nil
 }
 
+func readCheckpointSlot(directory *os.Root, name string) ([]byte, error) {
+	file, err := directory.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, CheckpointLimit+1))
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return nil, err
+	}
+	if len(data) > CheckpointLimit {
+		return nil, ErrCheckpointDamaged
+	}
+	return data, nil
+}
+
+// rollbackSlotDigest identifies the version 3 checkpoint that an older build
+// can replace. File times can coincide across saves. Only a regular file with
+// the expected archive and version can select that timeline over a compact one.
+func rollbackSlotDigest(directory *os.Root, identity [32]byte) ([sha256.Size]byte, bool, error) {
+	var digest [sha256.Size]byte
+	name := checkpointSlotName(identity)
+	info, err := directory.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return digest, false, nil
+	}
+	if err != nil {
+		return digest, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() < checkpointHeaderSize || info.Size() > CheckpointLimit {
+		return digest, false, nil
+	}
+	file, err := directory.Open(name)
+	if err != nil {
+		return digest, false, err
+	}
+	var header [checkpointHeaderSize]byte
+	_, readErr := io.ReadFull(file, header[:])
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return digest, false, err
+	}
+	if string(header[:8]) != checkpointMagic || binary.LittleEndian.Uint16(header[8:10]) != checkpointVersion ||
+		binary.LittleEndian.Uint16(header[10:12]) != CheckpointSKTClet || !bytes.Equal(header[12:44], identity[:]) {
+		return digest, false, nil
+	}
+	copy(digest[:], header[56:88])
+	return digest, true, nil
+}
+
 // StoreCheckpoint checks the envelope before replacing the previous slot using
 // the ordinary synced temporary-file write. It never writes guest save keys,
-// and it never touches a slot stored under an earlier format's name.
+// and preserves the previous version 3 slot when a compact Clet needs version 4.
 func (store *DirectorySaveStore) StoreCheckpoint(identity [32]byte, data []byte) error {
 	if store == nil {
 		return fmt.Errorf("checkpoint store has no root")
 	}
-	if _, err := DecodeCheckpoint(data, identity); err != nil {
+	checkpoint, err := checkpointEnvelope(data, identity)
+	if err != nil {
 		return err
 	}
 	unlock, err := lockSaveTree(store.root)
@@ -215,18 +295,56 @@ func (store *DirectorySaveStore) StoreCheckpoint(identity [32]byte, data []byte)
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(filepath.Join(path, checkpointSlotName(identity)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	compactPath := filepath.Join(path, compactCletSlotName(identity))
+	hasCompact, err := regularSlotExists(compactPath)
+	if err != nil {
 		return err
 	}
-	if err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("checkpoint slot is not a regular file")
+	target := compactPath
+	if checkpoint.CompactCletHeap {
+		directory, err := os.OpenRoot(path)
+		if err != nil {
+			return err
+		}
+		digest, _, readErr := rollbackSlotDigest(directory, identity)
+		if err := errors.Join(readErr, directory.Close()); err != nil {
+			return err
+		}
+		data = bytes.Clone(data)
+		copy(data[checkpointHeaderSize:compactCletHeaderSize], digest[:])
+		copy(data[56:88], checkpointDigest(data))
+	} else {
+		target = filepath.Join(path, checkpointSlotName(identity))
+		if _, err := regularSlotExists(target); err != nil {
+			return err
+		}
 	}
-	// A slot is a Host file, not a save key, so its name is written as it is.
-	if err := writeSaveFile(filepath.Join(path, checkpointSlotName(identity)), data); err != nil {
+	if err := writeSaveFile(target, data); err != nil {
 		return err
+	}
+	if hasCompact && !checkpoint.CompactCletHeap {
+		// Retire the superseded compact slot only after the compatible file
+		// has been synced and renamed under the same lock.
+		if err := os.Remove(compactPath); err != nil {
+			return err
+		}
+		syncDirectory(path)
 	}
 	syncDirectory(filepath.Dir(path))
 	syncDirectory(filepath.Dir(filepath.Dir(path)))
 	return nil
+}
+
+func regularSlotExists(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("checkpoint slot is not a regular file")
+	}
+	return true, nil
 }
