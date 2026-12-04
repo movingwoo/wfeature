@@ -1,6 +1,57 @@
 package skt
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestRepaintRequestedDuringWorkerPaintSurvivesHostDispatch(t *testing.T) {
+	guest := newPlatformCheckpointRuntime(t)
+	before := invokeFixtureInt(t, guest, "CanvasMIDlet", "paintCount")
+	guest.screenStateMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			guest.screenStateMu.Unlock()
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := guest.VM.InvokeStatic("CanvasMIDlet", "requestSynchronousRepaint", "()V")
+		done <- err
+	}()
+	// Stop the worker inside paint while the Host takes its posted callback.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		guest.displayMu.RLock()
+		painting := guest.painting
+		guest.displayMu.RUnlock()
+		if painting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("worker did not enter paint")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := guest.VM.InvokeStatic("CanvasMIDlet", "requestPartialRepaint", "()V"); err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.RunPending(); err != nil {
+		t.Fatal(err)
+	}
+	guest.screenStateMu.Unlock()
+	locked = false
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.RunPending(); err != nil {
+		t.Fatal(err)
+	}
+	if after := invokeFixtureInt(t, guest, "CanvasMIDlet", "paintCount"); after != before+2 {
+		t.Fatalf("completed %d paints, want the worker's paint and the pending repaint", after-before)
+	}
+}
 
 func TestSynchronousRepaintsDoNotAccumulateStaleEvents(t *testing.T) {
 	archive, err := Open(canvasJAR)

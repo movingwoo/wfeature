@@ -48,10 +48,15 @@ const (
 	deviceKeyFire  int32 = 148
 )
 
-// canvasGameAction maps a key code to the action a game reads instead of the
-// key. getKeyCode, the inverse, is the platform's: it answers with the code
-// that Host actually sends.
-func canvasGameAction(_ *jvm.Invocation, arguments []jvm.Value) (jvm.Value, error) {
+// CanvasKeys holds the handset-specific codes for the four-way pad and select
+// button. Numeric keypad shortcuts are shared across handsets.
+type CanvasKeys struct{ Up, Left, Right, Down, Fire int32 }
+
+func DefaultCanvasKeys() CanvasKeys {
+	return CanvasKeys{Up: deviceKeyUp, Left: deviceKeyLeft, Right: deviceKeyRight, Down: deviceKeyDown, Fire: deviceKeyFire}
+}
+
+func (keys CanvasKeys) gameAction(_ *jvm.Invocation, arguments []jvm.Value) (jvm.Value, error) {
 	if len(arguments) < 2 {
 		return jvm.VoidValue(), jvm.Throw("java/lang/IllegalArgumentException", "getGameAction takes a key code")
 	}
@@ -60,15 +65,15 @@ func canvasGameAction(_ *jvm.Invocation, arguments []jvm.Value) (jvm.Value, erro
 		return jvm.VoidValue(), err
 	}
 	switch code {
-	case deviceKeyUp, '2':
+	case keys.Up, '2':
 		return jvm.IntValue(gameActionUp), nil
-	case deviceKeyLeft, '4':
+	case keys.Left, '4':
 		return jvm.IntValue(gameActionLeft), nil
-	case deviceKeyRight, '6':
+	case keys.Right, '6':
 		return jvm.IntValue(gameActionRight), nil
-	case deviceKeyDown, '8':
+	case keys.Down, '8':
 		return jvm.IntValue(gameActionDown), nil
-	case deviceKeyFire, '5':
+	case keys.Fire, '5':
 		return jvm.IntValue(gameActionFire), nil
 	case '1':
 		return jvm.IntValue(gameActionA), nil

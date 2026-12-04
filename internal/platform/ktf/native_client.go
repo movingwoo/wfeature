@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"sort"
 	"sync"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
@@ -144,6 +146,7 @@ type NativeSlotHandler func(thread *armcore.Thread) (uint32, error)
 
 // NativeClient runs a module from the earlier KTF package.
 type NativeClient struct {
+	directDisplay                   bool
 	run                             sync.Mutex
 	servingBuiltins, customBindings bool
 	core                            *armcore.Core
@@ -201,8 +204,8 @@ func (archive *NativeArchive) AsksForInterfaceVersion() bool {
 		loadBelowBase = 0xE5100008
 		loadBelowMask = 0xFFF00FFF
 		// cmp rN, #0x10000
-		compareVersion     = 0xE3500B40
-		compareVersionMask = 0xFFF0FFFF
+		compareImmediate = 0xE3500000
+		compareMask      = 0xFFF0F000
 	)
 	const window = 16
 	for index := 0; index+2 <= window; index++ {
@@ -211,7 +214,9 @@ func (archive *NativeArchive) AsksForInterfaceVersion() bool {
 		}
 		word := binary.LittleEndian.Uint32(archive.Module[index*4:])
 		next := binary.LittleEndian.Uint32(archive.Module[index*4+4:])
-		if word&loadBelowMask == loadBelowBase && next&compareVersionMask == compareVersion {
+		immediate := bits.RotateLeft32(next&0xff, -2*int(next>>8&0xf))
+		if word&loadBelowMask == loadBelowBase && next&compareMask == compareImmediate &&
+			word>>12&0xf == next>>16&0xf && immediate == nativeInterfaceVersion {
 			return true
 		}
 	}
@@ -270,6 +275,12 @@ func LoadNativeClient(archive *NativeArchive, options armcore.CoreOptions) (*Nat
 		interfaces: map[uint32]uint32{},
 		arena:      wipicrt.NewGuestArena(nativeArenaBase, nativeArenaSize),
 		blocks:     map[uint32]uint64{},
+	}
+	if compatibility.IdentifyNative("ktf", archive.Module).Has(compatibility.KTFBREWDirectDisplay) {
+		if err := memory.Map(nativeDisplayBase, nativeDisplayWidth*nativeDisplayHeight*2, armcore.PermissionReadWrite); err != nil {
+			return nil, fmt.Errorf("map KTF native framebuffer: %w", err)
+		}
+		client.directDisplay = true
 	}
 	platformTable, err := client.addSurface(NativePlatformTable)
 	if err != nil {
@@ -774,7 +785,17 @@ func (client *NativeClient) ServeQueryInterface(surface NativeSurface, offset ui
 		if err != nil {
 			return 0, err
 		}
-		object, err := client.InterfaceObject(identifier)
+		var object uint32
+		switch identifier {
+		case nativeClassMemoryStream:
+			object, err = client.newInterfaceInstance(identifier, nativeStreamObjectSize)
+		case nativeClassTextControl:
+			object, err = client.newInterfaceInstance(identifier, nativeTextControlSize)
+		case nativeClassImage:
+			object, err = client.newInterfaceInstance(identifier, nativePictureObjectSize)
+		default:
+			object, err = client.InterfaceObject(identifier)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -792,36 +813,71 @@ func (client *NativeClient) ServeQueryInterface(surface NativeSurface, offset ui
 // shape both sides of this protocol use.
 func (client *NativeClient) InterfaceObject(identifier uint32) (uint32, error) {
 	if address, ok := client.interfaces[identifier]; ok {
-		return address, nil
+		_, err := client.changeReference(address, true, false)
+		return address, err
 	}
-	table, err := client.addSurface(NativeSurface(fmt.Sprintf("interface %#x", identifier)))
+	surface := nativeInterfaceSurface(identifier)
+	table, err := client.addSurface(surface)
 	if err != nil {
 		return 0, err
 	}
-	address, err := client.Allocate(4)
+	address, err := client.Allocate(8)
 	if err != nil {
 		return 0, err
 	}
-	word := make([]byte, 4)
-	binary.LittleEndian.PutUint32(word, table)
-	if err := client.core.Memory().Write(address, word); err != nil {
+	var header [8]byte
+	binary.LittleEndian.PutUint32(header[:4], table)
+	binary.LittleEndian.PutUint32(header[4:], 1)
+	if err := client.core.Memory().Write(address, header[:]); err != nil {
 		return 0, fmt.Errorf("write KTF native interface object %#x: %w", identifier, err)
 	}
 	client.interfaces[identifier] = address
-	// Every object in this protocol is a pointer to a table whose first two
-	// entries raise and drop a reference count, which is how the entry object
-	// and the module's own factory are both built. So an interface object
-	// answers those two here — unless the platform has already given this
-	// number a handler of its own at that offset, which is what says the
-	// object is not shaped that way after all.
-	for _, offset := range []uint32{nativeObjectAddRef, nativeObjectRelease} {
-		key := nativeSlotKey{surface: NativeSurface(fmt.Sprintf("interface %#x", identifier)), slot: offset / 4}
-		if _, ok := client.served[key]; ok {
-			continue
-		}
-		client.served[key] = nativeAnswerOne
-	}
+	client.serveReferences(surface)
 	return address, nil
+}
+
+// Entry points already provided by a particular class take precedence.
+func (client *NativeClient) serveReferences(surface NativeSurface) {
+	for _, offset := range []uint32{nativeObjectAddRef, nativeObjectRelease} {
+		key := nativeSlotKey{surface: surface, slot: offset / 4}
+		if _, ok := client.served[key]; !ok {
+			client.served[key] = client.interfaceRef(offset == nativeObjectAddRef, false)
+		}
+	}
+}
+
+func (client *NativeClient) interfaceRef(add, freeOnZero bool) NativeSlotHandler {
+	return func(thread *armcore.Thread) (uint32, error) {
+		object, err := thread.Register(0)
+		if err != nil {
+			return 0, err
+		}
+		return client.changeReference(object, add, freeOnZero)
+	}
+}
+
+func (client *NativeClient) changeReference(object uint32, add, freeOnZero bool) (uint32, error) {
+	if client.blocks[object] < 8 {
+		return 0, nil
+	}
+	count, err := client.ReadWord(object + 4)
+	if err != nil {
+		return 0, err
+	}
+	if add {
+		if count < ^uint32(0) {
+			count++
+		}
+	} else if count > 0 {
+		count--
+	}
+	if count == 0 && freeOnZero {
+		client.Free(object)
+		return 0, nil
+	}
+	var word [4]byte
+	binary.LittleEndian.PutUint32(word[:], count)
+	return count, client.core.Memory().Write(object+4, word[:])
 }
 
 // The start-up protocol, in the order a loader performs it.
@@ -887,7 +943,7 @@ func (archive *NativeArchive) ApplicationIdentifier() (uint32, bool) {
 		}
 		return record[0], true
 	}
-	return 0, false
+	return archive.recoveredClassID, archive.recoveredClassID != 0
 }
 
 // CreateApplication asks the factory the entry returned for the title's own

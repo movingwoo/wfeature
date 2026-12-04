@@ -107,7 +107,13 @@ const (
 // registered by the platform, which is where the Host — a screen, a save
 // directory, an audio sink — actually is.
 func Define(machine *jvm.VM) error {
-	for _, definition := range definitions() {
+	return DefineWithCanvasKeys(machine, DefaultCanvasKeys())
+}
+
+// DefineWithCanvasKeys installs the same MIDP surface for a handset with its
+// own directional key codes.
+func DefineWithCanvasKeys(machine *jvm.VM, keys CanvasKeys) error {
+	for _, definition := range definitions(keys) {
 		if definition.Name == TimerThreadClass {
 			if err := defineBytecodeTimer(machine); err != nil {
 				return fmt.Errorf("MIDP timer library: %w", err)
@@ -182,4 +188,4 @@ func receiver(arguments []jvm.Value) (*jvm.Object, error) {
 
 // Definitions is the MIDP surface as data, for the tools that have to see it
 // rather than run it. See jvm.CoreLibraryDefinitions.
-func Definitions() []jvm.ClassDefinition { return definitions() }
+func Definitions() []jvm.ClassDefinition { return definitions(DefaultCanvasKeys()) }

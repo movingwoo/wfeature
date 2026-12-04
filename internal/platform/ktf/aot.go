@@ -1455,10 +1455,8 @@ func (runtime *initializationRuntime) findAOTExceptionHandler(thread *armcore.Th
 			// title's `catch (e) { close(); throw e; }` re-threw a Thumb code
 			// address that had been on the stack, and the platform could only
 			// report that the word it was handed was not an object.
-			var caught [4]byte
-			binary.LittleEndian.PutUint32(caught[:], exceptionAddress)
-			if err := runtime.client.Core().Memory().Write(handlerAddress+runtime.exceptionObject(), caught[:]); err != nil {
-				return nil, fmt.Errorf("write KTF Java caught exception at %#x: %w", handlerAddress+runtime.exceptionObject(), err)
+			if err := runtime.storeCaughtException(handlerAddress, exceptionAddress); err != nil {
+				return nil, err
 			}
 			return &aotExceptionUnwind{
 				contextBase:  handlerAddress + javaExceptionContext,
@@ -1476,6 +1474,22 @@ func (runtime *initializationRuntime) findAOTExceptionHandler(thread *armcore.Th
 	}
 	runtime.CountDiagnostic("no handler for " + exceptionClass + " chain" + chain)
 	return nil, nil
+}
+
+func (runtime *initializationRuntime) storeCaughtException(handler, address uint32) error {
+	var caught [4]byte
+	binary.LittleEndian.PutUint32(caught[:], address)
+	if err := runtime.client.Core().Memory().Write(handler+runtime.exceptionObject(), caught[:]); err != nil {
+		return fmt.Errorf("write KTF Java caught exception at %#x: %w", handler, err)
+	}
+	if runtime.client.module {
+		// The module's setjmp saves r9 at +52 and r10 at +60.
+		// Compiled catch blocks read their exception from the word between them.
+		if err := runtime.client.Core().Memory().Write(handler+56, caught[:]); err != nil {
+			return fmt.Errorf("write KTF module catch operand at %#x: %w", handler, err)
+		}
+	}
+	return nil
 }
 
 // describeAOTMethodRecord names a method record for a diagnostic, falling back

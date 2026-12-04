@@ -297,9 +297,24 @@ func (e cletEngine) sendKey(s *Session, ctx context.Context, action string, code
 	return s.sendWIPIKey(ctx, action, code, true, e.session.SendKey)
 }
 
-// sendPointer has nothing to deliver to: a Clet's event kinds are keys.
-func (e cletEngine) sendPointer(context.Context, int32, int32, int32) error { return ErrNoPointer }
-func (e cletEngine) hasPointer() bool                                       { return false }
+func (e cletEngine) sendPointer(ctx context.Context, eventType, x, y int32) error {
+	if !e.hasPointer() {
+		return ErrNoPointer
+	}
+	var kind int32
+	switch eventType {
+	case ktf.PointerPressed:
+		kind = clet.CletEventPointerPressed
+	case ktf.PointerDragged:
+		kind = clet.CletEventPointerDragged
+	case ktf.PointerReleased:
+		kind = clet.CletEventPointerReleased
+	default:
+		return fmt.Errorf("unknown pointer event %d", eventType)
+	}
+	return e.session.SendPointer(ctx, kind, x, y)
+}
+func (e cletEngine) hasPointer() bool { return e.session.HasPointer() }
 
 // heldKey is false and repeat delivers nothing: a Clet's events are a press
 // and a release, with no repeat event among them.

@@ -153,6 +153,8 @@ func sktFilesystemFunction(function uint32) uint32 {
 //	4  (clip, buf, size)       right after the create, and its answer is
 //	                           compared with the size: MC_mdaClipPutData
 //	10 (clip)                  between 17 and 1: MC_mdaClipClearData
+//	11 (clip, ms)              after stopping a clip, rewinds it before replay:
+//	                           MC_mdaClipSetPosition
 //	12 (clip)                  on a clip created only to be asked and then
 //	                           freed, the answer handed to 13 on the title's
 //	                           four clips as their level: MC_mdaClipGetVolume
@@ -161,6 +163,8 @@ func sktFilesystemFunction(function uint32) uint32 {
 //	15, 16 (clip)              the pair a title's pause and resume make:
 //	                           MC_mdaPause and MC_mdaResume
 //	17 (clip)                  first of the run that ends a clip: MC_mdaStop
+//	20 (level)                 loads the saved device level before creating clips:
+//	                           MC_mdaSetVolume
 //	21 (level, timeout)        (0, 0) to stop: MC_mdaVibrator
 //	24 (source, state)         answered -1 or M_E_INVALID as a failure, and a
 //	                           title sets source 3 off on its way out:
@@ -174,7 +178,10 @@ func sktFilesystemFunction(function uint32) uint32 {
 // zero turning the sound off: MC_mdaGetDefaultVolume, with the category named
 // by text rather than by number. The application category is the device
 // volume here.
-const sktMediaDefaultVolume = 31
+const (
+	sktMediaClipSetPosition = 11
+	sktMediaDefaultVolume   = 31
+)
 
 var sktMediaFunctions = map[uint32]uint32{
 	0:  wipicrt.WIPICMediaClipCreate,
@@ -188,6 +195,7 @@ var sktMediaFunctions = map[uint32]uint32{
 	15: wipicrt.WIPICMediaPause,
 	16: wipicrt.WIPICMediaResume,
 	17: wipicrt.WIPICMediaStop,
+	20: wipicrt.WIPICMediaSetVolume,
 	21: wipicrt.WIPICMediaVibrator,
 	24: wipicrt.WIPICMediaSetMuteState,
 	25: wipicrt.WIPICMediaGetMuteState,
@@ -251,6 +259,9 @@ func (runtime *initializationRuntime) handleCletCall(thread *armcore.Thread, id 
 	case sktRootMedia:
 		if mapped, ok := sktMediaFunctions[function]; ok {
 			return runtime.HandleWIPICCall(thread, wipicrt.WIPICTableMedia<<16|mapped)
+		}
+		if function == sktMediaClipSetPosition {
+			return runtime.cletClipSetPosition(thread)
 		}
 		if function == sktMediaDefaultVolume {
 			return runtime.cletDefaultVolume(thread)
@@ -333,6 +344,38 @@ func (runtime *initializationRuntime) cletHandsetBarProperty(thread *armcore.Thr
 	}
 	if err := runtime.client.Core().Memory().Write(arguments[2], []byte{'0', 0}); err != nil {
 		return 0, fmt.Errorf("write SKT handset property: %w", err)
+	}
+	return 0, nil
+}
+
+// The handset can rewind a clip. Other positions require seeking support in
+// the decoder and receive the specification's M_E_NOTSUP.
+func (runtime *initializationRuntime) cletClipSetPosition(thread *armcore.Thread) (uint32, error) {
+	handle, err := thread.Register(0)
+	if err != nil {
+		return 0, err
+	}
+	position, err := thread.Register(1)
+	if err != nil {
+		return 0, err
+	}
+	clip := runtime.WIPICClips[handle]
+	if clip == nil || int32(position) < 0 {
+		return wipicrt.WipiErrorCode, nil
+	}
+	if position != 0 {
+		const notSupported uint32 = 0xfffffff0 // M_E_NOTSUP
+		return notSupported, nil
+	}
+	if !clip.State.Loaded {
+		return 0, nil
+	}
+	now := runtime.GuestElapsed()
+	if err := runtime.SyncClipCompletions(now); err != nil {
+		return 0, err
+	}
+	if err := runtime.Client.Audio.Rewind(clip.State.Handle, now); err != nil {
+		return wipicrt.WipiErrorCode, nil
 	}
 	return 0, nil
 }

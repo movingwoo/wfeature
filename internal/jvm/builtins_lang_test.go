@@ -3,11 +3,50 @@ package jvm
 import (
 	"errors"
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 
 	"golang.org/x/text/encoding/korean"
 )
+
+func TestRuntimeReportsMemoryFromItsOwnVM(t *testing.T) {
+	const limit = 1 << 20
+	guest := newBudgetVM(nil, limit)
+	other := newBudgetVM(nil, limit)
+	read := func(vm *VM, method string) int64 {
+		t.Helper()
+		handle, err := vm.InvokeStatic(RuntimeClass, "getRuntime", "()Ljava/lang/Runtime;")
+		if err != nil {
+			t.Fatal(err)
+		}
+		receiver, _ := handle.Reference()
+		value, err := vm.InvokeVirtual(receiver, method, "()J")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := value.Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	freeBefore := read(guest, "freeMemory")
+	if read(guest, "totalMemory") != limit || freeBefore <= limit/2 {
+		t.Fatalf("unexpected heap allowance: %d of %d", freeBefore, limit)
+	}
+	retained, err := other.newStringObject(strings.Repeat("a", limit/2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if free := read(guest, "freeMemory"); free != freeBefore {
+		t.Fatalf("a different VM changed free memory from %d to %d", freeBefore, free)
+	}
+	if free := read(other, "freeMemory"); free >= freeBefore-limit/3 || free < 0 {
+		t.Fatalf("charged VM reports %d free", free)
+	}
+	runtime.KeepAlive(retained)
+}
 
 // The switch reads a normalized name — upper case with the separators taken
 // out — so every case has to be spelled that way. One was not, and a title

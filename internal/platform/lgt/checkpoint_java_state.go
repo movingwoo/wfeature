@@ -188,6 +188,7 @@ type javaKeyedSurfaceState struct {
 
 type javaWidgetState struct {
 	Object                 uint32
+	Box                    [4]int32 `json:",omitzero"`
 	Text                   []byte
 	MaxLength              int32
 	Revision               uint64
@@ -803,7 +804,7 @@ func (client *Client) captureJavaState(budget *stateBudget) (*javaState, error) 
 			return nil, err
 		}
 		saved.Widgets = append(saved.Widgets, javaWidgetState{
-			Object: object, Text: []byte(widget.text), MaxLength: widget.maxLength, Revision: widget.revision,
+			Object: object, Box: widget.box, Text: []byte(widget.text), MaxLength: widget.maxLength, Revision: widget.revision,
 			Kind: uint8(widget.kind), Mode: widget.mode, Listener: widget.listener, InputHandler: widget.inputHandler,
 			Children: slices.Clone(widget.children), Parent: widget.parent, Shown: widget.shown,
 			VisibilityRevision: widget.visibilityRevision, Focused: widget.focused,
@@ -1322,7 +1323,7 @@ func (client *Client) restoreJavaState(saved *javaState) error {
 		runtime.widgets = make(map[uint32]*javaWidget, len(saved.Widgets))
 		for _, record := range saved.Widgets {
 			runtime.widgets[record.Object] = &javaWidget{
-				text: string(record.Text), maxLength: record.MaxLength, revision: record.Revision,
+				text: string(record.Text), box: record.Box, maxLength: record.MaxLength, revision: record.Revision,
 				kind: javaWidgetKind(record.Kind), mode: record.Mode, listener: record.Listener,
 				inputHandler: record.InputHandler, children: slices.Clone(record.Children), parent: record.Parent,
 				shown: record.Shown, visibilityRevision: record.VisibilityRevision, focused: record.Focused,

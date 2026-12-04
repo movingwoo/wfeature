@@ -147,6 +147,9 @@ func (runtime *Runtime) deliverCurrentCanvasKey(eventType KeyEventType, callback
 	if runtime.jlet {
 		return runtime.deliverCardKey(current, callback, wipiKeyOfDevice(keyCode))
 	}
+	if runtime.Archive.isEZJava() && ((keyCode != KeyCodeSoft1 && keyCode != KeyCodeSoft2) || len(runtime.commandsOfDisplayable(current)) == 0) {
+		return runtime.deliverCardKey(current, callback, ezJavaKey(keyCode))
+	}
 	if keyCode == KeyCodeCall {
 		keyCode = 190
 	}
@@ -174,6 +177,43 @@ func (runtime *Runtime) deliverCurrentCanvasKey(eventType KeyEventType, callback
 		runtime.logger.Debug("MIDP Canvas key event", "type", eventType, "code", keyCode, "class", current.ClassName)
 	}
 	return runtime.deliverCardKey(current, callback, keyCode)
+}
+
+func (archive *Archive) isEZJava() bool {
+	return archive != nil && archive.Descriptor.EZJava
+}
+
+var ezJavaPad = midp.CanvasKeys{Up: -1, Down: -2, Left: -3, Right: -4, Fire: -5}
+
+func (archive *Archive) canvasKeys() midp.CanvasKeys {
+	if archive.isEZJava() {
+		return ezJavaPad
+	}
+	return midp.DefaultCanvasKeys()
+}
+
+// EZ-Java Canvas callbacks use the handset's AVK values. ITU digits and the
+// two soft keys already match their Host codes.
+func ezJavaKey(code int32) int32 {
+	switch code {
+	case KeyCodeUp:
+		return ezJavaPad.Up
+	case KeyCodeDown:
+		return ezJavaPad.Down
+	case KeyCodeLeft:
+		return ezJavaPad.Left
+	case KeyCodeRight:
+		return ezJavaPad.Right
+	case KeyCodeFire:
+		return ezJavaPad.Fire
+	case KeyCodeMenu:
+		return KeyCodeSoft1
+	case KeyCodeClear, KeyCodeCall, 13, 14:
+		return -code
+	case -1:
+		return -11 // end call
+	}
+	return code
 }
 
 func (runtime *Runtime) deliverCardKey(current *jvm.Object, callback string, keyCode int32) error {
@@ -291,12 +331,13 @@ func (runtime *Runtime) getCanvasKeyCode(vm *jvm.VM, arguments []jvm.Value) (jvm
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
+	keys := runtime.Archive.canvasKeys()
 	keyCodes := map[int32]int32{
-		1:  KeyCodeUp,
-		2:  KeyCodeLeft,
-		5:  KeyCodeRight,
-		6:  KeyCodeDown,
-		8:  KeyCodeFire,
+		1:  keys.Up,
+		2:  keys.Left,
+		5:  keys.Right,
+		6:  keys.Down,
+		8:  keys.Fire,
 		9:  '1',
 		10: '3',
 		11: '7',
@@ -317,12 +358,18 @@ func (runtime *Runtime) getCanvasKeyName(vm *jvm.VM, arguments []jvm.Value) (jvm
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
+	keys := runtime.Archive.canvasKeys()
 	names := map[int32]string{
-		KeyCodeUp: "UP", KeyCodeLeft: "LEFT", KeyCodeRight: "RIGHT",
-		KeyCodeDown: "DOWN", KeyCodeFire: "FIRE", '*': "*", '#': "#",
-		KeyCodeMenu: "MENU",
-		'0':         "0", '1': "1", '2': "2", '3': "3", '4': "4",
+		keys.Up: "UP", keys.Left: "LEFT", keys.Right: "RIGHT",
+		keys.Down: "DOWN", keys.Fire: "FIRE", '*': "*", '#': "#",
+		'0': "0", '1': "1", '2': "2", '3': "3", '4': "4",
 		'5': "5", '6': "6", '7': "7", '8': "8", '9': "9",
+	}
+	if runtime.Archive.isEZJava() {
+		names[-6], names[-7], names[-8] = "SOFT1", "SOFT2", "CLEAR"
+		names[-10], names[-11], names[-13], names[-14] = "CALL", "END", "VOLUME UP", "VOLUME DOWN"
+	} else {
+		names[KeyCodeMenu] = "MENU"
 	}
 	name, ok := names[keyCode]
 	if !ok {

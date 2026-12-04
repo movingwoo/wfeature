@@ -26,6 +26,26 @@ func newByteArray(t *testing.T, client *Client, data []byte) *jvm.Object {
 	return array
 }
 
+func TestClipWithNullInitialBufferCanBeFilledLater(t *testing.T) {
+	client, runtime := newTestRuntime(t)
+	clip := &jvm.Object{ClassName: "org/kwis/msp/media/Clip"}
+	receiver := jvm.ReferenceValue(clip)
+	mime := jvm.ReferenceValue(client.JVM().NewString("audio/mmf"))
+	if _, err := runtimeClipConstructor(runtime, client.JVM(), []jvm.Value{receiver, mime, jvm.ReferenceValue(nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if data := runtime.clip(clip).Data; len(data) != 0 {
+		t.Fatalf("initial data = %x", data)
+	}
+	array := newByteArray(t, client, []byte{1, 2})
+	if _, err := runtimeClipSetBuffer(runtime, client.JVM(), []jvm.Value{receiver, jvm.ReferenceValue(array), jvm.IntValue(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(runtime.clip(clip).Data); got != "\x01\x02" {
+		t.Fatalf("filled data = %x", got)
+	}
+}
+
 // TestSetBufferReplacesTheClipRatherThanAppending is the difference between
 // setBuffer and putData, and getting it wrong is silent: a game that refills
 // one clip per sound effect would play every effect it had ever loaded, joined

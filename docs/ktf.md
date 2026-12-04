@@ -11,6 +11,12 @@ Detection reads entry names only: an `__adf__` entry marks the descriptor
 package, and a `.mif` beside exactly one `.mod` marks the earlier native
 package (`internal/platform/detect`).
 
+When the descriptor's AID-named JAR is missing, the loader can use a sole
+`00000000.jar` whose module contains the descriptor's exact main-class symbol.
+A legacy Java packager stores flat assets under `../res/` and emits those same names
+in guest resource lookups. The loader maps each such leaf into the JAR's
+`res/` directory and applies its usual duplicate and path checks.
+
 The descriptor package contains `__adf__`, an AID-selected JAR, and a
 `client.bin<decimal BSS size>` image. The loader validates descriptor fields,
 ZIP paths, duplicate names, entry counts, expansion bounds, and image/BSS size;
@@ -55,9 +61,35 @@ file, a raw ARM module and the title's resource files. Its signature chain
 identifies it as a BREW module, so BREW, not WIPI, is the specification to
 consult ([history](history/ktf.md#implementation-it-is-not-wipi-at-all-this-package-is-brew)).
 It has its own loader and platform interfaces inside the same package, and its
-saves belong to the decimal ClassID from the information file. When no frame,
-timer, sound poll or deliverable event is pending, a real-time host waits 16 ms
-between ticks. A manual clock stays at the same instant with no host wait.
+saves belong to the decimal ClassID from the information file. Detection can
+also identify a signed module without a MIF when the signature and resource
+archive share the module basename. Opening it then requires the
+registered module digest and the ClassID its factory compares before creating
+the applet. Four early applets use a registered 120 × 160 display. At 240 × 320
+one leaves its menu behind the shop and another splits its character selector
+across the screen. A third shows disconnected bands at the right edge, and
+the fourth draws its strategy map on one quarter of the display. Another applet reads physical RGB565 pixels
+after drawing through IDisplay. Its saved addresses for the first two rows
+differ by 240 bytes. The registered framebuffer and the screen report the
+same 120-pixel stride.
+
+BREW timers retain distinct function and context pairs and fire once. A
+callback can re-arm itself, and quick loads preserve the pending deadlines.
+A guest which polls its millisecond clock within one callback can advance a
+manual clock after repeated reads. Its instruction budget still applies.
+Memory streams and resource images have independent reference counts and
+cursors or cropping. A resource image accepts BMP, PNG and single-object,
+single-frame SAF 2 artwork. The latter may keep the dynamic DEFLATE header
+in a separate record. Decoding checks both the exact raster size and the
+stream's Adler-32. An active BREW text control draws keypad digits within its edit rectangle.
+The database manager stores numbered records with their field types and
+values at `brew-db/<name>` under the applet's save root. It also reads earlier
+`fs/db/<name>` records until the applet writes that database in the new
+location. An ordinary file named `db` can coexist with either layout. If
+the old database directory occupies `fs/db`, the file uses `brew-files/db`.
+
+When no frame, timer, sound poll or deliverable event is pending, a real-time
+host waits 16 ms between ticks. A manual clock stays at the same instant with no host wait.
 Handling queued input also ends the host wait. Posted events and overdue
 frames request an immediate tick. One local
 native archive still stops on its loading screen: it blits from a surface its
@@ -485,6 +517,11 @@ level or health. Without it the menu opens on a new game with every slot empty.
 The archive is not changed, the capture's other private files stay, and a
 record the title writes itself is read as usual.
 [History](history/ktf.md#ktf-whole-screen-flush-2026-11-21)
+
+One BREW capture carries a 24-byte handset configuration that refuses the
+implicit handset. Matching its packaged filename and digest, along with the
+module digest, lets the guest initialize its own configuration. A changed
+capture or a later player save keeps its own data.
 
 <a id="null-page-memory"></a>
 

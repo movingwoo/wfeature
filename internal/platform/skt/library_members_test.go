@@ -26,6 +26,7 @@ var libraryMembersLines = []string{
 	"h/i!/abc/cde/,true,SIOOBE,NPE,NPE|true,true,true,c3a9f09f9880,IOE,UEE,NPE,NPE",
 	"hié가,hié가,hié가,20,1,UTFDFE,UTFDFE,EOF,NPE",
 	"LibraryMembers$Made,1,InstantiationException,InstantiationException,IllegalAccessException,IllegalStateException:refused,InstantiationException,InstantiationException,java.util.Vector",
+	"-3,true,0,2147483647",
 }
 
 func startLibraryMembers(t *testing.T) *Runtime {

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/movingwoo/wfeature/internal/backend"
 )
 
 // PackagedScreen answers the handset an archive was packaged for, when the
@@ -60,6 +62,15 @@ import (
 func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 	if archive == nil {
 		return 0, 0, false
+	}
+	if archive.Descriptor.EZJava {
+		size, _ := archive.Descriptor.Property("MIDletX-LCD-Size")
+		x, y, _ := strings.Cut(size, ",")
+		w, ew := strconv.Atoi(strings.TrimSpace(x))
+		h, eh := strconv.Atoi(strings.TrimSpace(y))
+		if ew == nil && eh == nil && backend.ValidScreen(w, h) {
+			return w, h, true
+		}
 	}
 	return packagedScreenFromNames(archive.Entries)
 }

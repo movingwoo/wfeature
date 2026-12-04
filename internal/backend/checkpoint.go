@@ -36,7 +36,8 @@ const (
 	CheckpointSKTScript uint16 = 7
 	// CheckpointSKTClet is an SKT native WIPI-C program. Like an LGT Clet it
 	// is called and returns, so its record has no parked guest call.
-	CheckpointSKTClet uint16 = 8
+	CheckpointSKTClet   uint16 = 8
+	CheckpointLGTEZJava uint16 = 9
 )
 
 var (
@@ -60,7 +61,7 @@ type Checkpoint struct {
 }
 
 func checkpointVariantSupported(variant uint16) bool {
-	return variant >= CheckpointKTFJava && variant <= CheckpointSKTClet
+	return variant >= CheckpointKTFJava && variant <= CheckpointLGTEZJava
 }
 
 // EncodeCheckpoint writes a profile-independent, little-endian version 3

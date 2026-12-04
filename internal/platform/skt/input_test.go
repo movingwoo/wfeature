@@ -26,6 +26,51 @@ func TestMIDPCanvasReceivesHandsetCallKey(t *testing.T) {
 	}
 }
 
+func TestEZJavaCanvasKeysAndActions(t *testing.T) {
+	archive, err := Open(canvasJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive.Descriptor.EZJava = true
+	guest, err := Start(archive, testRuntimeOptions(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guest.Destroy(true) })
+	for _, tc := range []struct {
+		device, key, action int32
+		name                string
+	}{
+		{KeyCodeUp, -1, 1, "UP"}, {KeyCodeDown, -2, 6, "DOWN"}, {KeyCodeLeft, -3, 2, "LEFT"}, {KeyCodeRight, -4, 5, "RIGHT"},
+		{KeyCodeFire, -5, 8, "FIRE"}, {KeyCodeSoft1, -6, 0, "SOFT1"}, {KeyCodeSoft2, -7, 0, "SOFT2"}, {KeyCodeClear, -8, 0, "CLEAR"},
+		{KeyCodeCall, -10, 0, "CALL"}, {-1, -11, 0, "END"}, {13, -13, 0, "VOLUME UP"}, {14, -14, 0, "VOLUME DOWN"}, {'5', '5', 8, "5"},
+	} {
+		for _, event := range []KeyEventType{KeyPressed, KeyRepeated, KeyReleased} {
+			if err := guest.SendKey(event, tc.device); err != nil {
+				t.Fatal(err)
+			}
+			if got := invokeFixtureInt(t, guest, "CanvasMIDlet", "lastKeyCode"); got != tc.key {
+				t.Errorf("%s device %d delivered %d, want %d", event, tc.device, got, tc.key)
+			}
+		}
+		canvas := guest.currentDisplayable
+		action, _ := wipiStreamCall(t, guest, canvas, "getGameAction", "(I)I", jvm.IntValue(tc.key)).Int32()
+		if action != tc.action {
+			t.Errorf("key %d action %d, want %d", tc.key, action, tc.action)
+		}
+		if action != 0 && tc.device != '5' {
+			key, _ := wipiStreamCall(t, guest, canvas, "getKeyCode", "(I)I", jvm.IntValue(action)).Int32()
+			if key != tc.key {
+				t.Errorf("action %d returns key %d, want %d", action, key, tc.key)
+			}
+		}
+		name, _ := wipiStreamCall(t, guest, canvas, "getKeyName", "(I)Ljava/lang/String;", jvm.IntValue(tc.key)).Reference()
+		if name.Native != tc.name {
+			t.Errorf("key %d has name %q, want %q", tc.key, name.Native, tc.name)
+		}
+	}
+}
+
 func TestCanvasWithoutCommandsReceivesHandsetMenuKey(t *testing.T) {
 	archive, err := Open(canvasJAR)
 	if err != nil {

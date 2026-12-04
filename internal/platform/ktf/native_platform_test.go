@@ -159,12 +159,12 @@ func TestNativeFileInterface(t *testing.T) {
 	platform := newTestNativePlatform(t, map[string][]byte{"a title/data.bin": []byte("0123456789")})
 	name := nativeString(t, platform, "data.bin")
 
-	if got := nativeCall(t, platform.fileExists, 0, name); got != 1 {
-		t.Errorf("exists = %d, want 1 for a name the package carries", got)
+	if got := nativeCall(t, platform.fileExists, 0, name); got != 0 {
+		t.Errorf("exists = %d, want 0 for a name the package carries", got)
 	}
 	missing := nativeString(t, platform, "save.dat")
-	if got := nativeCall(t, platform.fileExists, 0, missing); got != 0 {
-		t.Errorf("exists = %d, want 0 for a name it does not", got)
+	if got := nativeCall(t, platform.fileExists, 0, missing); got != nativeFileFailed {
+		t.Errorf("exists = %d, want failure for a name it does not", got)
 	}
 
 	record, err := platform.client.Allocate(nativeFileRecordSize)
@@ -244,8 +244,8 @@ func TestNativeFileCreateThenReadWriteOpen(t *testing.T) {
 	}
 	nativeCall(t, platform.closeFile, file)
 
-	if got := nativeCall(t, platform.fileExists, 0, name); got != 1 {
-		t.Errorf("exists = %d after a write, want 1", got)
+	if got := nativeCall(t, platform.fileExists, 0, name); got != 0 {
+		t.Errorf("Test after a write = %d, want SUCCESS", got)
 	}
 	reopened := nativeCall(t, platform.openFile, 0, name, nativeModeRead)
 	if reopened == 0 {
@@ -1150,17 +1150,17 @@ func TestNativeInterfaceObjectAnswersItsReferenceCount(t *testing.T) {
 	client := platform.client
 	// A number nothing else serves, so what answers is what this builds.
 	const identifier = 0x0103028a
-	if _, err := client.InterfaceObject(identifier); err != nil {
+	object, err := client.InterfaceObject(identifier)
+	if err != nil {
 		t.Fatalf("build the interface object: %v", err)
 	}
 	surface := nativeInterfaceSurface(identifier)
-	for _, offset := range []uint32{nativeObjectAddRef, nativeObjectRelease} {
-		handler, ok := client.served[nativeSlotKey{surface: surface, slot: offset / 4}]
-		if !ok {
-			t.Fatalf("offset %#x of a new interface object is a trap", offset)
-		}
-		if got := nativeCall(t, handler); got == 0 {
-			t.Errorf("offset %#x answered 0, want the count", offset)
+	for _, tc := range []struct{ offset, count uint32 }{
+		{nativeObjectAddRef, 2}, {nativeObjectRelease, 1}, {nativeObjectRelease, 0},
+	} {
+		handler := servedSlot(t, platform, surface, tc.offset)
+		if got := nativeCall(t, handler, object); got != tc.count {
+			t.Errorf("offset %#x returned count %d, want %d", tc.offset, got, tc.count)
 		}
 	}
 	// A slot the platform serves itself is not replaced. The file interface's
@@ -1243,6 +1243,18 @@ func TestAsksForInterfaceVersionTellsTheGenerationsApart(t *testing.T) {
 	if !later.AsksForInterfaceVersion() {
 		t.Error("a module that gates on the version was read as one that does not")
 	}
+	// The ARM immediate can encode the same threshold with different rotations.
+	word := later.Module[0x14:]
+	for _, encoding := range []uint32{0xe3520801, 0xe3520904, 0xe3520a10} {
+		binary.LittleEndian.PutUint32(word, encoding)
+		if !later.AsksForInterfaceVersion() {
+			t.Errorf("version check with compare %#x was missed", encoding)
+		}
+	}
+	binary.LittleEndian.PutUint32(word, 0xe3530801)
+	if later.AsksForInterfaceVersion() {
+		t.Error("comparison read a different register from the version load")
+	}
 	// The 2005 module's own opening, which never reads the word.
 	earlier := make([]byte, 0x40)
 	for index, word := range []uint32{
@@ -1270,19 +1282,14 @@ func TestAsksForInterfaceVersionTellsTheGenerationsApart(t *testing.T) {
 	}
 }
 
-// TestNativeFileTestAnswersTheGenerationThatAsked covers the call the two
-// generations read the opposite ways round. Both readings were checked by
-// running them: the later modules take zero as "the name is there", and the
-// 2005 module takes non-zero as "the name is there" and loses its save when it
-// is told otherwise.
-func TestNativeFileTestAnswersTheGenerationThatAsked(t *testing.T) {
+func TestNativeFileTestReturnsStatus(t *testing.T) {
 	files := map[string][]byte{"a title/data.bin": []byte("0123456789")}
 	for _, testCase := range []struct {
 		name           string
 		module         []byte
 		there, missing uint32
 	}{
-		{name: "the 2005 module", module: nil, there: 1, missing: 0},
+		{name: "before the interface version gate", module: nil, there: 0, missing: nativeFileFailed},
 		{name: "a module that asks for a version", module: nativeGateModule(), there: 0, missing: nativeFileFailed},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -1366,12 +1373,12 @@ func TestNativeCancelTimerCancelsTheTimerItNames(t *testing.T) {
 		if got := nativeCall(t, platform.cancelTimer, 0, other[0], other[1]); got != 0 {
 			t.Fatalf("cancel answered %d, want BREW's SUCCESS", got)
 		}
-		if platform.frame == nil {
+		if len(platform.timers) == 0 {
 			t.Fatalf("cancelling %#x/%#x cancelled the frame", other[0], other[1])
 		}
 	}
 	nativeCall(t, platform.cancelTimer, 0, wipicrt.ImageBase, 0x1234)
-	if platform.frame != nil {
+	if len(platform.timers) != 0 {
 		t.Fatal("the frame survived the cancel that named it")
 	}
 	if ran, err := platform.Tick(context.Background()); err != nil || ran {
@@ -1380,7 +1387,7 @@ func TestNativeCancelTimerCancelsTheTimerItNames(t *testing.T) {
 	// No function cancels every timer of the context.
 	nativeCall(t, platform.schedule, 0, 50, wipicrt.ImageBase, 0x1234)
 	nativeCall(t, platform.cancelTimer, 0, 0, 0x1234)
-	if platform.frame != nil {
+	if len(platform.timers) != 0 {
 		t.Fatal("cancelling the context's timers left the frame")
 	}
 	// Cancelling a timer that was never set is harmless.
@@ -1676,6 +1683,26 @@ func TestNativeImageFactoryDescribesTheImage(t *testing.T) {
 	}
 	if !bytes.Equal(record, bytes.Repeat([]byte{0xee}, nativeImageInfoSize)) || flag != 0xee {
 		t.Errorf("for the 2005 module the factory wrote % x and flag %#x, want both left alone", record, flag)
+	}
+}
+
+func TestNativeCurrentApplicationDuringFactory(t *testing.T) {
+	platform := newTestNativePlatform(t, nil)
+	lookup := servedSlot(t, platform, NativePlatformTable, nativeSlotCurrentApplication)
+	if got := nativeCall(t, lookup); got != 0 {
+		t.Fatalf("before publication, current application = %#x", got)
+	}
+	var published [4]byte
+	binary.LittleEndian.PutUint32(published[:], 0x30024000)
+	if err := platform.client.core.Memory().Write(nativeApplicationOut, published[:]); err != nil {
+		t.Fatal(err)
+	}
+	if got := nativeCall(t, lookup); got != 0x30024000 {
+		t.Errorf("during initialization, current application = %#x", got)
+	}
+	platform.application = 0x30028000
+	if got := nativeCall(t, lookup); got != platform.application {
+		t.Errorf("after factory return, current application = %#x", got)
 	}
 }
 
@@ -2016,5 +2043,41 @@ func TestNativeRunLogsAreBounded(t *testing.T) {
 	}
 	if got := len(platform.ResourceNotes()); got != maxNativeRecordedNotes {
 		t.Errorf("resource notes kept %d entries, want %d", got, maxNativeRecordedNotes)
+	}
+}
+
+func TestNativeSubstringReturnsGuestAddress(t *testing.T) {
+	p := newTestNativePlatform(t, nil)
+	find := servedSlot(t, p, NativePlatformTable, 0xd8)
+	haystack := nativeString(t, p, "image/zlib")
+	for _, tc := range []struct {
+		needle string
+		want   uint32
+	}{{"/z", haystack + 5}, {"", haystack}, {"png", 0}} {
+		if got := nativeCall(t, find, haystack, nativeString(t, p, tc.needle)); got != tc.want {
+			t.Errorf("substring %q = %#x, want %#x", tc.needle, got, tc.want)
+		}
+	}
+}
+
+func TestNativeBusyPollOnManualClock(t *testing.T) {
+	clock := wipicrt.NewManualClock(time.Unix(123456, 0))
+	p := newTestNativePlatformOn(t, nil, clock)
+	read := servedSlot(t, p, NativePlatformTable, nativeSlotMilliseconds)
+	for range 32 {
+		nativeCall(t, read)
+	}
+	if got := nativeCall(t, read); got != 0 {
+		t.Fatalf("short burst advanced %d ms", got)
+	}
+	for range 300 {
+		nativeCall(t, read)
+	}
+	if got := nativeCall(t, read); got == 0 || got > 3 {
+		t.Fatalf("busy loop advanced %d ms", got)
+	}
+	clock.Advance(time.Second)
+	if got := nativeCall(t, read); got < 1001 || got > 1003 {
+		t.Fatalf("post-wait clock = %d ms", got)
 	}
 }

@@ -50,6 +50,27 @@ func TestJavaCheckpointSaveCacheCopiesShareAnAllocationBudget(t *testing.T) {
 	}
 }
 
+func TestCheckpointReadResourceHandleKeepsPackagedBytes(t *testing.T) {
+	store, err := backend.NewMemorySaveStore([]backend.SaveEntry{{Key: "fs/story", Data: []byte("player")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := &Runtime{Archive: &Archive{Entries: map[string][]byte{"story": []byte("13text")}}}
+	heap := newCheckpointHeap(guest, time.Now())
+	resource := &xFileData{name: "story", mode: xFileReadResource, open: true, cursor: 2}
+	ordinary := &xFileData{name: "story", mode: xFileRead, open: true}
+	heap.files = []*xFileData{resource, ordinary}
+	if err := heap.rebuildCheckpointSavesWithin(store, 128); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(resource.node.data[resource.cursor:]); got != "text" || !resource.node.borrowed {
+		t.Fatalf("restored resource = %q, borrowed %t", got, resource.node.borrowed)
+	}
+	if got := string(ordinary.node.data); got != "player" || ordinary.node == resource.node {
+		t.Fatalf("restored ordinary handle = %q", got)
+	}
+}
+
 // Eight handles on one path rebuild one shared copy: the budget a single copy
 // fits is enough, the path is read once, and every handle reads the same file.
 func TestJavaCheckpointHandlesOnOnePathShareOneCopy(t *testing.T) {

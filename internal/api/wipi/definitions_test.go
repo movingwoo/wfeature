@@ -18,6 +18,29 @@ func TestDefineInstallsTheSurfaceOverMIDP(t *testing.T) {
 	}
 }
 
+func TestAnnunciatorShowsTheHandsetStatus(t *testing.T) {
+	vm := newMachine(t)
+	bar, err := vm.NewObject(annunciatorClass, "(Z)V", jvm.IntValue(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shell, err := vm.IsSubclassOf(bar.ClassName, shellComponentClass); err != nil || !shell {
+		t.Fatalf("annunciator shell = %v, %v", shell, err)
+	}
+	for _, want := range []int32{0, 1} {
+		value, err := vm.InvokeVirtual(bar, "isShown", "()Z")
+		if got, getErr := value.Int32(); err != nil || getErr != nil || got != want {
+			t.Fatalf("isShown = %d, %v; want %d", got, err, want)
+		}
+		if _, err = vm.InvokeVirtual(bar, "show", "()V"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := vm.InvokeVirtual(bar, "hide", "()V"); !vm.IsGuestException(err, "java/lang/IllegalStateException") {
+		t.Fatalf("hide = %v", err)
+	}
+}
+
 // The whole design is that a WIPI class is its MIDP counterpart with the
 // standard's own additions on top: the display path, the paint scheduling and
 // the pixels are the ones already built. If one of these chains breaks, a Jlet

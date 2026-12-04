@@ -2,11 +2,12 @@ package skt
 
 import (
 	"fmt"
-	"github.com/movingwoo/wfeature/internal/api/wipi"
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/movingwoo/wfeature/internal/api/midp"
+	"github.com/movingwoo/wfeature/internal/api/wipi"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/curve"
 	"github.com/movingwoo/wfeature/internal/jvm"
@@ -67,6 +68,7 @@ type graphicsContext struct {
 	translateX int32
 	translateY int32
 	color      uint32
+	dotted     bool
 	font       *jvm.Object
 	// alpha is the blend factor a WIPI Graphics.setAlpha keeps. It is kept
 	// and reported and nothing draws with it yet — see wipi.go.
@@ -110,6 +112,12 @@ const canvasReservedRows = 16
 // this vendor keeps back. A screen too short to give them up reports what it
 // has rather than nothing.
 func (runtime *Runtime) canvasHeight() int32 {
+	if runtime.Archive != nil && runtime.Archive.Descriptor.EZJava {
+		noCommands, _ := runtime.Archive.Descriptor.Property("MIDletX-No-Command")
+		if strings.EqualFold(noCommands, "true") {
+			return int32(runtime.frameHeight)
+		}
+	}
 	if runtime.frameHeight <= canvasReservedRows {
 		return int32(runtime.frameHeight)
 	}
@@ -306,7 +314,14 @@ func (runtime *Runtime) postCanvasPaintLocked() error {
 
 func (runtime *Runtime) paintPendingCanvas() error {
 	runtime.displayMu.Lock()
-	if runtime.painting || !runtime.paintQueued || runtime.pendingPaint.empty() {
+	if runtime.painting {
+		// A worker may already be painting when the Host consumes the posted
+		// callback. Any newly dirty region still needs a later Host pass.
+		runtime.paintDeferred = runtime.paintQueued
+		runtime.displayMu.Unlock()
+		return nil
+	}
+	if !runtime.paintQueued || runtime.pendingPaint.empty() {
 		runtime.displayMu.Unlock()
 		return nil
 	}
@@ -402,6 +417,7 @@ func (runtime *Runtime) screenGraphics(clip paintRect) *jvm.Object {
 	// translation, and the default font; and, as a new WIPI Graphics would,
 	// XOR mode off and the solid stroke.
 	context := runtime.screenGraphicsContext
+	context.dotted = false
 	context.deviceClip = clip
 	context.clip = clip
 	context.translateX = 0
@@ -441,6 +457,33 @@ func (runtime *Runtime) setGraphicsGrayScale(_ *jvm.VM, arguments []jvm.Value) (
 	}
 	context.color = uint32(value)<<16 | uint32(value)<<8 | uint32(value)
 	return jvm.VoidValue(), nil
+}
+
+func (runtime *Runtime) setGraphicsStrokeStyle(_ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
+	context, err := graphicsReceiver(arguments)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	style, err := intArgument(arguments, 1)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if style != 0 && style != 1 {
+		return jvm.VoidValue(), newGuestException("java/lang/IllegalArgumentException", "unsupported stroke style")
+	}
+	context.dotted = style == 1
+	return jvm.VoidValue(), nil
+}
+
+func (runtime *Runtime) getGraphicsStrokeStyle(_ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
+	context, err := graphicsReceiver(arguments)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if context.dotted {
+		return jvm.IntValue(1), nil
+	}
+	return jvm.IntValue(0), nil
 }
 
 func (runtime *Runtime) getGraphicsColor(_ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
@@ -506,6 +549,7 @@ func (runtime *Runtime) resetGraphics(_ *jvm.VM, arguments []jvm.Value) (jvm.Val
 		return jvm.VoidValue(), err
 	}
 	context.clip = context.deviceClip
+	context.dotted = false
 	context.translateX = 0
 	context.translateY = 0
 	context.font = runtime.fontObject(fontSystem, fontPlain, fontMedium)
@@ -621,7 +665,7 @@ func (runtime *Runtime) fillGraphicsRect(_ *jvm.VM, arguments []jvm.Value) (jvm.
 // see it as one. The walk is bounded by what the fill can reach, because the
 // box comes from the guest and can be far larger than any surface.
 func (runtime *Runtime) graphicsCurve(
-	walk func(bounds curve.Bounds, x, y, width, height, first, second int32, emit curve.Emit) error,
+	walk func(bounds curve.Bounds, x, y, width, height, first, second int32, emit curve.Emit) error, outline bool,
 ) func(*jvm.VM, []jvm.Value) (jvm.Value, error) {
 	return func(_ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 		context, err := graphicsReceiver(arguments)
@@ -644,7 +688,16 @@ func (runtime *Runtime) graphicsCurve(
 		context.withDestinationWrite(func() {
 			walkErr = walk(context.curveBounds(), x, y, width, height, first, second, func(span curve.Span) error {
 				rect := context.translatedRect(span.X, span.Y, span.Width, 1).intersect(context.clip)
-				if !rect.empty() {
+				if rect.empty() {
+					return nil
+				}
+				if outline && context.dotted {
+					for x := rect.minX; x < rect.maxX; x++ {
+						if (x+rect.minY)&1 == 0 {
+							context.putColorPixel(int64(x), int64(rect.minY))
+						}
+					}
+				} else {
 					context.fillRect(rect)
 				}
 				return nil
@@ -773,8 +826,15 @@ func (context *graphicsContext) drawLine(x1, y1, x2, y2 int64) {
 		stepY = 1
 	}
 	err := deltaX + deltaY
+	phase := int64(x1Clipped) - x1
+	if -deltaY > deltaX {
+		phase = int64(y1Clipped) - y1
+	}
 	for {
-		context.putColorPixel(int64(x1Clipped), int64(y1Clipped))
+		if !context.dotted || phase&1 == 0 {
+			context.putColorPixel(int64(x1Clipped), int64(y1Clipped))
+		}
+		phase++
 		if x1Clipped == x2Clipped && y1Clipped == y2Clipped {
 			return
 		}

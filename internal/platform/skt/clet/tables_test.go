@@ -2,10 +2,12 @@ package clet
 
 import (
 	"testing"
+	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt/wipicrttest"
 	"github.com/movingwoo/wfeature/internal/testfixture"
 )
 
@@ -41,6 +43,7 @@ func TestSKTMediaFunctionsMapToRuntime(t *testing.T) {
 		13: wipicrt.WIPICMediaClipSetVolume,
 		14: wipicrt.WIPICMediaPlay,
 		17: wipicrt.WIPICMediaStop,
+		20: wipicrt.WIPICMediaSetVolume,
 		21: wipicrt.WIPICMediaVibrator,
 		24: wipicrt.WIPICMediaSetMuteState,
 		25: wipicrt.WIPICMediaGetMuteState,
@@ -69,6 +72,78 @@ func TestSKTRootSlotOrder(t *testing.T) {
 		if c.slot != c.want {
 			t.Errorf("SKT root %s = %d, want %d", c.name, c.slot, c.want)
 		}
+	}
+}
+
+func TestSKTExtendedGraphicsThroughGuestTable(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)
+	defer session.Close()
+	runtime := session.Client.runtime
+	table, err := runtime.ReadWord(session.Client.clet.root + sktRootGraphics*4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, index := range []uint32{sktGraphicsPropertyGet, sktGraphicsPropertySet} {
+		stub, err := runtime.ReadWord(table + index*4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := uint64(svcCategoryClet)<<32 | sktRootGraphics<<16 | uint64(index)
+		if runtime.StubKeys[stub] != want {
+			t.Errorf("graphics slot %d points at service %#x, want %#x", index, runtime.StubKeys[stub], want)
+		}
+	}
+}
+
+func TestSKTClipSetPositionRewindsLoadedAudio(t *testing.T) {
+	store, _ := backend.NewMemorySaveStore(nil)
+	session := fixtureSession(t, fixtureProgram(t, testfixture.SKTCletOptions{}), store)
+	defer session.Close()
+	runtime := session.Client.runtime
+	call := func(slot, arg0, arg1, arg2 uint32) uint32 {
+		t.Helper()
+		ctx := armcore.NewContext()
+		ctx.Registers[0], ctx.Registers[1], ctx.Registers[2] = arg0, arg1, arg2
+		got, err := runtime.handleCletCall(armcore.NewThread(ctx), sktRootMedia<<16|slot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	sound := wipicrttest.OneNoteSMAF()
+	clip := call(0, 0, uint32(len(sound)), 0)
+	if got := call(11, clip, 0, 0); got != 0 {
+		t.Fatalf("position zero before first play = %#x", got)
+	}
+	buf, err := runtime.AllocateBytes(sound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if put := call(4, clip, buf, uint32(len(sound))); put != uint32(len(sound)) {
+		t.Fatalf("put = %d", put)
+	}
+	if got := call(14, clip, 1, 0); got != 0 {
+		t.Fatalf("play = %#x", got)
+	}
+	handle := runtime.WIPICClips[clip].State.Handle
+	session.options.Clock.(*wipicrt.ManualClock).Advance(20 * time.Millisecond)
+	before, err := runtime.Client.Audio.Playback(handle, runtime.GuestElapsed())
+	if err != nil || before.Position <= 0 {
+		t.Fatalf("playback before rewind = %+v, %v", before, err)
+	}
+	if got := call(11, clip, 0, 0); got != 0 {
+		t.Fatalf("rewind = %#x", got)
+	}
+	after, err := runtime.Client.Audio.Playback(handle, runtime.GuestElapsed())
+	if err != nil || after.Position != 0 || !after.Playing {
+		t.Fatalf("playback after rewind = %+v, %v", after, err)
+	}
+	if got := call(11, clip, 5, 0); got != 0xfffffff0 {
+		t.Fatalf("unsupported seek = %#x", got)
+	}
+	if got := call(11, 0, 0, 0); got != wipicrt.WipiErrorCode {
+		t.Fatalf("invalid clip = %#x", got)
 	}
 }
 

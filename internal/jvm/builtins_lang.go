@@ -3,7 +3,6 @@ package jvm
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -646,24 +645,20 @@ func boxedLong(arguments []Value, index int) (int64, error) {
 // give rather than the host's, which is orders of magnitude larger and would
 // have a title allocate accordingly.
 func (vm *VM) registerRuntimeBuiltins() {
-	vm.builtin(RuntimeClass, "totalMemory", "()J", func(_ *VM, _ []Value) (Value, error) {
-		return LongValue(guestHeapBytes), nil
+	vm.builtin(RuntimeClass, "totalMemory", "()J", func(vm *VM, _ []Value) (Value, error) {
+		return LongValue(min(vm.heap.limit, guestHeapBytes)), nil
 	})
-	vm.builtin(RuntimeClass, "freeMemory", "()J", func(_ *VM, _ []Value) (Value, error) {
-		var statistics runtime.MemStats
-		runtime.ReadMemStats(&statistics)
-		used := int64(statistics.HeapAlloc)
-		if used >= guestHeapBytes {
-			// A host that is using more than the whole guest heap says
-			// nothing about the guest; report the floor rather than a
-			// negative number a title would read as an overflow.
-			return LongValue(guestHeapFloorBytes), nil
+	vm.builtin(RuntimeClass, "freeMemory", "()J", func(vm *VM, _ []Value) (Value, error) {
+		total := min(vm.heap.limit, guestHeapBytes)
+		vm.heap.mu.Lock()
+		defer vm.heap.mu.Unlock()
+		if vm.heap.cycleFinished() {
+			vm.heap.compact()
 		}
-		free := guestHeapBytes - used
-		if free < guestHeapFloorBytes {
-			free = guestHeapFloorBytes
-		}
-		return LongValue(free), nil
+		// Preserve the handset's headroom while the host can still admit
+		// allocations. A caller that configured a smaller VM sees its cap.
+		free := min(vm.heap.limit-vm.heap.charged, max(guestHeapFloorBytes, total-vm.heap.charged))
+		return LongValue(max(0, free)), nil
 	})
 	// Class.forName is how one title reaches a class it names in a string. It
 	// answers a class object for every name this VM can resolve, and the

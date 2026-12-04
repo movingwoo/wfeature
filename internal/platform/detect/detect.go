@@ -193,7 +193,7 @@ func Classify(data []byte) (Platform, Reason, error) {
 	if referencesSKVM(reader) {
 		return claim(reader, SKT)
 	}
-	if isKTFNativePackage(names, wrapper) {
+	if IsKTFNativePackage(names) {
 		return claim(reader, KTF)
 	}
 	// After the KTF pair, so an archive that pair already claimed keeps its
@@ -205,6 +205,9 @@ func Classify(data []byte) (Platform, Reason, error) {
 		return claim(reader, SKT)
 	}
 	if isLGTSyncExport(reader) {
+		return claim(reader, LGT)
+	}
+	if _, jar := EZJavaPackage(reader); jar != nil {
 		return claim(reader, LGT)
 	}
 	// A zip of zips is refused by its own shape rather than by a marker it has
@@ -325,24 +328,30 @@ func unreadableReason(data []byte) Reason {
 	return ReasonNotAnArchive
 }
 
-// isKTFNativePackage reports whether the entry names are the earlier KTF
-// package's. It is only asked after every marker has failed and after the
-// class scan, so it costs nothing on an archive that named itself and cannot
-// claim one whose classes say otherwise.
-func isKTFNativePackage(names []string, wrapper string) bool {
-	info, module := 0, 0
+// IsKTFNativePackage recognizes one module beside its MIF, or a module
+// accompanied by the matching resource and signature files of a BREW bundle.
+func IsKTFNativePackage(names []string) bool {
+	info, modules := 0, 0
+	var stem string
 	for _, name := range names {
-		if wrapper != "" {
-			name = strings.TrimPrefix(name, wrapper+"/")
-		}
-		switch {
-		case strings.EqualFold(path.Ext(name), ktfNativeInfoExtension):
+		ext := path.Ext(name)
+		switch strings.ToLower(ext) {
+		case ktfNativeInfoExtension:
 			info++
-		case strings.EqualFold(path.Ext(name), ktfNativeModuleExtension):
-			module++
+		case ktfNativeModuleExtension:
+			modules++
+			stem = strings.TrimSuffix(name, ext)
 		}
 	}
-	return info == 1 && module == 1
+	if modules != 1 || info != 0 {
+		return modules == 1 && info == 1
+	}
+	var signature, resources bool
+	for _, name := range names {
+		signature = signature || strings.EqualFold(name, stem+".sig")
+		resources = resources || strings.EqualFold(name, stem+".bar")
+	}
+	return signature && resources
 }
 
 // SKT's native package is the directory a handset installed a WIPI-C title

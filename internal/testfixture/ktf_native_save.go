@@ -244,6 +244,10 @@ func ktfNativeSaveArchive(frame bool) ([]byte, error) {
 		method(screenRectangle)
 		a.emit(lgtLdr(0, 4, screen))
 		method(screenPresent)
+		a.emit(lgtLdr(0, 4, platform), lgtMovImm(1, 16))
+		a.literal(2, draw)
+		a.emit(lgtMovReg(3, 4))
+		method(platformSchedule)
 		a.emit(lgtMovImm(0, 1), lgtPopPC)
 	}
 

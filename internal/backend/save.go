@@ -21,6 +21,9 @@ type SaveStore interface {
 	StoreSave(name string, data []byte) error
 }
 
+// ErrSaveDirectory reports a write whose destination is an existing directory.
+var ErrSaveDirectory = errors.New("save destination is a directory")
+
 // SaveReader distinguishes a missing entry from a failed read. Legacy stores
 // remain usable through ReadSave, but cannot report errors they already hide.
 type SaveReader interface {
@@ -267,6 +270,9 @@ func writeSaveFile(path string, data []byte) error {
 		return err
 	}
 	if err := os.Rename(written, path); err != nil {
+		if keyIsDirectory(path) {
+			return fmt.Errorf("%w: %w", ErrSaveDirectory, err)
+		}
 		return err
 	}
 	committed = true

@@ -11,8 +11,7 @@ import (
 
 // The session driver is the Host-facing API that runs one Clet. It mirrors the
 // KTF session's driving surface — TickFor, SendKey, Frame — so a Host runs a
-// Clet the same way it runs a KTF title. A Clet has no cards, guest threads or
-// pointer, so the driver is the timer-and-event service round and nothing else.
+// Clet the same way it runs a KTF title. A Clet runs its own timer and event entries.
 
 // Tick runs one service round: the timers the frames come from, the events the
 // program posted, a repaint it asked for, and the audio each round does.
@@ -88,11 +87,32 @@ func (session *Session) SendKey(ctx context.Context, eventType, key int32) error
 	return session.Client.sendCletKey(ctx, eventType, key)
 }
 
-// SendPointer is a no-op: a Clet's event entry takes keys only.
-func (session *Session) SendPointer(ctx context.Context, eventType, x, y int32) error { return nil }
+// SendPointer lends the event entry a two-word {x,y} record for this call.
+// The handler copies both words before dispatching to its own input objects.
+func (session *Session) SendPointer(ctx context.Context, eventType, x, y int32) error {
+	if !session.HasPointer() {
+		return fmt.Errorf("SKT Clet has no pointer handler")
+	}
+	switch eventType {
+	case CletEventPointerPressed, CletEventPointerDragged, CletEventPointerReleased:
+	default:
+		return fmt.Errorf("unknown SKT Clet pointer event %d", eventType)
+	}
+	client := session.Client
+	client.Run.Lock()
+	defer client.Run.Unlock()
+	coordinates, err := client.runtime.AllocateWords([]uint32{uint32(x), uint32(y)})
+	if err != nil {
+		return err
+	}
+	defer client.runtime.Arena.Release(coordinates, 8)
+	return client.sendCletEvent(ctx, eventType, int32(coordinates), 0)
+}
 
-// HasPointer reports that a Clet takes no pointer input.
-func (session *Session) HasPointer() bool { return false }
+// HasPointer reports whether this program has a known touchscreen handler.
+func (session *Session) HasPointer() bool {
+	return session != nil && session.Client != nil && session.Client.clet != nil && session.Client.clet.program.PointerEvents
+}
 
 // Pause and Resume run the program's own pause and resume entries.
 func (session *Session) Pause(ctx context.Context) error {

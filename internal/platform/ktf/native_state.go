@@ -89,6 +89,22 @@ type nativeFrameState struct {
 	Interval, Remaining time.Duration
 	Function, Context   uint32
 }
+
+func (f nativeFrameState) validate(memory *armcore.Memory, speed float64) error {
+	if f.Interval <= 0 || f.Interval > time.Duration(math.MaxUint32)*time.Millisecond || f.Remaining == math.MinInt64 ||
+		math.Abs(float64(f.Remaining))/speed >= float64(math.MaxInt64) || f.Function == 0 {
+		return fmt.Errorf("KTF native checkpoint has an invalid timer")
+	}
+	width := 4
+	if f.Function&1 != 0 {
+		width = 2
+	}
+	if f.Function&1 == 0 && f.Function&3 != 0 {
+		return fmt.Errorf("KTF native checkpoint has an unaligned timer")
+	}
+	return memory.ValidateRange(f.Function&^1, uint64(width), armcore.PermissionExecute)
+}
+
 type nativeColourState struct{ Item, Colour uint32 }
 
 func captureNativePixels(frame *image.RGBA) (nativePixelsState, error) {
@@ -206,8 +222,8 @@ func (session *NativeSession) captureNativeState(now time.Time) (nativeState, er
 		}
 		saved.Files = append(saved.Files, record)
 	}
-	if platform.frame != nil {
-		frame := platform.frame
+	if len(platform.timers) > 0 {
+		frame := platform.timers[0]
 		saved.Frame = &nativeFrameState{frame.interval, frame.due.Sub(now), frame.function, frame.context}
 	}
 	for _, item := range slices.Sorted(maps.Keys(platform.colours)) {
@@ -362,10 +378,7 @@ func (saved nativeState) validate(memory *armcore.Memory) error {
 		}
 	}
 	if saved.Frame != nil {
-		if saved.Frame.Interval <= 0 || saved.Frame.Interval > time.Duration(math.MaxUint32)*time.Millisecond || saved.Frame.Remaining == math.MinInt64 || math.Abs(float64(saved.Frame.Remaining))/saved.Speed >= float64(math.MaxInt64) {
-			return invalid()
-		}
-		if err := function(saved.Frame.Function); err != nil {
+		if err := saved.Frame.validate(memory, saved.Speed); err != nil {
 			return err
 		}
 	}
@@ -442,12 +455,7 @@ func restoreNativeState(archive *NativeArchive, saved nativeState, options Nativ
 	}
 	for _, object := range saved.Interfaces {
 		client.interfaces[object.Identifier] = object.Address
-		for _, offset := range []uint32{nativeObjectAddRef, nativeObjectRelease} {
-			key := nativeSlotKey{nativeInterfaceSurface(object.Identifier), offset / 4}
-			if _, exists := client.served[key]; !exists {
-				client.served[key] = nativeAnswerOne
-			}
-		}
+		client.serveReferences(nativeInterfaceSurface(object.Identifier))
 	}
 	platform.SetSpeed(saved.Speed)
 	now := platform.clock.Now()
@@ -472,7 +480,7 @@ func restoreNativeState(archive *NativeArchive, saved nativeState, options Nativ
 	platform.listeners, platform.posted = slices.Clone(saved.Listeners), slices.Clone(saved.Posted)
 	platform.timedDue, platform.timedRunning = saved.TimedDue.restore(now), saved.TimedRunning
 	if frame := saved.Frame; frame != nil {
-		platform.frame = &nativeSchedule{frame.Interval, frame.Function, frame.Context, now.Add(frame.Remaining)}
+		platform.timers = []nativeSchedule{{frame.Interval, frame.Function, frame.Context, now.Add(frame.Remaining)}}
 	}
 	platform.colours = map[uint32]uint32{}
 	for _, colour := range saved.Colours {

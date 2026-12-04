@@ -235,6 +235,41 @@ func longDefinition() ClassDefinition {
 	}
 }
 
+// CLDC floating-point coordinates are sometimes boxed before being narrowed
+// to pixel positions. Use the same float-to-int conversion as bytecode f2i.
+func floatDefinition() ClassDefinition {
+	return ClassDefinition{
+		Name: FloatClass, SuperName: ObjectClass, Access: AccessPublic | AccessFinal,
+		Fields: []FieldDefinition{{Name: "value", Descriptor: "F", Access: AccessPrivate | AccessFinal}},
+		Methods: []MethodDefinition{
+			{Name: "<init>", Descriptor: "(F)V", Access: AccessPublic, Body: func(call *Invocation, args []Value) (Value, error) {
+				receiver, err := requireObject(args, 0)
+				if err != nil {
+					return VoidValue(), err
+				}
+				return VoidValue(), call.vm.SetField(receiver, FloatClass, "value", "F", args[1])
+			}},
+			{Name: "floatValue", Descriptor: "()F", Access: AccessPublic, Body: boxedFloatValue},
+			{Name: "intValue", Descriptor: "()I", Access: AccessPublic, Body: func(call *Invocation, args []Value) (Value, error) {
+				value, err := boxedFloatValue(call, args)
+				if err != nil {
+					return VoidValue(), err
+				}
+				f, err := value.Float32()
+				return IntValue(floatToInt32(float64(f))), err
+			}},
+		},
+	}
+}
+
+func boxedFloatValue(call *Invocation, args []Value) (Value, error) {
+	receiver, err := requireObject(args, 0)
+	if err != nil {
+		return VoidValue(), err
+	}
+	return call.vm.Field(receiver, FloatClass, "value", "F")
+}
+
 func byteDefinition() ClassDefinition {
 	native := AccessPublic | AccessNative
 	staticNative := AccessPublic | AccessStatic | AccessNative

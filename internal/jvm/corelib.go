@@ -60,6 +60,7 @@ func coreLibraryDefinitions() []ClassDefinition {
 		booleanDefinition(),
 		integerDefinition(),
 		longDefinition(),
+		floatDefinition(),
 		byteDefinition(),
 		shortDefinition(),
 		characterDefinition(),

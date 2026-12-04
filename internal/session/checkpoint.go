@@ -55,7 +55,7 @@ func cletOptions(options Options) clet.SessionOptions {
 
 func ktfNativeOptions(options Options) ktf.NativeSessionOptions {
 	return ktf.NativeSessionOptions{DisableAuthentication: options.DisableAuthentication, SaveStore: options.SaveStore, AudioSink: options.AudioSink,
-		Speed: options.Speed, Logger: options.Logger, Width: options.width(), Height: options.height(), Clock: options.Clock}
+		Speed: options.Speed, Logger: options.Logger, Width: options.Width, Height: options.Height, Clock: options.Clock}
 }
 
 func lgtOptions(options Options) lgt.SessionOptions {
@@ -295,7 +295,7 @@ func (a PreparedArchive) restoreCheckpoint(ctx context.Context, data []byte, opt
 	switch checkpoint.Variant {
 	case backend.CheckpointKTFJava, backend.CheckpointKTFModule, backend.CheckpointKTFNative:
 		platform = detect.KTF
-	case backend.CheckpointLGTClet, backend.CheckpointLGTJava:
+	case backend.CheckpointLGTClet, backend.CheckpointLGTJava, backend.CheckpointLGTEZJava:
 		platform = detect.LGT
 	case backend.CheckpointSKTScript, backend.CheckpointSKTJava, backend.CheckpointSKTClet:
 		platform = detect.SKT
@@ -345,9 +345,9 @@ func (a PreparedArchive) restoreCheckpoint(ctx context.Context, data []byte, opt
 
 // restoreEngine prepares the platform session a checkpoint records and
 // commits it in place of the one previous was running, which has to be the
-// same kind. Each kind first refuses the holds it cannot have: a pointer on
-// every platform but KTF's descriptor package, and a repeat or pad on the ones
-// whose keys are a press and a release.
+// same kind. Each kind first refuses the holds it cannot have: a pointer on a
+// platform with no touch handler and a repeat or pad on the ones whose keys
+// are a press and a release.
 // Validation stops after checking the prepared engine's open saves.
 func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Checkpoint, platform detect.Platform, saved checkpointSessionState, options Options, previous *Session, validateOnly bool) (engine, error) {
 	switch {
@@ -380,7 +380,7 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 			return nil, err
 		}
 		return sktScriptEngine{script, surface}, nil
-	case checkpoint.Variant == backend.CheckpointSKTJava:
+	case checkpoint.Variant == backend.CheckpointSKTJava || checkpoint.Variant == backend.CheckpointLGTEZJava:
 		if saved.Pointer.Down || saved.Pad.Down {
 			return nil, fmt.Errorf("SKT checkpoint has unsupported shared pointer or pad ownership")
 		}
@@ -413,14 +413,12 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 		}
 		return sktJavaEngine{runtime, surface}, nil
 	case checkpoint.Variant == backend.CheckpointSKTClet:
-		// A Clet's events are a press and a release: it takes no pointer and
-		// has no repeat event, so neither can be held at this layer.
-		if saved.Pointer.Down || saved.Repeat.Held {
-			return nil, fmt.Errorf("SKT Clet checkpoint has unsupported pointer or repeat ownership")
-		}
 		program, _, err := sktNativeProgram(archive, options.DisableAuthentication)
 		if err != nil {
 			return nil, err
+		}
+		if saved.Repeat.Held || saved.Pointer.Down && !program.PointerEvents {
+			return nil, fmt.Errorf("SKT Clet checkpoint has unsupported pointer or repeat ownership")
 		}
 		prepared, err := clet.PrepareCheckpoint(program, checkpoint, cletOptions(options))
 		if err != nil {

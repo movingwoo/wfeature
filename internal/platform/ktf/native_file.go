@@ -3,6 +3,7 @@ package ktf
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -35,14 +36,8 @@ const (
 	// has room, and puts "not enough file system memory" on the screen when
 	// the answer is no.
 	//
-	// **The two generations of this package disagree about the answer**, and
-	// both readings were checked by running them. The later modules take zero
-	// as "the name is there" — one reads the file on a zero and authenticates
-	// over the network on anything else, the other loads its data on a zero —
-	// and the 2005 module takes non-zero as "the name is there", skipping the
-	// create beside it and, when the answer is turned round, losing its save
-	// and seven eighths of its drawing. So the answer is the asking module's
-	// generation, and AsksForInterfaceVersion is what says which one that is.
+	// IFileMgr_Test returns SUCCESS for a readable existing name. The applet
+	// may invert that status in its own boolean wrapper before selecting a slot.
 	nativeFileExists = 0x1c
 	nativeFileCreate = 0x10
 	// nativeFileInformation takes a name and a record to fill. The module
@@ -203,11 +198,29 @@ func (platform *NativePlatform) AttachSaves(store wipicrt.SaveStore) {
 	platform.saves = store
 }
 
-// nativeSaveKey scopes one of the title's files inside the save store. It is
-// the same "fs/" space the descriptor package's guest filesystem uses, because
-// it is the same kind of thing: a file the title names and writes.
+// File handles use bare names. Database handles carry a db/ prefix in the
+// same pending-write table, but persist outside the guest file tree.
 func nativeSaveKey(name string) string {
+	if db, ok := strings.CutPrefix(name, nativeDBPrefix); ok {
+		return "brew-db/" + db
+	}
 	return "fs/" + name
+}
+
+const nativeDBFileAlias = "brew-files/db"
+
+func readNativeSave(store wipicrt.SaveStore, key string) ([]byte, bool, error) {
+	data, ok, err := backend.ReadSave(store, nativeSaveKey(key))
+	if err != nil || ok {
+		return data, ok, err
+	}
+	switch {
+	case strings.HasPrefix(key, nativeDBPrefix):
+		return backend.ReadSave(store, "fs/"+key)
+	case key == "db":
+		return backend.ReadSave(store, nativeDBFileAlias)
+	}
+	return nil, false, nil
 }
 
 // nativeFileKey is what a file is kept under, in the session's own table and
@@ -243,7 +256,7 @@ func (platform *NativePlatform) contents(name string) ([]byte, bool, error) {
 // a store that bounds what is read.
 func (platform *NativePlatform) stored(store wipicrt.SaveStore, name string) ([]byte, bool, error) {
 	if store != nil {
-		data, ok, err := backend.ReadSave(store, nativeSaveKey(nativeFileKey(name)))
+		data, ok, err := readNativeSave(store, nativeFileKey(name))
 		if err != nil {
 			return nil, false, err
 		}
@@ -454,16 +467,7 @@ func (platform *NativePlatform) fileExists(thread *armcore.Thread) (uint32, erro
 	if err != nil {
 		return 0, err
 	}
-	if platform.archive.AsksForInterfaceVersion() {
-		return platform.fileResult(ok), nil
-	}
-	// The older generation reads it the other way round, and its own create
-	// call beside this one is what says so.
-	platform.fileFailure = 0
-	if ok {
-		return 1, nil
-	}
-	return 0, nil
+	return platform.fileResult(ok), nil
 }
 
 // createFile makes an empty file.
@@ -518,6 +522,38 @@ func (platform *NativePlatform) keep(key string, data []byte) {
 	platform.unsaved[key] = true
 }
 
+// A store created by the earlier database writer can already have a directory
+// at fs/db. Keep its children readable when the guest later creates a file
+// called db. A store without listing can still distinguish an existing file.
+func (platform *NativePlatform) storeWritten(key string) error {
+	path := nativeSaveKey(key)
+	if key == "db" {
+		children, listed, err := backend.ListSaves(platform.saves, path)
+		if err != nil {
+			return err
+		}
+		if !listed {
+			_, present, err := backend.ReadSaveLimit(platform.saves, path, 0)
+			if err != nil && !backend.SaveOverLimit(err) {
+				return err
+			}
+			if err == nil && !present {
+				path = nativeDBFileAlias
+			}
+		} else if len(children) != 0 {
+			path = nativeDBFileAlias
+		}
+	}
+	data := platform.written[key]
+	err := platform.saves.StoreSave(path, data)
+	// An interrupted legacy write may have left an empty directory, which
+	// has no keys to list. Only that destination conflict selects the alias.
+	if path == "fs/db" && errors.Is(err, backend.ErrSaveDirectory) {
+		return platform.saves.StoreSave(nativeDBFileAlias, data)
+	}
+	return err
+}
+
 // FlushSaves writes what the title has changed out to the store. It is called
 // where a write burst ends rather than inside one, so nothing a title wrote is
 // left only in memory. It asks the store once for each file and does not ask
@@ -539,7 +575,7 @@ func (platform *NativePlatform) flushSave(key string) {
 	if platform.saves == nil || !platform.unsaved[key] {
 		return
 	}
-	if err := platform.saves.StoreSave(nativeSaveKey(key), platform.written[key]); err != nil {
+	if err := platform.storeWritten(key); err != nil {
 		// A store that refuses is not the title's problem: it wrote what it
 		// wrote, and the session still reads it back. The Host's log is where
 		// a failing store belongs. The name is kept, because a quick save, a
@@ -589,7 +625,7 @@ func (platform *NativePlatform) storePending() (int, error) {
 		failure error
 	)
 	for _, key := range platform.pendingSaves() {
-		if err := platform.saves.StoreSave(nativeSaveKey(key), platform.written[key]); err != nil {
+		if err := platform.storeWritten(key); err != nil {
 			platform.storeFailures++
 			if failure == nil {
 				failure = err
@@ -629,7 +665,7 @@ func (platform *NativePlatform) closeSaves() {
 		return
 	}
 	for _, key := range platform.pendingSaves() {
-		if err := platform.saves.StoreSave(nativeSaveKey(key), platform.written[key]); err != nil {
+		if err := platform.storeWritten(key); err != nil {
 			platform.storeFailures++
 		}
 	}

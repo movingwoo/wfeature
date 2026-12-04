@@ -1,4 +1,4 @@
-package lgt
+package lgt_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/ktf"
+	"github.com/movingwoo/wfeature/internal/platform/lgt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
 
@@ -137,7 +138,7 @@ var localLadderKeys = []string{"fire", "soft1", "soft2", "5", "down"}
 func TestLocalLGTArchivesSustainAFrame(t *testing.T) {
 	testlocal.Enabled(t, "WFEATURE_LGT_SUSTAINED_ACCEPTANCE", "run ignored local LGT archives past their first frame")
 	sustain := testlocal.Int(t, "WFEATURE_LGT_SUSTAIN_TICKS", localLadderSustainTicks)
-	eachLocalLGTArchive(t, func(t *testing.T, _ string, launch func(*testing.T) *Session) {
+	eachLocalLGTArchive(t, func(t *testing.T, _ string, launch func(*testing.T) lgtLadderSession) {
 		for launched := 1; ; launched++ {
 			session := launch(t)
 			painted, ticks, why := tickToFirstFrame(session)
@@ -148,14 +149,14 @@ func TestLocalLGTArchivesSustainAFrame(t *testing.T) {
 			}
 			before := session.Flushes()
 			ran, err := tickFor(session, sustain)
-			if errors.Is(err, ErrGuestExited) {
+			if errors.Is(err, lgt.ErrGuestExited) {
 				if launched < localLadderLaunches {
 					continue
 				}
 				t.Fatalf("the title ended itself %d ticks after its first frame, on its second launch", ran)
 			}
 			if err != nil {
-				t.Fatalf("tick %d after the first frame: %v\n\n%s", ran, err, FormatSVCTrace(session.SVCTrace()))
+				t.Fatalf("tick %d after the first frame: %v\n\n%s", ran, err, lgt.FormatSVCTrace(session.SVCTrace()))
 			}
 			// A title that is still flushing is drawing; one that is not may
 			// still be running a loop that draws only when something changes,
@@ -175,7 +176,7 @@ func TestLocalLGTArchivesSustainAFrame(t *testing.T) {
 func TestLocalLGTArchivesAnswerAKey(t *testing.T) {
 	testlocal.Enabled(t, "WFEATURE_LGT_INTERACTIVE_ACCEPTANCE", "send keys to ignored local LGT archives")
 	hold := testlocal.Int(t, "WFEATURE_LGT_HOLD_TICKS", localLadderHoldTicks)
-	eachLocalLGTArchive(t, func(t *testing.T, saves string, launch func(*testing.T) *Session) {
+	eachLocalLGTArchive(t, func(t *testing.T, saves string, launch func(*testing.T) lgtLadderSession) {
 		for launched := 1; ; launched++ {
 			// What the save directory held before this launch. A launch that
 			// answers no key is only worth repeating if it wrote something for
@@ -201,7 +202,7 @@ func TestLocalLGTArchivesAnswerAKey(t *testing.T) {
 			for round := 1; round <= ladder.SettleRounds; round++ {
 				rounds = round
 				screen, settled, waited, err := tickUntilSettled(session)
-				if errors.Is(err, ErrGuestExited) {
+				if errors.Is(err, lgt.ErrGuestExited) {
 					ended = fmt.Sprintf("%d ticks after its first frame, before the screen settled", waited)
 					break
 				}
@@ -232,7 +233,7 @@ func TestLocalLGTArchivesAnswerAKey(t *testing.T) {
 					break
 				}
 				left, opening, err := tickUntilScreenMoves(session, screen, localLadderOpeningTicks)
-				if errors.Is(err, ErrGuestExited) {
+				if errors.Is(err, lgt.ErrGuestExited) {
 					ended = fmt.Sprintf("%d ticks into waiting for its opening to move on", opening)
 					break
 				}
@@ -278,7 +279,7 @@ type keyAnswer struct {
 // the first that drew something the screen never held. The third value names
 // the key the title ended itself under, which is a different answer from "no
 // key moved it" and is the caller's to relaunch on.
-func pressEachKey(t *testing.T, session *Session, screen *ladder.Watcher, hold int) (keyAnswer, int, string, error) {
+func pressEachKey(t *testing.T, session lgtLadderSession, screen *ladder.Watcher, hold int) (keyAnswer, int, string, error) {
 	t.Helper()
 	answer := keyAnswer{}
 	for _, name := range localLadderKeys {
@@ -288,7 +289,7 @@ func pressEachKey(t *testing.T, session *Session, screen *ladder.Watcher, hold i
 		}
 		answer.tried = append(answer.tried, name)
 		changed, after, err := pressAndWatch(session, uint32(code), screen, hold, localLadderReleaseTicks)
-		if errors.Is(err, ErrGuestExited) {
+		if errors.Is(err, lgt.ErrGuestExited) {
 			return answer, after, name, nil
 		}
 		if err != nil {
@@ -305,7 +306,7 @@ func pressEachKey(t *testing.T, session *Session, screen *ladder.Watcher, hold i
 // tickUntilScreenMoves ticks with nothing held and reports whether the screen
 // leaves the set it settled on. That is a title whose opening is still
 // running: what it moves to is a screen the rung has not asked yet.
-func tickUntilScreenMoves(session *Session, screen *ladder.Watcher, budget int) (moved bool, waited int, err error) {
+func tickUntilScreenMoves(session lgtLadderSession, screen *ladder.Watcher, budget int) (moved bool, waited int, err error) {
 	for ; waited < budget; waited++ {
 		if err := session.Tick(context.Background()); err != nil {
 			return false, waited, err
@@ -336,7 +337,7 @@ func afterRestart(launched int) string {
 // One subtest per archive is what lets a report name the archive a refusal
 // came from; a count at the end of a log says a number where a report needs a
 // name.
-func eachLocalLGTArchive(t *testing.T, ask func(t *testing.T, saves string, launch func(*testing.T) *Session)) {
+func eachLocalLGTArchive(t *testing.T, ask func(t *testing.T, saves string, launch func(*testing.T) lgtLadderSession)) {
 	t.Helper()
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
@@ -364,25 +365,9 @@ func eachLocalLGTArchive(t *testing.T, ask func(t *testing.T, saves string, laun
 			// every launch of this archive: a second launch has to see what
 			// the first one wrote or it is not a second run.
 			saves := t.TempDir()
-			ask(t, saves, func(t *testing.T) *Session {
+			ask(t, saves, func(t *testing.T) lgtLadderSession {
 				t.Helper()
-				ctx := context.Background()
-				session, err := StartSession(ctx, data, SessionOptions{
-					SaveRoot: saves,
-					TraceSVC: 16,
-				})
-				if err != nil {
-					if errors.Is(err, ErrJavaAppUnsupported) {
-						t.Skip("LGT Java app, which this platform does not support")
-					}
-					var failure *StartFailure
-					if errors.As(err, &failure) && len(failure.Trace) > 0 {
-						t.Fatalf("start: %v\n\n%s", err, FormatSVCTrace(failure.Trace))
-					}
-					t.Fatalf("start: %v", err)
-				}
-				t.Cleanup(func() { session.Close(context.Background()) })
-				return session
+				return startLGTLadderSession(t, data, saves)
 			})
 		})
 		ran++
@@ -399,13 +384,13 @@ func eachLocalLGTArchive(t *testing.T, ask func(t *testing.T, saves string, laun
 // covers a title that ran out of ticks, one that ended itself, and one whose
 // first tick refused, and a rung that reported all three the same way would
 // send whoever read it to the wrong place.
-func tickToFirstFrame(session *Session) (painted bool, ticks int, why string) {
+func tickToFirstFrame(session lgtLadderSession) (painted bool, ticks int, why string) {
 	for ; ticks < localLadderBootTicks; ticks++ {
 		if session.Flushes() > 0 && framePainted(session) {
 			return true, ticks, ""
 		}
 		if err := session.Tick(context.Background()); err != nil {
-			if errors.Is(err, ErrGuestExited) {
+			if errors.Is(err, lgt.ErrGuestExited) {
 				return false, ticks, "the title ended itself before it painted"
 			}
 			return false, ticks, fmt.Sprintf("the title refused a tick before it painted: %v", err)
@@ -417,7 +402,7 @@ func tickToFirstFrame(session *Session) (painted bool, ticks int, why string) {
 // framePainted reports whether the presented frame has anything lit in it. An
 // all-black screen is what a title that flushed before it drew presents, and
 // counting it as a first frame would put a title on a rung it never reached.
-func framePainted(session *Session) bool {
+func framePainted(session lgtLadderSession) bool {
 	frame, width, height, _ := session.Frame()
 	if width == 0 || height == 0 {
 		return false
@@ -431,7 +416,7 @@ func framePainted(session *Session) bool {
 }
 
 // tickFor advances a session and reports how far it got.
-func tickFor(session *Session, ticks int) (int, error) {
+func tickFor(session lgtLadderSession, ticks int) (int, error) {
 	for ran := 0; ran < ticks; ran++ {
 		if err := session.Tick(context.Background()); err != nil {
 			return ran, err
@@ -444,7 +429,7 @@ func tickFor(session *Session, ticks int) (int, error) {
 // that ends itself while it is being waited on is a different answer from one
 // that is still animating, so the error travels rather than being folded into
 // "not settled".
-func tickUntilSettled(session *Session) (screen *ladder.Watcher, settled bool, waited int, err error) {
+func tickUntilSettled(session lgtLadderSession) (screen *ladder.Watcher, settled bool, waited int, err error) {
 	screen = &ladder.Watcher{}
 	screen.Observe(session.FrameDigest())
 	for ; waited < localLadderSettleLimit; waited++ {
@@ -462,7 +447,7 @@ func tickUntilSettled(session *Session) (screen *ladder.Watcher, settled bool, w
 // draws content the settled screen never held. The comparison is against the
 // set the screen was cycling through rather than against one frame of it: a
 // blinking prompt differs from any single frame of itself.
-func pressAndWatch(session *Session, key uint32, screen *ladder.Watcher, hold, after int) (bool, int, error) {
+func pressAndWatch(session lgtLadderSession, key uint32, screen *ladder.Watcher, hold, after int) (bool, int, error) {
 	ctx := context.Background()
 	session.SendKey(true, key)
 	elapsed := 0

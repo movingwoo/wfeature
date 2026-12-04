@@ -41,9 +41,10 @@ const (
 	FontClass       = "org/kwis/msp/lcdui/Font"
 	EventQueueClass = "org/kwis/msp/lcdui/EventQueue"
 
-	BackLightClass  = "org/kwis/msp/handset/BackLight"
-	FileClass       = "org/kwis/msp/io/File"
-	FileSystemClass = "org/kwis/msp/io/FileSystem"
+	BackLightClass       = "org/kwis/msp/handset/BackLight"
+	HandsetPropertyClass = "org/kwis/msp/handset/HandsetProperty"
+	FileClass            = "org/kwis/msp/io/File"
+	FileSystemClass      = "org/kwis/msp/io/FileSystem"
 
 	DataBaseClass                = "org/kwis/msp/db/DataBase"
 	DataBaseExceptionClass       = "org/kwis/msp/db/DataBaseException"
@@ -53,6 +54,7 @@ const (
 
 	ClipClass         = "org/kwis/msp/media/Clip"
 	PlayerClass       = "org/kwis/msp/media/Player"
+	VolumeClass       = "org/kwis/msp/media/Volume"
 	PlayListenerClass = "org/kwis/msp/media/PlayListener"
 	VibratorClass     = "org/kwis/msp/media/Vibrator"
 

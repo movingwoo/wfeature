@@ -5,8 +5,11 @@ import (
 	"compress/zlib"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
+
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 )
 
 // The `.daf` executable, as both local titles lay it out (2026-10-30; see
@@ -76,7 +79,7 @@ type NativeEntries struct {
 type NativeExecutable struct {
 	// Code is the code region with its read-only data, linked at zero.
 	Code []byte
-	// Data is the initialised data, linked at NativeDataLink.
+	// Data starts at NativeDataLink and includes any zero-filled words that need relocation.
 	Data []byte
 	// BSSSize is the zero-filled region after the data.
 	BSSSize uint32
@@ -95,6 +98,12 @@ type NativeExecutable struct {
 	// image; see Load.
 	codeRelocations []uint32
 	dataRelocations []uint32
+}
+
+// HasPointerEvents reports a Clet event entry that handles coordinates from a touchscreen.
+func (executable *NativeExecutable) HasPointerEvents() bool {
+	return executable != nil && compatibility.HasFix("skt", compatibility.NativeModule,
+		hex.EncodeToString(executable.Digest[:]), compatibility.SKTNativePointerEvents)
 }
 
 // ParseNativeExecutable validates a `.daf` and splits it into its regions.
@@ -185,9 +194,18 @@ func ParseNativeExecutable(image []byte) (*NativeExecutable, error) {
 	}
 	executable.Entries = NativeEntries{Start: entries[0], Destroy: entries[1], Pause: entries[2], Resume: entries[3], Paint: entries[4], Event: entries[5]}
 	var err error
-	executable.codeRelocations, executable.dataRelocations, err = parseNativeRelocations(image[relocationStart:resourceStart], codeSize, dataSize)
+	executable.codeRelocations, executable.dataRelocations, err = parseNativeRelocations(image[relocationStart:resourceStart], codeSize, dataSize+bssSize)
 	if err != nil {
 		return nil, err
+	}
+	// A zero-initialized word can hold the linked code address zero. Only
+	// materialize BSS through the last word to which Load must add the base.
+	if offsets := executable.dataRelocations; len(offsets) > 0 {
+		end := uint64(offsets[len(offsets)-1]) + 4
+		if end > dataSize {
+			executable.Data = append(executable.Data, make([]byte, end-dataSize)...)
+			executable.BSSSize -= uint32(end - dataSize)
+		}
 	}
 	executable.Resources, executable.ResourceOrder, err = parseNativeResources(image[resourceStart:])
 	if err != nil {

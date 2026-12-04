@@ -57,6 +57,7 @@ const FramePace = 16 * time.Millisecond
 // platform answers with the same keys, so a Host can act on it without a
 // switch of its own.
 type Summary struct {
+	ezJava    bool
 	Platform  string `json:"platform"`
 	AID       string `json:"aid,omitempty"`
 	PID       string `json:"pid,omitempty"`
@@ -152,15 +153,20 @@ func inspectPlatform(archive []byte, platform detect.Platform) (Summary, error) 
 		summary.MainClass = opened.Descriptor.MainClass
 		summary.ScreenWidth, summary.ScreenHeight = ktf.AutomaticScreen(opened.Descriptor)
 	case detect.LGT:
-		opened, err := lgt.Open(archive)
-		if err != nil {
-			return summary, err
+		summary.ezJava = detect.IsEZJavaArchive(archive)
+		if !summary.ezJava {
+			opened, err := lgt.Open(archive)
+			if err != nil {
+				return summary, err
+			}
+			summary.AID = opened.Descriptor.AID
+			summary.PID = opened.Descriptor.PID
+			summary.SaveOwner = lgt.SaveOwner(opened.Descriptor)
+			summary.EarlierSaveOwner = lgt.EarlierSaveOwner(opened.Descriptor)
+			summary.MainClass = opened.Descriptor.MClass
+			break
 		}
-		summary.AID = opened.Descriptor.AID
-		summary.PID = opened.Descriptor.PID
-		summary.SaveOwner = lgt.SaveOwner(opened.Descriptor)
-		summary.EarlierSaveOwner = lgt.EarlierSaveOwner(opened.Descriptor)
-		summary.MainClass = opened.Descriptor.MClass
+		fallthrough // LGT ezJava uses the shared MIDP engine.
 	case detect.SKT:
 		// A native package is a WIPI-C executable rather than a JAR, and it
 		// names itself by its program number alone; see skt_native.go.
@@ -388,11 +394,15 @@ func (a PreparedArchive) Start(ctx context.Context, options Options) (started *S
 		started.TimeHostPhases(options.TraceLimit > 0)
 		session.engine = ktfEngine{started}
 	case detect.LGT:
-		started, err := lgt.StartSession(ctx, archive, lgtOptions(options))
-		if err != nil {
-			return nil, startEndedOrFailed(err)
+		if !summary.ezJava {
+			started, err := lgt.StartSession(ctx, archive, lgtOptions(options))
+			if err != nil {
+				return nil, startEndedOrFailed(err)
+			}
+			session.engine = lgtEngine{started}
+			break
 		}
-		session.engine = lgtEngine{started}
+		fallthrough
 	case detect.SKT:
 		if skt.IsNativeArchive(archive) {
 			program, _, err := sktNativeProgram(archive, options.DisableAuthentication)
@@ -742,11 +752,9 @@ func (s *Session) sendKey(ctx context.Context, action string, code int32) error 
 // card stack the way it dispatches a key, so a title can end inside one — the
 // same ErrExited a key carries.
 //
-// Only the WIPI Java platform answers. The earlier KTF package's module takes
-// one event callback with no pointer in it, a Clet's event kinds are keys, and
-// a MIDlet's pointerPressed is a surface this runtime does not offer; each of
-// those is ErrNoPointer rather than a failure, so a Host learns to stop asking
-// instead of concluding the session is broken.
+// WIPI Java and native Clet touch handlers receive pointer events. The
+// Host can use HasPointer to select a surface or handle ErrNoPointer on a
+// session that has none.
 func (s *Session) SendPointer(ctx context.Context, action string, x, y int32) error {
 	return s.guarded("session pointer", func() error { return s.sendPointer(ctx, action, x, y) })
 }
@@ -774,12 +782,8 @@ func (s *Session) sendPointer(ctx context.Context, action string, x, y int32) er
 // no reason to draw one for a game that cannot be touched, and the answer is a
 // property of the running session rather than of the page.
 //
-// **It is the title's answer and not the platform's.** One platform here has
-// pointer events at all, and inside it most titles never override the method
-// they arrive at — so asking "is this KTF?" would claim a touch for hundreds of
-// games that ignore one, and the page pays for the claim by taking the finger
-// away from the gesture it uses to slide onto the keypad. `ktf.Client.HasPointer`
-// is what decides, out of the title's own class table.
+// KTF WIPI classes declare their pointer callback. The SKT native registry
+// identifies Clet event entries with a verified coordinate argument.
 func (s *Session) HasPointer() bool { return s.engine != nil && s.engine.hasPointer() }
 
 // ktfPointerEventType maps the Host's touch vocabulary onto the WIPI values.

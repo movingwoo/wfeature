@@ -28,6 +28,10 @@ var authenticationLicenseShapes = map[string]bool{
 	"521d50e14821448ffd09ad86d456e4dd96d9cf27150543f2a4d19e2391879870": true,
 	// A shorter four-generation check with its own branch and property-read layout.
 	"1f44e007022a778acfed4e776463da768bc14a85a768bd41550b30d89e52514f": true,
+	// Two more layouts of the existing MIDlet-Key contract: the extended
+	// key-generation selector and an earlier direct-digest implementation.
+	"543e02de7c9e47ca2995cb6d1febab2c13c7930f0b9e428414febd7a72426a26": true,
+	"c6889c2b4719a545b757fbdb8c0030b79ae21997d9af1e07c7edf1c4249b0f50": true,
 }
 
 type authenticationClasses map[string][]byte

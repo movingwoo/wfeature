@@ -112,6 +112,30 @@ func TestParseNativeExecutable(t *testing.T) {
 	}
 }
 
+func TestNativeRelocationInZeroFilledData(t *testing.T) {
+	parts := validParts()
+	parts.bss = 12
+	parts.dataRelocs = []byte{4, 8}
+	executable, err := ParseNativeExecutable(parts.bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = 0x100000
+	_, data, err := executable.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != 16 || binary.LittleEndian.Uint32(data[8:]) != 0 || binary.LittleEndian.Uint32(data[12:]) != base || executable.BSSSize != 4 {
+		t.Fatalf("loaded data %x, remaining BSS %d", data, executable.BSSSize)
+	}
+	for _, delta := range []byte{16, 9} {
+		parts.dataRelocs = []byte{4, delta}
+		if _, err := ParseNativeExecutable(parts.bytes()); err == nil {
+			t.Errorf("accepted data relocation at %d in a 20-byte mapping", 4+delta)
+		}
+	}
+}
+
 func TestParseNativeExecutableRefusals(t *testing.T) {
 	cases := []struct {
 		name  string

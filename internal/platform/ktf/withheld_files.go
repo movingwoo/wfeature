@@ -29,6 +29,9 @@ type withheldFile struct {
 // saves it does carry, keeps its own.
 // See docs/ktf.md#withheld-private-files.
 var withheldFiles = map[string][]withheldFile{
+	"ca382383e4654072f6ec7e65225a8270e67d4b10b5f6a4e2bc0687a0f40b2f2e": {
+		{name: "kenviron.cfg", sha256: "8d9f57cc47b5b8a3086eb9b4c9957d7c878e3b55ab067b447f739df0c8691157"},
+	},
 	"df6a087ca91b09759b9713aa8e040019228154714b1686012e4f1802f9064fe2": {
 		{name: "options.dat", sha256: "70c9fcc7cb0beeb4c7f1b246a71d8bf8ade698252bb911bc98d9f4d6ec62301d"},
 	},

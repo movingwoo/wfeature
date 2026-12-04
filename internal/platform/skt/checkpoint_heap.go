@@ -108,6 +108,7 @@ type checkpointGraphics struct {
 	TranslateX, TranslateY int32
 	Color                  uint32
 	Alpha                  uint8
+	Dotted                 bool `json:",omitzero"`
 }
 type checkpointFont struct {
 	Face, Style, Size       int32
@@ -237,7 +238,7 @@ func (heap *checkpointHeap) captureNative(native any) (jvm.HeapExternalPayload, 
 		if screen && (n.width != heap.runtime.frameWidth || n.height != heap.runtime.frameHeight || len(n.pixels) != len(heap.runtime.frameRGBA) || len(n.pixels) > 0 && &n.pixels[0] != &heap.runtime.frameRGBA[0]) {
 			return jvm.HeapExternalPayload{}, fmt.Errorf("SKT checkpoint graphics has an unknown destination")
 		}
-		return nativeCheckpoint("graphics", checkpointGraphics{n.width, n.height, screen, n.active, captureRect(n.deviceClip), captureRect(n.clip), n.translateX, n.translateY, n.color, n.alpha}, heap.wrap(n.destination), n.font)
+		return nativeCheckpoint("graphics", checkpointGraphics{n.width, n.height, screen, n.active, captureRect(n.deviceClip), captureRect(n.clip), n.translateX, n.translateY, n.color, n.alpha, n.dotted}, heap.wrap(n.destination), n.font)
 	case *fontData:
 		return nativeCheckpoint("font", checkpointFont{n.face, n.style, n.size, n.scale, n.height, n.baseline})
 	case *graphics2DData:

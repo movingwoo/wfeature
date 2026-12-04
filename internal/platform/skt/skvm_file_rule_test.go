@@ -217,6 +217,21 @@ func ruleStoreHolds(t *testing.T, store *fileRuleStore, key string, want []byte)
 
 // --- Rule 1: visibility ---
 
+func TestXFileReadResourceUsesPackagedBytes(t *testing.T) {
+	store := newFileRuleStore(t, map[string][]byte{"fs/data/story": []byte("private")})
+	runtime := fileRuleRuntime(t, store, map[string][]byte{"data/story": []byte("13ABC")})
+	handle := ruleXFile(t, runtime, "data/story", 8)
+	if got := string(ruleXRead(t, runtime, handle, 2)); got != "13" {
+		t.Fatalf("READ_RESOURCE first read = %q", got)
+	}
+	if got := string(ruleXRead(t, runtime, handle, 8)); got != "ABC" {
+		t.Fatalf("READ_RESOURCE second read = %q", got)
+	}
+	if got := string(ruleXRead(t, runtime, ruleXFile(t, runtime, "data/story", xFileRead), 7)); got != "private" {
+		t.Fatalf("ordinary read = %q", got)
+	}
+}
+
 // A write through one XFile is what every later read of the path answers:
 // a handle opened before it, a new open under another spelling of the path,
 // exists and filesize. Nothing is stored for it until a flush.

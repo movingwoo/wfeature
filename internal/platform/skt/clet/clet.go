@@ -49,7 +49,9 @@ type CletProgram struct {
 	BSSSize     uint32
 	// RootSlot is the data word the root table's address is written to.
 	RootSlot uint32
-	Entries  CletEntries
+	// PointerEvents means the event entry reads handset touch coordinate records.
+	PointerEvents bool
+	Entries       CletEntries
 	// Resources answer MC_knlGetResourceID and MC_knlGetResource; Files are
 	// the program's own files, which its storage held on the handset.
 	Resources map[string][]byte
@@ -84,8 +86,11 @@ type CletEntries struct {
 // what both local titles compare against: one dispatches 2 and 3 to its press
 // and release handlers, the other files them as its own key events 0 and 1.
 const (
-	CletEventKeyPressed  int32 = 2
-	CletEventKeyReleased int32 = 3
+	CletEventKeyPressed      int32 = 2
+	CletEventKeyReleased     int32 = 3
+	CletEventPointerPressed  int32 = 23
+	CletEventPointerReleased int32 = 24
+	CletEventPointerDragged  int32 = 25
 )
 
 // cletState is what a client running a Clet keeps beside the runtime.
@@ -109,7 +114,7 @@ const (
 	// cletRootSlots is how many tables the root holds. The SKT layout's last
 	// is the C library at 14; see clet_tables.go.
 	cletRootSlots = 15
-	// cletTableFunctions bounds each table. The largest, graphics, is 39.
+	// cletTableFunctions is the default number of slots in each function table.
 	cletTableFunctions = 64
 	// maxCletDataBSS bounds the program's data and BSS the way a KTF image
 	// and its BSS are bounded.
@@ -275,7 +280,11 @@ func (client *Client) prepareClet() error {
 func (runtime *initializationRuntime) makeCletRoot() (uint32, error) {
 	roots := make([]uint32, cletRootSlots)
 	for slot := range roots {
-		entries := make([]uint32, cletTableFunctions)
+		length := cletTableFunctions
+		if slot == sktRootGraphics {
+			length = sktGraphicsPropertySet + 1
+		}
+		entries := make([]uint32, length)
 		for function := range entries {
 			stub, err := runtime.Stub(svcCategoryClet, uint32(slot)<<16|uint32(function))
 			if err != nil {

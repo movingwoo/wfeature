@@ -167,6 +167,11 @@ func (platform *NativePlatform) drawRectangle(thread *armcore.Thread) (uint32, e
 			platform.screen.frame.SetRGBA(x, y, fill)
 		}
 	}
+	if platform.client.directDisplay {
+		if err := platform.writeDisplay(bounds, fill); err != nil {
+			return 0, err
+		}
+	}
 	platform.screen.draws++
 	return 1, nil
 }
@@ -316,6 +321,11 @@ const maxNativeRecordedBlits = 64
 
 // present ends a frame.
 func (platform *NativePlatform) present(*armcore.Thread) (uint32, error) {
+	if platform.client.directDisplay {
+		if err := platform.readDisplay(); err != nil {
+			return 0, err
+		}
+	}
 	platform.screen.presents++
 	return 1, nil
 }

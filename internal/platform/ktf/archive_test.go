@@ -39,6 +39,41 @@ func TestOpenKTFArchive(t *testing.T) {
 	}
 }
 
+func TestOpenJARWithPackagedSiblingResources(t *testing.T) {
+	data := makeZIP(t, []zipEntry{
+		{name: "client.bin0", data: syntheticClientCode()},
+		{name: "../res/panel.png", data: []byte{7}},
+	})
+	jar, err := OpenJAR(data)
+	if err != nil || !bytes.Equal(jar.Entries["res/panel.png"], []byte{7}) {
+		t.Fatalf("open packaged resource: %v, %v", jar, err)
+	}
+	for _, extra := range []string{"res/panel.png", "../res/../panel.png", "../res/sub/panel.png", "../panel.png"} {
+		data := makeZIP(t, []zipEntry{
+			{name: "client.bin0", data: syntheticClientCode()},
+			{name: "../res/panel.png", data: []byte{7}},
+			{name: extra, data: []byte{8}},
+		})
+		if _, err := OpenJAR(data); err == nil {
+			t.Errorf("accepted conflicting or out-of-directory entry %q", extra)
+		}
+	}
+}
+
+func TestOpenPlaceholderJARRequiresMatchingMainClass(t *testing.T) {
+	for _, test := range []struct {
+		main string
+		want bool
+	}{{"fixture.Main", true}, {"fixture.Other", false}} {
+		jar := makeZIP(t, []zipEntry{{name: "client.bin0", data: append(syntheticClientCode(), []byte("\x00fixture/Main\x00")...)}})
+		data := makeZIP(t, []zipEntry{{name: adfPath, data: []byte("AID:01020001\nMClass:" + test.main + "\n")}, {name: "00000000.jar", data: jar}})
+		archive, err := Open(data)
+		if (err == nil) != test.want || err == nil && archive.JARName != "00000000.jar" {
+			t.Errorf("main %q: archive %v error %v", test.main, archive, err)
+		}
+	}
+}
+
 func TestSyntheticClientRunsFromArchiveThroughSVC(t *testing.T) {
 	archive, err := Open(makeSyntheticArchive(t, "16", syntheticClientCode()))
 	if err != nil {

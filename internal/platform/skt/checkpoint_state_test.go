@@ -181,6 +181,57 @@ func TestJavaPlatformCheckpointReconstructsLifecycleNotifications(t *testing.T) 
 	}
 }
 
+func TestJavaPlatformCheckpointGraphicsStrokeStyle(t *testing.T) {
+	runtime := newPlatformCheckpointRuntime(t)
+	runtime.screenGraphicsContext.dotted = true
+	now := time.Unix(1000, 0)
+	current, err := newCheckpointHeap(runtime, now).codec().CaptureNative(runtime.screenGraphicsContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Kind != "skt.graphics" {
+		t.Fatalf("graphics checkpoint kind = %q", current.Kind)
+	}
+	// The original screen graphics record predates stroke styles.
+	legacy := []byte(`{
+		"Width":32,"Height":24,"Screen":true,"Active":true,
+		"DeviceClip":{"MinX":0,"MinY":0,"MaxX":32,"MaxY":24},
+		"Clip":{"MinX":0,"MinY":0,"MaxX":32,"MaxY":24},
+		"TranslateX":0,"TranslateY":0,"Color":0,"Alpha":255
+	}`)
+	for _, tc := range []struct {
+		name   string
+		data   []byte
+		dotted bool
+	}{
+		{"legacy solid", legacy, false},
+		{"current dotted", current.Data, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := current
+			payload.Data = tc.data
+			heap := newCheckpointHeap(runtime, now)
+			restored, err := heap.codec().RestoreNative(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := heap.finish(); err != nil {
+				t.Fatal(err)
+			}
+			if got := restored.(*graphicsContext).dotted; got != tc.dotted {
+				t.Fatalf("restored dotted = %t, want %t", got, tc.dotted)
+			}
+		})
+	}
+	t.Run("missing alpha", func(t *testing.T) {
+		payload := current
+		payload.Data = bytes.Replace(legacy, []byte(`,"Alpha":255`), nil, 1)
+		if _, err := newCheckpointHeap(runtime, now).codec().RestoreNative(payload); err == nil {
+			t.Fatal("restored a legacy graphics record without Alpha")
+		}
+	})
+}
+
 func TestJavaPlatformCheckpointAcceptsWIPIDisplayRoots(t *testing.T) {
 	source := newPlatformCheckpointRuntime(t)
 	card := &jvm.Object{ClassName: wipi.CardClass}

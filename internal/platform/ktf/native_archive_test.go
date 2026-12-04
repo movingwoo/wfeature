@@ -281,6 +281,14 @@ func TestIsNativeArchiveAnswersFromEntryNames(t *testing.T) {
 			want:  false,
 		},
 		{
+			name:  "a module with its signed bundle companions",
+			files: map[string][]byte{"dir/a.MOD": {1}, "dir/A.sig": {2}, "dir/a.bar": {3}}, want: true,
+		},
+		{
+			name:  "unrelated signature and resources",
+			files: map[string][]byte{"a.mod": {1}, "b.sig": {2}, "a.bar": {3}}, want: false,
+		},
+		{
 			name:  "a lone module is not enough",
 			files: map[string][]byte{"title.mod": {1}},
 			want:  false,
@@ -312,5 +320,12 @@ func TestIsNativeArchiveAnswersFromEntryNames(t *testing.T) {
 func TestIsNativeArchiveRefusesWhatIsNotAnArchive(t *testing.T) {
 	if IsNativeArchive([]byte("not a zip")) {
 		t.Error("something that is not an archive was claimed")
+	}
+}
+
+func TestNativeMissingManifestRequiresRegisteredRevision(t *testing.T) {
+	data := buildTestZIP(t, map[string][]byte{"a.mod": {1}, "a.sig": {2}, "a.bar": {3}})
+	if _, err := OpenNative(data); err == nil {
+		t.Fatal("an unknown module acquired an applet identity")
 	}
 }

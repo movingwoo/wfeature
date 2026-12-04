@@ -111,6 +111,7 @@ var javaPlatformMethods = map[string]javaPlatformMethod{
 	// platform has none of the toolkit to keep it for, so a title that builds
 	// one goes on to whatever it does with the object.
 	"org/kwis/msp/lwc/ShellComponent.<init>(IIII)V": {Words: 5, Implementat: javaShellComponentConstructor},
+	"org/kwis/msp/lwc/ShellComponent.<init>()V":     {Words: 1, Implementat: javaShellComponentConstructor},
 	// The specification gives Image a public no-argument constructor beside its
 	// four factories, and a title uses it: it allocates the object itself and
 	// hands the empty picture to whatever fills it. There is nothing for this
@@ -142,7 +143,8 @@ var javaPlatformMethods = map[string]javaPlatformMethod{
 	// title that lays its card out below one gets the whole screen.
 	"org/kwis/msp/lwc/AnnunciatorComponent.show()V":      {Words: 1, Implementat: javaNoResult},
 	"org/kwis/msp/lwc/AnnunciatorComponent.getHeight()I": {Words: 1, Implementat: javaZeroResult},
-	"org/kwis/msp/lwc/Component.getHeight()I":            {Words: 1, Implementat: javaZeroResult},
+	"org/kwis/msp/lwc/Component.getWidth()I":             {Words: 1, Implementat: javaComponentDimension(2)},
+	"org/kwis/msp/lwc/Component.getHeight()I":            {Words: 1, Implementat: javaComponentDimension(3)},
 
 	// A random source. The specification's no-argument constructor seeds it
 	// from the clock, which is the guest's clock here, so a title that reseeds

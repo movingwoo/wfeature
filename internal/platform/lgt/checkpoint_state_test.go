@@ -936,7 +936,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"Markable": recorded, "Mark": recorded, "File": recorded, "Offset": recorded,
 		},
 		"javaWidget": {
-			"text": recorded, "maxLength": recorded, "revision": recorded, "kind": recorded, "mode": recorded,
+			"text": recorded, "maxLength": recorded, "revision": recorded, "kind": recorded, "mode": recorded, "box": recorded,
 			"listener": recorded, "inputHandler": recorded, "children": recorded, "parent": recorded,
 			"shown": recorded, "visibilityRevision": recorded, "focused": recorded,
 		},
@@ -996,7 +996,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"outstanding": rebuilt,
 		},
 		"notificationNetwork": {
-			"contract": rebuilt, "identity": rebuilt, "authenticationRequest": rebuilt, "certificateRequests": rebuilt, "unassignedCertificate": rebuilt,
+			"contract": rebuilt, "identity": rebuilt, "authenticationRequest": rebuilt, "certificateRequests": rebuilt, "backupHello": rebuilt, "unassignedCertificate": rebuilt,
 			"active": recorded, "next": recorded, "serial": recorded, "sockets": recorded,
 		},
 		"notificationSocketState": {
