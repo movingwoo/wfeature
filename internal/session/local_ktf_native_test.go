@@ -1,12 +1,17 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/platform/ktf"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
 
@@ -93,4 +98,104 @@ func TestLocalEarlierKTFPackageIsOnePlatformNeutralSession(t *testing.T) {
 			t.Fatalf("send %s: %v", action, err)
 		}
 	}
+}
+
+func TestLocalKTFNativeCharacterName(t *testing.T) {
+	data, err := os.ReadFile(testlocal.Value(t, "WFEATURE_KTF_NATIVE_NAME_ARCHIVE", "the local BREW character-name archive"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := backend.NewDirectorySaveStore(t.TempDir())
+	ctx := t.Context()
+	options := Options{SaveStore: store, Clock: wipicrt.NewManualClock(time.Time{})}
+	s, err := Start(ctx, data, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	step := func(n int) {
+		t.Helper()
+		for range n {
+			s.SkipToNextDeadline()
+			if _, err := s.Tick(ctx, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	key := func(code int32) {
+		t.Helper()
+		if err := s.SendKey(ctx, KeyPress, code); err != nil {
+			t.Fatal(err)
+		}
+		step(3)
+		if err := s.SendKey(ctx, KeyRelease, code); err != nil {
+			t.Fatal(err)
+		}
+		step(60)
+	}
+	step(180)
+	const selectKey = 148
+	for range 3 {
+		if _, err := s.TextInput(ctx); !errors.Is(err, backend.ErrNoTextInput) {
+			t.Fatalf("editor before character selection: %v", err)
+		}
+		key(selectKey)
+	}
+	edit, err := s.TextInput(ctx)
+	if err != nil || edit.Text != "" || edit.MaxLength != 6 {
+		t.Fatalf("character-name field = %+v, %v", edit, err)
+	}
+	before := s.Flushes()
+	key('2')
+	if s.Flushes() == before {
+		t.Fatal("keypad edit did not publish a frame")
+	}
+	if err := edit.Commit(ctx, "old"); !errors.Is(err, backend.ErrTextInputChanged) {
+		t.Fatalf("edit after keypad input: %v", err)
+	}
+	edit, err = s.TextInput(ctx)
+	if err != nil || edit.Text != "2" {
+		t.Fatalf("field after keypad input = %+v, %v", edit, err)
+	}
+	const name = "\ud55c\ubcc4"
+	before = s.Flushes()
+	if err := edit.Commit(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if s.Flushes() == before {
+		t.Fatal("Host edit did not publish a frame")
+	}
+	slot, err := s.CaptureCheckpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = RestoreCheckpoint(ctx, data, slot, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	edit, err = s.TextInput(ctx)
+	if err != nil || edit.Text != name {
+		t.Fatalf("field after quick load = %+v, %v", edit, err)
+	}
+	key(selectKey)
+	if _, err := s.TextInput(ctx); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("editor after guest confirmation: %v", err)
+	}
+	for range 2 {
+		key(selectKey)
+	}
+	s.Close()
+	entries, err := store.SnapshotSaves()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := backend.EncodeKSC5601(name)
+	for _, entry := range entries {
+		if bytes.Contains(entry.Data, encoded) {
+			return
+		}
+	}
+	t.Fatal("accepted name missing from the guest save")
 }

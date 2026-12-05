@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -102,7 +103,13 @@ func (session *Session) CaptureCheckpointWithSession(ctx context.Context, captur
 	if err := ctx.Err(); err != nil {
 		return backend.Checkpoint{}, err
 	}
-	return backend.Checkpoint{Identity: session.archiveIdentity, Variant: backend.CheckpointSKTClet, Session: shared, Runtime: record}, nil
+	// A restored compact heap needs its own slot while it still owns blocks
+	// smaller than the minimum the earlier reader accepts.
+	compact := slices.ContainsFunc(runtime.WIPICAllocations, func(block allocationState) bool {
+		return block.Size <= uint64(wipicrt.WIPICAllocationOverhead)
+	})
+	return backend.Checkpoint{Identity: session.archiveIdentity, Variant: backend.CheckpointSKTClet,
+		CompactCletHeap: compact, Session: shared, Runtime: record}, nil
 }
 
 // PreparedSession owns a fully validated, dormant replacement. It was built on

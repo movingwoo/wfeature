@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"slices"
 	"testing"
+
+	"github.com/movingwoo/wfeature/internal/platform/detect"
 )
 
 // nativeDAF builds a minimal but complete `.daf` from its regions, so a test
@@ -357,6 +359,11 @@ func TestNativeResourcesUnusedSlots(t *testing.T) {
 // nativeZIP packs an executable and files into a package the loader accepts.
 func nativeZIP(t *testing.T, id string, image []byte, files map[string][]byte) []byte {
 	t.Helper()
+	return nativeDescriptorZIP(t, id, image, id+".mod", []byte("descriptor"), files)
+}
+
+func nativeDescriptorZIP(t *testing.T, id string, image []byte, descriptorName string, descriptor []byte, files map[string][]byte) []byte {
+	t.Helper()
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
 	add := func(name string, data []byte) {
@@ -369,7 +376,7 @@ func nativeZIP(t *testing.T, id string, image []byte, files map[string][]byte) [
 		}
 	}
 	add(id+"/"+id+".daf", image)
-	add(id+"/"+id+".mod", []byte("descriptor"))
+	add(id+"/"+descriptorName, descriptor)
 	add(id+"/"+id+".wmr", []byte("icons"))
 	for name, data := range files {
 		add(id+"/"+name, data)
@@ -378,6 +385,50 @@ func nativeZIP(t *testing.T, id string, image []byte, files map[string][]byte) [
 		t.Fatal(err)
 	}
 	return buffer.Bytes()
+}
+
+func TestNativeMOBDescriptor(t *testing.T) {
+	const id = "0123456789"
+	record := func(program, media string) []byte {
+		b := make([]byte, 24)
+		for _, field := range []string{"CONTENT", program, media} {
+			b = binary.LittleEndian.AppendUint32(b, uint32(len(field)))
+			b = append(b, field...)
+		}
+		return b
+	}
+	app := record(id, "application/x-wipi-app")
+	for _, tc := range []struct {
+		name, descriptor string
+		content          []byte
+		files            map[string][]byte
+		want             bool
+	}{
+		{"native", id + ".MOB", app, map[string][]byte{"texture.mob": {7}}, true},
+		{"wrong-program", id + ".mob", record("1111111111", "application/x-wipi-app"), nil, false},
+		{"wrong-type", id + ".mob", record(id, "application/x-wipi-jar"), nil, false},
+		{"other-directory", "other/" + id + ".mob", app, nil, false},
+		{"truncated", id + ".mob", app[:len(app)-1], nil, false},
+		{"two-executables", id + ".mob", app, map[string][]byte{"other.daf": {0}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := nativeDescriptorZIP(t, id, validParts().bytes(), tc.descriptor, tc.content, tc.files)
+			platform, _, err := detect.Classify(data)
+			if err != nil || (platform == detect.SKT) != tc.want || IsNativeArchive(data) != tc.want {
+				t.Fatalf("detection = %q, %v, native = %t, want %t", platform, err, IsNativeArchive(data), tc.want)
+			}
+			archive, err := OpenNative(data)
+			if !tc.want {
+				if err == nil {
+					t.Fatal("opened a mismatched package")
+				}
+				return
+			}
+			if err != nil || archive.ID != id || len(archive.Files) != 1 || !bytes.Equal(archive.Files["texture.mob"], []byte{7}) {
+				t.Fatalf("archive = %+v, err = %v", archive, err)
+			}
+		})
+	}
 }
 
 func TestOpenNative(t *testing.T) {

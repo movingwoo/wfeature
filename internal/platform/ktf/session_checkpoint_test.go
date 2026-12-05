@@ -717,3 +717,45 @@ func TestSessionCheckpointCarriesTheWholeScreenFlush(t *testing.T) {
 	}
 	prepared.Discard()
 }
+
+func TestSessionCheckpointKeepsDialogKeyOwnership(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{})
+	store := backend.NewDirectorySaveStore(t.TempDir())
+	s := checkpointFixtureSession(t, fixture, store)
+	defer s.Close()
+	installLabelDialogCard(t, s)
+	if _, err := s.Client.ServicePaint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SendKey(t.Context(), KeyPressed, KeyFire); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Client.runtime.GuestEventLoop = true
+	saved, err := s.CaptureCheckpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := prepareSessionCheckpoint(s.Archive, s.archiveIdentity, saved, s.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Discard()
+	restored, err := p.Commit(t.Context(), s, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	rt := restored.Client.runtime
+	n := len(rt.Events)
+	for _, event := range []int32{KeyRepeated, KeyReleased, KeyPressed, KeyReleased} {
+		if err := restored.SendKey(t.Context(), event, KeyFire); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(rt.Events) != n+2 || rt.Events[n].Param1 != KeyPressed || rt.Events[n+1].Param1 != KeyReleased {
+		t.Fatalf("card received key events %v", rt.Events[n:])
+	}
+}

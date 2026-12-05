@@ -58,8 +58,7 @@ const (
 	wipicKernelReserved1       uint32 = 33
 	wipicKernelGetDLLInterface uint32 = 36
 
-	// An MC_knlAlloc handle is indirect: the first word points at the handle's
-	// own record and payload data starts twelve bytes in.
+	// WIPICAllocationOverhead is the size of the KTF memory identifier header.
 	WIPICAllocationOverhead uint32 = 12
 
 	// wipicAccessLevel is the group mask MC_knlGetAccessLevel reports: every

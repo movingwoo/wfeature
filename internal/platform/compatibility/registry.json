@@ -14,6 +14,66 @@
       "evidence": "docs/jvm.md#worker-yield-waits"
     },
     {
+      "id": "skt-compact-display-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "690afc08ef7ad0769d7dfac8495112c4dc7153d8cf2ee40560ae51667874ed3b"
+      },
+      "fixes": [
+        "skt.compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
+    },
+    {
+      "id": "skt-compact-display-002",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "1c85c2ee3df6c79fe0404e22faa58d55318c343f7e3db66901757963d5397576"
+      },
+      "fixes": [
+        "skt.compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
+    },
+    {
+      "id": "ktf-brew-compact-display-004",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "abeaa3a883d31c91b982a12cc9d885645c24b8ae1bfe6629f52dab5362d6f1a6"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
+    },
+    {
+      "id": "skt-native-pointer-002",
+      "platform": "skt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "e1b34d27b1e755a4fef0ebd07d9dbed7c5c4f32b64028d3c63d79f8b148d10b8"
+      },
+      "fixes": [
+        "skt.native_pointer_events"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
+    },
+    {
+      "id": "ktf-card-viewport-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "de3d86ad57758f0145bfe31b8037b5ca2258a257c409c780ba15f77e8a931ddc"
+      },
+      "fixes": [
+        "ktf.card_viewport"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
+    },
+    {
       "id": "skt-save-list-yield-001",
       "platform": "skt",
       "match": {

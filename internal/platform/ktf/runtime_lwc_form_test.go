@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -277,5 +278,71 @@ func TestPositionedTextBoxDrawsNewlinesAndWrappedText(t *testing.T) {
 		if bytes.Equal(one, secondLine(value)) {
 			t.Errorf("missing second line for %q", value)
 		}
+	}
+}
+
+func TestHorizontalButtonRowShowsAndDispatchesEachGuestAction(t *testing.T) {
+	client, rt := newTestRuntime(t)
+	s := &Session{Client: client}
+	shell, form := newWidget(runtimeShellComponentClass), newWidget(runtimeFormComponentClass)
+	setComponentBounds(shell, []jvm.Value{jvm.IntValue(8), jvm.IntValue(8), jvm.IntValue(64), jvm.IntValue(64)})
+	label, row := newWidget(runtimeLabelComponentClass), newWidget(runtimeFormComponentClass)
+	shell.Fields[componentTitleTextField] = jvm.ReferenceValue(client.vm.NewString("Transfer"))
+	label.Fields["m_str:Ljava/lang/String;"] = jvm.ReferenceValue(client.vm.NewString("Try again?"))
+	row.Fields["vertical:Z"] = jvm.IntValue(0)
+	listener := newWidget("test/TransferAction")
+	var actions []jvm.Value
+	buttons := []*jvm.Object{newWidget(runtimeButtonComponentClass), newWidget(runtimeButtonComponentClass)}
+	data := []*jvm.Object{client.vm.NewString("retry"), client.vm.NewString("quit")}
+	for i, name := range []string{"Retry", "Quit"} {
+		buttons[i].Fields[componentTextField] = jvm.ReferenceValue(client.vm.NewString(name))
+		callShellInput(t, s, runtimeComponentSetActionListener, buttons[i], jvm.ReferenceValue(listener), jvm.ReferenceValue(data[i]))
+		callShellInput(t, s, runtimeComponentAddComponent, row, jvm.ReferenceValue(buttons[i]))
+	}
+	if err := client.vm.RegisterNative(listener.ClassName, "action", "(Lorg/kwis/msp/lwc/Component;Ljava/lang/Object;)V", func(vm *jvm.VM, args []jvm.Value) (jvm.Value, error) {
+		actions = append(actions, args[1:]...)
+		if args[1] == jvm.ReferenceValue(buttons[1]) {
+			return runtimeComponentShown(false)(rt, vm, []jvm.Value{jvm.ReferenceValue(shell)})
+		}
+		return jvm.VoidValue(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callShellInput(t, s, runtimeComponentAddComponent, form, jvm.ReferenceValue(label))
+	callShellInput(t, s, runtimeComponentAddComponent, form, jvm.ReferenceValue(row))
+	callShellInput(t, s, runtimeComponentAddComponent, shell, jvm.ReferenceValue(form))
+	keys := keyRecordingCard(t, s, "test/TransferCard")
+	callShellInput(t, s, runtimeComponentShown(true), shell)
+	raw := bytes.Repeat([]byte{191, 135, 63, 255}, 80*80)
+	first := rt.displayShellText(raw, 80, 80)
+	if bytes.Equal(raw, first) || rt.runtimeObjects["lwc:focus"] != buttons[0] {
+		t.Fatal("shown button row did not paint and focus its first button")
+	}
+	if _, err := s.TextInput(t.Context()); !errors.Is(err, backend.ErrNoTextInput) {
+		t.Fatalf("button row offered text input: %v", err)
+	}
+	pressCardKey(t, rt, KeyFire)
+	pressCardKey(t, rt, KeyDown)
+	second := rt.displayShellText(raw, 80, 80)
+	if bytes.Equal(first, second) || rt.runtimeObjects["lwc:focus"] != buttons[1] {
+		t.Fatal("focus did not move to the next displayed button")
+	}
+	for y := range 80 {
+		for x := range 80 {
+			at := 4 * (80*y + x)
+			if !image.Pt(x, y).In(image.Rect(8, 8, 72, 72)) && !bytes.Equal(raw[at:at+4], second[at:at+4]) {
+				t.Fatalf("form drew outside its bounds at %d,%d", x, y)
+			}
+		}
+	}
+	pressCardKey(t, rt, KeyLeft)
+	if rt.runtimeObjects["lwc:focus"] != buttons[0] {
+		t.Fatal("left did not reach the previous horizontal button")
+	}
+	pressCardKey(t, rt, KeyRight)
+	pressCardKey(t, rt, KeyFire)
+	want := []jvm.Value{jvm.ReferenceValue(buttons[0]), jvm.ReferenceValue(data[0]), jvm.ReferenceValue(buttons[1]), jvm.ReferenceValue(data[1])}
+	if !slices.Equal(actions, want) || len(*keys) != 0 || !bytes.Equal(raw, rt.displayShellText(raw, 80, 80)) {
+		t.Fatalf("actions %v, underlying keys %v", actions, *keys)
 	}
 }

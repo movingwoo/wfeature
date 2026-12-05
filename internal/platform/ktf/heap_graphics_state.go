@@ -11,6 +11,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/textinput"
 )
@@ -41,6 +42,7 @@ const heapFilePayloadKind = "ktf-file-v2"
 // both views exactly as it does before capture.
 type heapNativeContext struct {
 	runtime      *initializationRuntime
+	cardScreen   *wipicrt.WIPICFramebuffer
 	audioState   *backend.AudioState
 	opacityIDs   map[*wipicrt.ImageOpacity]uint32
 	opacities    []opacityState
@@ -126,6 +128,15 @@ func (runtime *initializationRuntime) restoreHeapWithContext(saved runtimeHeapSt
 	control, err := runtime.decodeControlState(saved.Control)
 	if err != nil {
 		return nil, err
+	}
+	if runtime.client.revision.Has(compatibility.KTFCardViewport) {
+		context.cardScreen = new(wipicrt.WIPICFramebuffer)
+		if runtime.ScreenFramebuffer != 0 {
+			*context.cardScreen, err = runtime.ReadWIPICFramebuffer(runtime.ScreenFramebuffer)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	storage, err := restoreStorageState(saved.Storage)
 	if err != nil {
@@ -340,7 +351,36 @@ func (context *heapNativeContext) restoreGraphics(data []byte) (*runtimeGraphics
 	if err := context.runtime.client.Core().Memory().ValidateRange(target.Pixels, uint64(target.Bpl)*uint64(target.Height), armcore.PermissionReadWrite); err != nil {
 		return nil, err
 	}
+	if context.cardScreen != nil && target == *context.cardScreen {
+		height := cardViewportHeight(target.Height)
+		if w[9] == 0 && w[11] == target.Height {
+			w[11] = height
+		}
+		target.Height = height
+	}
 	return &runtimeGraphicsState{target: target, color: uint16(w[6]), rgb: w[7], clipX: int32(w[8]), clipY: int32(w[9]), clipWidth: int32(w[10]), clipHeight: int32(w[11]), translateX: int32(w[12]), translateY: int32(w[13]), strokeStyle: int32(w[14]), xorMode: w[15] != 0, alpha: int32(w[16])}, nil
+}
+
+// Old screen Graphics could draw outside this card's playfield. Clear those
+// rows in both the retained LCD and the separately restored RGB565 surface.
+func (context *heapNativeContext) restoreCardViewport() error {
+	if context.cardScreen == nil {
+		return nil
+	}
+	client := context.runtime.client
+	visible := int(cardViewportHeight(uint32(client.FrameHeight)))
+	for i := visible * client.FrameWidth * 4; i < len(client.FrameRGBA); i += 4 {
+		client.FrameRGBA[i], client.FrameRGBA[i+1], client.FrameRGBA[i+2], client.FrameRGBA[i+3] = 0, 0, 0, 255
+	}
+	screen := *context.cardScreen
+	top := cardViewportHeight(screen.Height)
+	if top == screen.Height {
+		return nil
+	}
+	if err := client.Core().Memory().ValidateRange(screen.Pixels, uint64(screen.Bpl)*uint64(screen.Height), armcore.PermissionReadWrite); err != nil {
+		return err
+	}
+	return context.runtime.FillFramebufferRect(screen, wipicrt.WIPICClip{}, wipicrt.WIPICPixelOp{}, 0, 0, int32(top), int32(screen.Width), int32(screen.Height-top))
 }
 
 // heapImage stores the two pixel views used by KTF: premultiplied RGBA and

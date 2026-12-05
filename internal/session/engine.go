@@ -269,9 +269,8 @@ func (e ktfNativeEngine) authentication() backend.AuthenticationStatus {
 // uncaughtCallbacks is none: the earlier package runs no Java.
 func (e ktfNativeEngine) uncaughtCallbacks() (uint64, string) { return 0, "" }
 
-// textInput is never offered: the earlier package has no input method.
-func (e ktfNativeEngine) textInput(context.Context) (*backend.TextInput, error) {
-	return nil, backend.ErrNoTextInput
+func (e ktfNativeEngine) textInput(ctx context.Context) (*backend.TextInput, error) {
+	return e.session.TextInput(ctx)
 }
 
 func (e ktfNativeEngine) canCheckpoint() bool { return true }

@@ -287,13 +287,7 @@ const (
 	runtimeDialogWorkField    = "cmpWork:Lorg/kwis/msp/lwc/Component;"
 )
 
-// runtimeDialogComponentClassDefinition is the lwc modal dialog. There is no
-// widget toolkit behind the component hierarchy here, so what a dialog does is
-// keep the type, title, timeout and data component it was built with and
-// answer with them. doModal is deliberately absent: showing a dialog and
-// waiting for a person to choose is the one thing on this class that cannot be
-// answered without inventing the choice, and a title that reaches it should
-// stop with its name in the message rather than be told a button was pressed.
+// DialogComponent owns its type, timeout, title, content and button labels.
 func runtimeDialogComponentClassDefinition() runtimeJavaClass {
 	const class = runtimeDialogComponentClass
 	constants := []struct {
@@ -333,11 +327,7 @@ func runtimeDialogComponentClassDefinition() runtimeJavaClass {
 			{class: class, name: "setTimeout", descriptor: "(I)V", accessFlags: 0x0001, implementation: runtimeDialogSetTimeout},
 			{class: class, name: "getTimeout", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeDialogGetInt(runtimeDialogTimeoutField)},
 			{class: class, name: "getActionState", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeDialogGetInt(runtimeDialogActionField)},
-			// A button's text is the dialog's to draw and nothing here draws
-			// it, but the call has to return: the specification says a
-			// TYPE_NONE dialog ignores it outright, so discarding it is a
-			// documented answer rather than a silent one.
-			{class: class, name: "setButtonString", descriptor: "(ILjava/lang/String;)V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
+			{class: class, name: "setButtonString", descriptor: "(ILjava/lang/String;)V", accessFlags: 0x0001, implementation: runtimeDialogSetButtonString},
 			{class: class, name: "doModal", descriptor: "()I", accessFlags: 0x0001, implementation: runtimeDialogDoModal},
 			{class: class, name: "layout", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
 			{class: class, name: "show", descriptor: "()V", accessFlags: 0x0001, implementation: runtimeComponentNoop},
@@ -345,10 +335,7 @@ func runtimeDialogComponentClassDefinition() runtimeJavaClass {
 	}
 }
 
-// runtimeDialogConstructor records what the dialog was built with. All three
-// forms end in the type, and the two longer ones put the data component and
-// the title before it; the geometry the seven-argument form adds is the
-// toolkit's to use, and there is none.
+// The long constructor supplies the work component, title, type and bounds.
 func runtimeDialogConstructor(_ *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("DialogComponent constructor", arguments, len(arguments))
 	if err != nil {
@@ -362,6 +349,9 @@ func runtimeDialogConstructor(_ *initializationRuntime, _ *jvm.VM, arguments []j
 	}
 	if len(arguments) <= typeIndex {
 		return jvm.VoidValue(), fmt.Errorf("DialogComponent constructor expected a type, got %d arguments", len(arguments))
+	}
+	if len(arguments) == 8 {
+		setComponentBounds(receiver, arguments[4:])
 	}
 	return runtimeDialogApplyType(receiver, arguments[typeIndex])
 }
@@ -437,28 +427,16 @@ func runtimeDialogGetInt(field string) runtimeJavaImplementation {
 	}
 }
 
-// runtimeDialogDoModal answers the dialog without showing it, because nothing
-// here paints a component and so nobody can be shown one. That leaves the
-// outcome to be decided from the type, and for two of the three the type
-// decides it outright: a TYPE_NONE dialog has no buttons and ends in
-// DLG_TIMEOUT by itself, and a TYPE_OK dialog has one, so DLG_OK is not a
-// choice made on a person's behalf but the only answer that exists. The
-// timeout is not waited out either way: the dialog is not on screen, so the
-// wait would cost a title its frames and show nothing.
-//
-// TYPE_OK_CANCEL is the one that genuinely has two answers, and this takes the
-// affirmative. It is a guess and it is recorded as one, in the stub inventory
-// and in the run's diagnostics, because unlike everything else here the game
-// believes a person answered. Two things argue for OK over CANCEL: it is the
-// button a dialog opens focused on, so it is what pressing the confirm key
-// without reading gets; and a title that offers a choice usually offers it
-// once, where refusing every dialog is what leaves one asking again. What
-// would end the guess is a Host boundary that puts the dialog in front of the
-// person, the way internal/textinput already does for a text field.
+// A label dialog inside a Host-serviced card paint waits for the player's
+// choice or its guest-clock timeout. Other component shapes and entry points
+// retain the type-based fallback, recorded in diagnostics.
 func runtimeDialogDoModal(runtime *initializationRuntime, _ *jvm.VM, arguments []jvm.Value) (jvm.Value, error) {
 	receiver, err := runtimeComponentReceiver("DialogComponent.doModal", arguments, 1)
 	if err != nil {
 		return jvm.VoidValue(), err
+	}
+	if result, shown, err := runtime.waitForLabelDialog(receiver); shown {
+		return result, err
 	}
 	kind := runtimeDialogTypeOK
 	if value, ok := receiver.Fields[runtimeDialogTypeField]; ok {

@@ -9,6 +9,7 @@ package detect
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"path"
@@ -198,7 +199,7 @@ func Classify(data []byte) (Platform, Reason, error) {
 	}
 	// After the KTF pair, so an archive that pair already claimed keeps its
 	// answer: the SKT shape is newer here, and a `.mod` is in both.
-	if isSKTNativePackage(names) {
+	if executable, _ := SKTNativePackage(reader); executable != nil {
 		return claim(reader, SKT)
 	}
 	if IsScriptPackage(reader) {
@@ -354,36 +355,69 @@ func IsKTFNativePackage(names []string) bool {
 	return signature && resources
 }
 
-// SKT's native package is the directory a handset installed a WIPI-C title
-// into: the executable `<id>.daf` beside its descriptor `<id>.mod`, the same
-// descriptor an SKT Java package carries. The pair has to share its name, and
-// there has to be exactly one executable; see skt.IsNativeArchive, which
-// applies the same rule.
-const (
-	sktNativeExecutableExtension = ".daf"
-	sktNativeDescriptorExtension = ".mod"
-)
-
-// isSKTNativePackage reports whether the entry names are an SKT native
-// package's. Like the KTF pair it is a shape, asked only after every marker
-// and the class scan.
-func isSKTNativePackage(names []string) bool {
-	descriptors := make(map[string]bool)
-	for _, name := range names {
-		if strings.EqualFold(path.Ext(name), sktNativeDescriptorExtension) {
-			descriptors[strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))] = true
-		}
-	}
-	executables := 0
-	paired := false
-	for _, name := range names {
-		if !strings.EqualFold(path.Ext(name), sktNativeExecutableExtension) {
+// SKTNativePackage finds a single DAF and its sibling install descriptor.
+// Older dumps use MOD. Some exports use MOB, an extension also used by game
+// assets, so verify its program number and native application media type.
+func SKTNativePackage(reader *zip.Reader) (executable, descriptor *zip.File) {
+	var stem string
+	for _, file := range reader.File {
+		name := entryName(file.Name)
+		if file.FileInfo().IsDir() || !strings.EqualFold(path.Ext(name), ".daf") {
 			continue
 		}
-		executables++
-		paired = descriptors[strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))]
+		if executable != nil {
+			return nil, nil
+		}
+		executable = file
+		stem = strings.TrimSuffix(name, path.Ext(name))
 	}
-	return executables == 1 && paired
+	if executable == nil {
+		return nil, nil
+	}
+	var mob *zip.File
+	var duplicateMOB bool
+	for _, file := range reader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		name := entryName(file.Name)
+		switch {
+		case strings.EqualFold(name, stem+".mod"):
+			return executable, file
+		case strings.EqualFold(name, stem+".mob"):
+			duplicateMOB = mob != nil
+			mob = file
+		}
+	}
+	if mob != nil && !duplicateMOB && nativeMOBDescriptor(mob, path.Base(stem)) {
+		return executable, mob
+	}
+	return nil, nil
+}
+
+func nativeMOBDescriptor(file *zip.File, id string) bool {
+	if len(id) == 0 || len(id) > 32 {
+		return false
+	}
+	for _, digit := range id {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	// Six 32-bit header words precede the length-prefixed content fields.
+	var fields []byte
+	for _, value := range []string{"CONTENT", id, "application/x-wipi-app"} {
+		fields = binary.LittleEndian.AppendUint32(fields, uint32(len(value)))
+		fields = append(fields, value...)
+	}
+	stream, err := file.Open()
+	if err != nil {
+		return false
+	}
+	defer stream.Close()
+	prefix := make([]byte, 24+len(fields))
+	_, err = io.ReadFull(stream, prefix)
+	return err == nil && bytes.Equal(prefix[24:], fields)
 }
 
 // entryName normalizes a zip entry the way the platform loaders do, so a
