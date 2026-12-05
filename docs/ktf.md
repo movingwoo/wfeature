@@ -81,7 +81,9 @@ Memory streams and resource images have independent reference counts and
 cursors or cropping. A resource image accepts BMP, PNG and single-object,
 single-frame SAF 2 artwork. The latter may keep the dynamic DEFLATE header
 in a separate record. Decoding checks both the exact raster size and the
-stream's Adler-32. An active BREW text control draws keypad digits within its edit rectangle.
+stream's Adler-32. A visible, active BREW text control accepts keypad edits
+and completed text from Settings. Both update the LCD immediately.
+[Character-name entry](native-text-input.md#brew-character-name-entry-2026-12-05)
 The database manager stores numbered records with their field types and
 values at `brew-db/<name>` under the applet's save root. It also reads earlier
 `fs/db/<name>` records until the applet writes that database in the new

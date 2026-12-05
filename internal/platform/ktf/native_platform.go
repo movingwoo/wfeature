@@ -62,6 +62,8 @@ type NativePlatform struct {
 	installed bool
 	// screen is what the title draws into.
 	screen *nativeScreen
+	// A pending Host edit belongs to one active BREW text control.
+	textEdit *nativeTextControlState
 	// shapes is what the shape interface keeps: its pen, point size and clip.
 	shapes *nativeShapes
 	// screenWidth and screenHeight are the handset the title is told it runs
