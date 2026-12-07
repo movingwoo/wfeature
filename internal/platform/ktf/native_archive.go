@@ -129,7 +129,8 @@ type NativeArchive struct {
 	Info             NativeInfo
 	ModuleName       string
 	recoveredClassID uint32
-	compactDisplay   bool
+	autoWidth        int
+	autoHeight       int
 	Module           []byte
 	Files            map[string][]byte
 }
@@ -203,7 +204,12 @@ func OpenNative(data []byte) (*NativeArchive, error) {
 		}
 	}
 	revision := compatibility.IdentifyNative("ktf", archive.Module)
-	archive.compactDisplay = revision.Has(compatibility.KTFBREWCompactDisplay) || revision.Has(compatibility.KTFBREWDirectDisplay)
+	switch {
+	case revision.Has(compatibility.KTFBREWCompactDisplay), revision.Has(compatibility.KTFBREWDirectDisplay):
+		archive.autoWidth, archive.autoHeight = 120, 160
+	case revision.Has(compatibility.KTFBREWDisplay176x220):
+		archive.autoWidth, archive.autoHeight = 176, 220
+	}
 	if infoName == "" {
 		if !IsNativePackage(files) || !revision.Has(compatibility.KTFBREWMissingAppletInfo) {
 			return nil, fmt.Errorf("KTF native package has no %s", nativeInfoExtension)

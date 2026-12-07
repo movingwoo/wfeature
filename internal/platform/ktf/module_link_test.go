@@ -12,6 +12,11 @@ import (
 // number above what the superclass fills is what leaves a gap in the middle.
 func writeModuleClass(t *testing.T, runtime *initializationRuntime, name string, parent uint32, method, descriptor string, slot uint16) uint32 {
 	t.Helper()
+	return writeModuleClassWithFlags(t, runtime, name, parent, method, descriptor, slot, 0x0001)
+}
+
+func writeModuleClassWithFlags(t *testing.T, runtime *initializationRuntime, name string, parent uint32, method, descriptor string, slot, flags uint16) uint32 {
+	t.Helper()
 	class := writeGuestClass(t, runtime, name, parent, nil, 0x21)
 	fullName, err := runtime.AllocateBytes(append([]byte{0}, append([]byte(descriptor+"+"+method), 0)...))
 	if err != nil {
@@ -26,7 +31,7 @@ func writeModuleClass(t *testing.T, runtime *initializationRuntime, name string,
 	binary.LittleEndian.PutUint32(record[4:], class)
 	binary.LittleEndian.PutUint32(record[12:], fullName)
 	binary.LittleEndian.PutUint16(record[20:], slot)
-	binary.LittleEndian.PutUint16(record[22:], 0x0001)
+	binary.LittleEndian.PutUint16(record[22:], flags)
 	if err := runtime.client.Core().Memory().Write(methodAddress, record); err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +130,82 @@ func TestAnEmptyInheritedVTableSlotIsNotAMethod(t *testing.T) {
 		if metadata.VTable[slot] == 0 {
 			t.Fatalf("leaf vtable slot %d is null, want a method", slot)
 		}
+	}
+}
+
+func TestModuleVTableResolvesCollidingHandsetSlots(t *testing.T) {
+	_, runtime := newTestRuntime(t)
+	parent, err := runtime.ensureJavaClass(runtimeCardClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, found, err := runtime.client.vm.FindAOTMethod(parent, "serviceRepaints", "()V")
+	if err != nil || !found {
+		t.Fatalf("serviceRepaints lookup = %v, %v", found, err)
+	}
+	show, found, err := runtime.client.vm.FindAOTMethod(parent, "showNotify", "(Z)V")
+	if err != nil || !found {
+		t.Fatalf("showNotify lookup = %v, %v", found, err)
+	}
+	child := writeModuleClass(t, runtime, "example/Card", parent, "showNotify", "(Z)V", service.VTableIndex)
+	leaf := writeModuleClass(t, runtime, "example/Scene", child, "drawScene", "()V", service.VTableIndex)
+	runtime.moduleClassByName = map[string]uint32{"example/Card": child, "example/Scene": leaf}
+	if err := runtime.linkModuleClasses(); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := runtime.client.vm.AOTClassAt(child)
+	scene, _ := runtime.client.vm.AOTClassAt(leaf)
+	override, own := base.Methods[0], scene.Methods[0]
+	if base.VTable[service.VTableIndex] != service.Address || scene.VTable[service.VTableIndex] != service.Address {
+		t.Fatal("the handset's serviceRepaints slot was overwritten")
+	}
+	if override.VTableIndex != show.VTableIndex || scene.VTable[show.VTableIndex] != override.Address {
+		t.Fatalf("showNotify override = %+v, inherited slot %d", override, show.VTableIndex)
+	}
+	if own.VTableIndex == service.VTableIndex || scene.VTable[own.VTableIndex] != own.Address {
+		t.Fatalf("guest method landed on an occupied slot: %+v", own)
+	}
+}
+
+func TestModuleDirectCallsKeepInheritedVirtualSlots(t *testing.T) {
+	for _, tt := range []struct {
+		method string
+		flags  uint16
+	}{{"<init>", 1}, {"<clinit>", 8}, {"helper", 2}, {"staticHelper", 9}} {
+		t.Run(tt.method, func(t *testing.T) {
+			_, runtime := newTestRuntime(t)
+			base := writeModuleClass(t, runtime, "pkg/Base", 0, "draw", "()V", 2)
+			child := writeModuleClassWithFlags(t, runtime, "pkg/Child", base, tt.method, "()V", 2, tt.flags)
+			runtime.moduleClassByName = map[string]uint32{"pkg/Base": base, "pkg/Child": child}
+			if err := runtime.linkModuleClasses(); err != nil {
+				t.Fatal(err)
+			}
+			parent, _ := runtime.client.vm.AOTClassAt(base)
+			derived, _ := runtime.client.vm.AOTClassAt(child)
+			if len(derived.Methods) != 1 || len(derived.VTable) != len(parent.VTable) || derived.VTable[2] != parent.VTable[2] {
+				t.Fatalf("direct method %s changed virtual dispatch: %x", tt.method, derived.VTable)
+			}
+		})
+	}
+}
+
+func TestModulePackageMethodsShareSlotsOnlyWhenVisible(t *testing.T) {
+	_, runtime := newTestRuntime(t)
+	base := writeModuleClassWithFlags(t, runtime, "one/Base", 0, "act", "()V", 2, 0)
+	middle := writeModuleClass(t, runtime, "two/Middle", base, "act", "()V", 6)
+	leaf := writeModuleClass(t, runtime, "one/Leaf", middle, "act", "()V", 6)
+	runtime.moduleClassByName = map[string]uint32{"one/Base": base, "two/Middle": middle, "one/Leaf": leaf}
+	if err := runtime.linkModuleClasses(); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := runtime.client.vm.AOTClassAt(base)
+	second, _ := runtime.client.vm.AOTClassAt(middle)
+	third, _ := runtime.client.vm.AOTClassAt(leaf)
+	if len(second.VTable) != 7 || second.VTable[2] != first.Methods[0].Address || second.VTable[6] != second.Methods[0].Address {
+		t.Fatalf("inaccessible package method was overridden: %x", second.VTable)
+	}
+	if third.Methods[0].VTableIndex != 6 || third.VTable[2] != third.Methods[0].Address || third.VTable[6] != third.Methods[0].Address {
+		t.Fatalf("both visible declarations should call the override: %x", third.VTable)
 	}
 }
 

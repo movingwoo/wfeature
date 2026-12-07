@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"path"
 	"sort"
 	"unicode/utf16"
 
@@ -385,17 +386,20 @@ func (runtime *initializationRuntime) writeModuleInstanceSize(class uint32, size
 	return runtime.client.Core().Memory().Write(descriptor+moduleDescriptorInstanceSize, value[:])
 }
 
-// buildModuleVTable writes the class's virtual dispatch table. A module ships
-// each method's slot number and no table, so the table is the parent's with
-// the class's own methods placed at the numbers they declare — the same
-// numbering the current generation's guest builds for itself, which is why a
-// subclass of a platform class lands on this platform's slots.
+// buildModuleVTable links the compiled method records to the receiver's table.
+// The module's virtual call helpers read the slot from the resolved method
+// record, including for calls through a platform superclass. A handset may
+// number its methods in a different order from the runtime's superclass.
 func (runtime *initializationRuntime) buildModuleVTable(class, descriptorAddress, parent uint32) error {
 	inherited, err := runtime.inheritedVTable(parent)
 	if err != nil {
 		return err
 	}
 	slots := inherited.pointers()
+	overrides, err := runtime.moduleOverrideSlots(class, inherited)
+	if err != nil {
+		return err
+	}
 	methodTable, err := runtime.ReadWord(descriptorAddress + 12)
 	if err != nil {
 		return err
@@ -409,14 +413,33 @@ func (runtime *initializationRuntime) buildModuleVTable(class, descriptorAddress
 		if err != nil {
 			return fmt.Errorf("read KTF module method at %#x: %w", pointer, err)
 		}
-		// A static method has no receiver to dispatch on, and the slot it
-		// would claim belongs to whatever the hierarchy already put there.
-		if owner != class || method.AccessFlags&0x0008 != 0 {
+		// The module's direct calls already name a method record. Its slot
+		// halfword can be zero even when slot zero holds an inherited method.
+		if owner != class || !moduleVirtualMethod(method.Name, method.AccessFlags) {
 			continue
 		}
 		index := int(method.VTableIndex)
-		if index >= maxAOTMemberPointers {
+		key := [2]string{method.Name, method.Descriptor}
+		if matches := overrides[key]; len(matches) != 0 {
+			index = matches[0]
+			for _, slot := range matches {
+				slots[slot] = pointer
+				if slot == int(method.VTableIndex) {
+					index = slot
+				}
+			}
+			delete(overrides, key)
+		} else if index < len(slots) && slots[index] != 0 {
+			index = len(slots)
+		}
+		// The class record stores the slot count in a halfword.
+		if index >= maxAOTMemberPointers-1 {
 			return fmt.Errorf("KTF module method %s claims vtable slot %d", method.Name, index)
+		}
+		if index != int(method.VTableIndex) {
+			if err := runtime.client.Core().Memory().WriteHalfwords(pointer+20, []uint16{uint16(index)}); err != nil {
+				return err
+			}
 		}
 		for len(slots) <= index {
 			slots = append(slots, 0)
@@ -443,6 +466,44 @@ func (runtime *initializationRuntime) buildModuleVTable(class, descriptorAddress
 		return fmt.Errorf("write KTF module vtable for class %#x: %w", class, err)
 	}
 	return nil
+}
+
+func moduleVirtualMethod(name string, flags uint16) bool {
+	return flags&0x000a == 0 && name != "<init>" && name != "<clinit>"
+}
+
+// Package-private and public declarations of the same signature can occupy
+// distinct slots across a package boundary. A subclass in the first package
+// can override both, and a call through either declaration reaches it.
+func (runtime *initializationRuntime) moduleOverrideSlots(class uint32, inherited *runtimeVTable) (map[[2]string][]int, error) {
+	className, err := runtime.readAOTClassName(class)
+	if err != nil {
+		return nil, err
+	}
+	samePackage := make(map[uint32]bool)
+	overrides := make(map[[2]string][]int)
+	for index, entry := range inherited.entries {
+		if entry.address == 0 || !moduleVirtualMethod(entry.name, entry.flags) {
+			continue
+		}
+		if entry.flags&0x0005 == 0 {
+			visible, known := samePackage[entry.owner]
+			if !known {
+				owner, err := runtime.readAOTClassName(entry.owner)
+				if err != nil {
+					return nil, err
+				}
+				visible = path.Dir(owner) == path.Dir(className)
+				samePackage[entry.owner] = visible
+			}
+			if !visible {
+				continue
+			}
+		}
+		key := [2]string{entry.name, entry.descriptor}
+		overrides[key] = append(overrides[key], index)
+	}
+	return overrides, nil
 }
 
 // The module's runtime glue reaches everything it needs through `fp`, which

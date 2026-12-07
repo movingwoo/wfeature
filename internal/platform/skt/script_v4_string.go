@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/sgsvm"
 )
 
@@ -39,7 +40,7 @@ func putWideString(vm *sgsvm.WideVM, index int32, value []byte) error {
 	return nil
 }
 
-func wideStrings(id uint16, vm *sgsvm.WideVM) (bool, error) {
+func (s *ScriptSession) wideStrings(id uint16, vm *sgsvm.WideVM) (bool, error) {
 	var n int
 	switch id {
 	case 0x9f, 0xa1, 0xa3, 0xa4, 0xa5, 0xa8:
@@ -79,6 +80,12 @@ func wideStrings(id uint16, vm *sgsvm.WideVM) (bool, error) {
 			return true, err
 		}
 		if a[1] < 0 || int64(a[1]) >= int64(len(r.Data)) {
+			// A port map can be probed with the ship's world coordinates.
+			// Outside this revision's mutable tile layer, the tile is empty.
+			if id == 0xa5 && r.Mutable && r.Kind == 1 && s.archive != nil &&
+				compatibility.HasFix("skt", compatibility.ScriptImage, s.archive.scriptDigest, compatibility.SKTScriptMapProbe) {
+				return true, vm.Push(0)
+			}
 			return true, fmt.Errorf("SGS: character offset %d outside resource %d of %d bytes", a[1], a[0], len(r.Data))
 		}
 		if id == 0xa6 {

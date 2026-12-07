@@ -8,16 +8,7 @@ import (
 )
 
 func TestMMPPMediaPlaybackAndVibration(t *testing.T) {
-	archive, err := Open(canvasJAR)
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive.Descriptor.EZJava = true
-	guest, err := Start(archive, testRuntimeOptions(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = guest.Destroy(true) })
+	guest := newMMPPRuntime(t)
 	sink := newMediaPauseProbe()
 	clock := installMediaPauseClock(guest, sink)
 	player, err := guest.VM.NewObject("mmpp/media/MediaPlayer", "()V")
@@ -44,11 +35,17 @@ func TestMMPPMediaPlaybackAndVibration(t *testing.T) {
 	call("setMediaSource", "([B)V", sound)
 	call("setPlayBackLoop", "(Z)V", jvm.IntValue(1))
 	call("setVolumeLevel", "(Ljava/lang/String;)V", jvm.ReferenceValue(guest.VM.NewString("3")))
+	gotLevel, err := guest.VM.InvokeVirtual(player, "getVolumeLevel", "()Ljava/lang/String;")
+	level, _ := gotLevel.Reference()
+	if s, ok := jvm.StringText(level); err != nil || !ok || s != "3" {
+		t.Fatalf("getVolumeLevel = %q, error %v", s, err)
+	}
 	call("start", "()V")
 	check(60, true)
 	call("setVolumeLevel", "(Ljava/lang/String;)V", jvm.ReferenceValue(guest.VM.NewString("1")))
 	check(20, true)
-	call("setMediaSource", "([B)V", sound)
+	guest.Archive.Entries["audio.mmf"] = audioStopSound()
+	call("setMediaLocation", "(Ljava/lang/String;)V", jvm.ReferenceValue(guest.VM.NewString("/audio.mmf")))
 	call("setPlayBackLoop", "(Z)V", jvm.IntValue(0))
 	for i := 0; i < 3; i++ {
 		call("start", "()V")

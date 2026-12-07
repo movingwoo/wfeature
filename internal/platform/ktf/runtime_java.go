@@ -3624,6 +3624,8 @@ type runtimeVTableEntry struct {
 	address    uint32
 	name       string
 	descriptor string
+	owner      uint32
+	flags      uint16
 }
 
 // assign places a method in its override slot when the inherited hierarchy
@@ -3675,7 +3677,7 @@ func (runtime *initializationRuntime) inheritedVTable(parent uint32) (*runtimeVT
 			vtable.entries = append(vtable.entries, runtimeVTableEntry{})
 			continue
 		}
-		method, _, err := runtime.readAOTMethod(pointer)
+		method, owner, err := runtime.readAOTMethod(pointer)
 		if err != nil {
 			return nil, err
 		}
@@ -3683,6 +3685,8 @@ func (runtime *initializationRuntime) inheritedVTable(parent uint32) (*runtimeVT
 			address:    pointer,
 			name:       method.Name,
 			descriptor: method.Descriptor,
+			owner:      owner,
+			flags:      method.AccessFlags,
 		})
 	}
 	return vtable, nil

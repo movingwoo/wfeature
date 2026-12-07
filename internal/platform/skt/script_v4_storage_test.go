@@ -42,6 +42,33 @@ func testWideStorageResult(t *testing.T, s *ScriptSession, vm *sgsvm.WideVM, wan
 	}
 }
 
+func TestWideFillWords(t *testing.T) {
+	runWideStorageTest(t, nil, func(vm *sgsvm.WideVM) {
+		s := new(ScriptSession)
+		testWideStorageCall(t, s, vm, 0xc5, 1, -300, 2)
+		b := vm.Variables[0]
+		if b[0] != 1 || b[1] != -300 || b[2] != -300 || b[3] != 4 {
+			t.Fatalf("filled words = %v", b)
+		}
+		for _, a := range []int32{3, 7, 2} {
+			vm.Push(a)
+		}
+		if _, err := s.wideStorage(0xc5, vm); err == nil || b[3] != 4 {
+			t.Fatalf("out-of-range fill changed the last word: %v, %v", b, err)
+		}
+	})
+}
+
+func TestWideFreeStaticAddress(t *testing.T) {
+	res := []sgsvm.Resource{{Data: []byte("abc"), Mutable: true}}
+	runWideStorageTest(t, res, func(vm *sgsvm.WideVM) {
+		testWideStorageResult(t, new(ScriptSession), vm, 0, 0xb7, 0)
+		if string(vm.Resources[0].Data) != "abc" || vm.Variables[0][0] != 1 {
+			t.Fatal("freeing a static address changed its data")
+		}
+	})
+}
+
 func TestWideFilePersistenceAndSeed(t *testing.T) {
 	store, err := backend.NewMemorySaveStore(nil)
 	if err != nil {

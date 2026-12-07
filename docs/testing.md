@@ -277,6 +277,7 @@ comma-separated guest addresses, and the others an absolute path.
 | `TestLocalTutorialCompatibilityFingerprint` | `internal/platform/skt` | `WFEATURE_SKT_TUTORIAL_ARCHIVE` | registry entry `skt.tutorial_name_cache` |
 | `TestLocalSKTArchiveCost` | `internal/platform/skt` | `WFEATURE_SKT_COST_ARCHIVE` | a run for the Go profiler ([JVM](jvm.md)) |
 | `TestLocalSKTCheckpoint` | `internal/session` | `WFEATURE_SKT_CHECKPOINT_ACCEPTANCE=1` | SKT checkpoints over the local archives ([SKT checkpoints](skt-checkpoints.md)) |
+| `TestLocalKTFNativeAutomaticScreen` | `internal/session` | `WFEATURE_KTF_NATIVE_120_SCREEN`, `WFEATURE_KTF_NATIVE_176_SCREEN`, `WFEATURE_KTF_NATIVE_DEFAULT_SCREEN` | OS path lists for checking automatic picker and runtime sizes and an explicit handset override |
 | `TestLocalEarlierKTFPackageIsOnePlatformNeutralSession` | `internal/session` | `WFEATURE_KTF_NATIVE_ACCEPTANCE=1` | the earlier KTF package through the shared session |
 | `TestLocalScriptInstallIdentity` | `internal/session` | `WFEATURE_SKT_SCRIPT_IDENTITY_ARCHIVE` | registry entry `skt.script_install_identity` through the shared session: a first launch on an empty save root, with compatibility disabled and enabled, and a quick load |
 | `TestLocalSessionRunsTheEarlierKTFPackage` | `internal/webhost` | `WFEATURE_KTF_NATIVE_ACCEPTANCE=1` | the earlier KTF package over the page's protocol |

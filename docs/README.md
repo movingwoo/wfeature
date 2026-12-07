@@ -52,6 +52,7 @@ the page screenshots the root `README.md` shows.
 
 | Record | Contents |
 | --- | --- |
+| [TEST archive QA, 2026-12-07](history/test-corpus-2026-12-07.md) | Five runtime repairs, first-launch and relaunch play, automatic handset corrections for BREW and an SKT map. |
 | [TEST archive QA, 2026-12-04](history/test-corpus-2026-12-04.md) | Launch and first-play results for 16 archives, with repair evidence, offline retry instructions and browser handset comparisons. |
 | [KTF](history/ktf.md), [LGT](history/lgt.md), [SKT](history/skt.md) | Detailed layouts, original investigations, routes, compatibility follow-up, and the dated QA and new-archive records from 2026-09-19 on. |
 | [ARM](history/armcore.md) | Interpreter optimizations, benchmarks, and profile evidence. |

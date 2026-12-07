@@ -493,6 +493,9 @@ func definitions(keys CanvasKeys) []jvm.ClassDefinition {
 				// Object and ends the run in the middle of a paint.
 				{Name: "setGrayScale", Descriptor: "(I)V", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "getColor", Descriptor: "()I", Access: jvm.AccessPublic | jvm.AccessNative},
+				{Name: "getRedComponent", Descriptor: "()I", Access: jvm.AccessPublic, Body: GraphicsColorComponent(16)},
+				{Name: "getGreenComponent", Descriptor: "()I", Access: jvm.AccessPublic, Body: GraphicsColorComponent(8)},
+				{Name: "getBlueComponent", Descriptor: "()I", Access: jvm.AccessPublic, Body: GraphicsColorComponent(0)},
 				{Name: "setClip", Descriptor: "(IIII)V", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "clipRect", Descriptor: "(IIII)V", Access: jvm.AccessPublic | jvm.AccessNative},
 				{Name: "getClipX", Descriptor: "()I", Access: jvm.AccessPublic | jvm.AccessNative},

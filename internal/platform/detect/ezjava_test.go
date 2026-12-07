@@ -14,10 +14,12 @@ func TestEZJavaCarrierAndInstalledPackage(t *testing.T) {
 		accepted                    bool
 	}{
 		{"installed", "DESC.jad", "0.jar", jad, true},
+		{"numbered install", "DESC.jad", "1.jar", jad, true},
 		{"wrapped", "backup/DESC.jad", "backup/0.jar", jad, true},
 		{"unrelated download", "DESC.jad", "0.jar", strings.Replace(jad, "/ezjava/", "/jars/", 1), false},
 		{"nested sibling", "backup/DESC.jad", "0.jar", jad, false},
 		{"unpaired", "DESC.jad", "other.jar", jad, false},
+		{"missing number", "DESC.jad", ".jar", jad, false},
 		{"unsafe path", "../DESC.jad", "../0.jar", jad, false},
 		{"oversized descriptor", "DESC.jad", "0.jar", jad + strings.Repeat(" ", 65536), false},
 	} {
@@ -29,4 +31,10 @@ func TestEZJavaCarrierAndInstalledPackage(t *testing.T) {
 			}
 		})
 	}
+	t.Run("multiple numbered jars", func(t *testing.T) {
+		data := buildZIP(t, map[string][]byte{"DESC.jad": []byte(jad), "0.jar": nil, "1.jar": nil})
+		if detect.IsEZJavaArchive(data) {
+			t.Fatal("ambiguous installation accepted")
+		}
+	})
 }

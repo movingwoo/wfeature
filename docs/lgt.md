@@ -8,13 +8,16 @@ are in [LGT history](history/lgt.md).
 
 ## Packages and loading
 
-An installed ezJava MIDP suite has a `DESC.jad` beside `0.jar`. Its CLDC and
-MIDP declarations and carrier download path identify the package. The session
+An installed ezJava MIDP suite has a `DESC.jad` beside a single numbered
+JAR such as `0.jar` or `1.jar`. Its CLDC and MIDP declarations and carrier
+download path identify the package. The session
 loads the local JAR using the MIDP engine and keeps its LGT identity for the
 picker, save ownership and quick saves. The JAD can supply the automatic LCD
-size and request a canvas without a command strip. The observed suite uses a
-176 × 200 canvas. Its `mmpp.media` calls use the shared audio and vibration
-services.
+size and request a canvas without a command strip. Two observed suites use a
+176 × 200 canvas. The MMPP extensions support signed fixed-point arithmetic
+with 12 fractional bits, the handset MIN, and alpha for filled rectangles
+and image draws. The media player accepts packaged resources and exposes
+the carrier volume level through the shared audio services. [Play and persistence](history/test-corpus-2026-12-07.md#runtime-repairs)
 
 A descriptor-based archive contains `app_info` beside a JAR whose `binary.mod` entry is
 the ELF module. The descriptor supplies AID, PID, and the main class; unknown keys are
@@ -56,12 +59,10 @@ different identity rule;
 `checkgames` reports a save owner claimed under more than one AID
 ([CLI](cli.md#checkgames)).
 
-A package of the carrier's earlier Java platform is not one of these: a MIDP
-1.0 JAR whose classes link against the carrier's own `mmpp/…` extension
-classes, with a `.jad` descriptor and an `.idx` index beside it and no
-`app_info`. No loader here runs that platform, and detection reports such an
-archive as one no platform claims
-([history](history/lgt.md#lgt-earlier-java-package-2026-10-21)).
+The earlier carrier Java format first appeared in a capture with a JAD,
+an IDX and a MIDP 1.0 JAR linked to `mmpp/…` classes. Installed suites
+matching the ezJava layout above run through the shared MIDP engine.
+[Original capture](history/lgt.md#lgt-earlier-java-package-2026-10-21)
 
 ## Execution and Java
 

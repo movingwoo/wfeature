@@ -126,6 +126,12 @@ locator, including a network one, raises `MediaException` rather than yielding
 a silent player, because a game told a player exists waits for events that
 never come. [Network](network.md) makes the same decision everywhere else.
 
+## Graphics color components
+
+`getRedComponent()`, `getGreenComponent()` and `getBlueComponent()` each
+return an unsigned eight-bit channel from the drawing context's `getColor()`
+value. MIDP and WIPI use the same implementation. [MIDP Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp1.0/jsr037/javax/microedition/lcdui/Graphics.html)
+
 ## The curve calls were missing entirely
 
 `drawArc`, `fillArc`, `drawRoundRect` and `fillRoundRect` were once not

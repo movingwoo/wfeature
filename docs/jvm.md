@@ -49,7 +49,9 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
   for runtime-owned superclass methods invoked with an AOT subclass receiver
 - object creation and primitive, reference and multidimensional arrays
 - integer/long/float/double arithmetic, conversions, comparisons, branches and
-  both switch formats
+  both switch formats. `tableswitch` and `lookupswitch` consume up to three
+  alignment bytes of any value before reading the bounded table and branch
+  offsets. [JVM instruction set](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.tableswitch)
 - legacy `jsr`/`ret` and wide local instructions
 - superclass traversal with depth limits and cycle detection. The loader does
   not check a chain, so method resolution, the native lookup behind it and a

@@ -21,6 +21,34 @@ func testScreenGraphics(t *testing.T, runtime *Runtime) jvm.Value {
 	return value
 }
 
+func TestMIDPGraphicsColorComponents(t *testing.T) {
+	archive, err := Open(canvasJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := Start(archive, testRuntimeOptions(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphics, err := testScreenGraphics(t, runtime).Reference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.VM.InvokeVirtual(graphics, "setColor", "(I)V", jvm.IntValue(0x81c3fe)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int32{"getRedComponent": 0x81, "getGreenComponent": 0xc3, "getBlueComponent": 0xfe} {
+		value, err := runtime.VM.InvokeVirtual(graphics, name, "()I")
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		if got, err := value.Int32(); err != nil || got != want {
+			t.Errorf("%s() = %d, %v, want %d", name, got, err, want)
+		}
+	}
+}
+
 // setGrayScale is a grey by one number where setColor wants three. A title
 // reaching it used to fail to resolve the method in the middle of a paint,
 // which ends the run rather than drawing the wrong shade.

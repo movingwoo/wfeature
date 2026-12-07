@@ -33,6 +33,9 @@ func (runtime *Runtime) graphicsClassName() string {
 	if runtime.jlet {
 		return wipi.GraphicsClass
 	}
+	if runtime.Archive.isEZJava() {
+		return mmppGraphicsClass
+	}
 	return midp.GraphicsClass
 }
 
@@ -55,7 +58,7 @@ func (runtime *Runtime) fontClassName() string {
 // a check is about what the object *is* and an object outlives the question of
 // which vocabulary made it.
 func isGraphicsClass(name string) bool {
-	return name == midp.GraphicsClass || name == wipi.GraphicsClass
+	return name == midp.GraphicsClass || name == wipi.GraphicsClass || name == mmppGraphicsClass
 }
 
 func isImageClass(name string) bool {

@@ -424,6 +424,9 @@ func graphicsDefinition() jvm.ClassDefinition {
 		Methods: []jvm.MethodDefinition{
 			{Name: "<init>", Descriptor: "()V", Access: publicMethod, Body: superInit(midp.GraphicsClass, "()V")},
 			{Name: "setColor", Descriptor: "(III)V", Access: publicMethod, Body: forwardSpecial(midp.GraphicsClass, "setColor", "(III)V")},
+			{Name: "getRedComponent", Descriptor: "()I", Access: publicMethod, Body: midp.GraphicsColorComponent(16)},
+			{Name: "getGreenComponent", Descriptor: "()I", Access: publicMethod, Body: midp.GraphicsColorComponent(8)},
+			{Name: "getBlueComponent", Descriptor: "()I", Access: publicMethod, Body: midp.GraphicsColorComponent(0)},
 			{Name: "drawImage", Descriptor: "(Lorg/kwis/msp/lcdui/Image;III)V", Access: publicMethod, Body: xorAware("drawImage", "(Ljavax/microedition/lcdui/Image;III)V", picturePasses, imageBounds)},
 			// The blit with a source rectangle is MIDP's drawRegion with its
 			// halves swapped and no transform; see drawImageRegion.
@@ -470,9 +473,6 @@ func graphicsDefinition() jvm.ClassDefinition {
 			{Name: "isXORMode", Descriptor: "()Z", Access: publicMethod, Body: isXORMode},
 			{Name: "setStrokeStyle", Descriptor: "(I)V", Access: publicMethod, Body: setStrokeStyle},
 			{Name: "getStrokeStyle", Descriptor: "()I", Access: publicMethod, Body: getStrokeStyle},
-			{Name: "getRedComponent", Descriptor: "()I", Access: publicMethod, Body: colorComponent(16)},
-			{Name: "getGreenComponent", Descriptor: "()I", Access: publicMethod, Body: colorComponent(8)},
-			{Name: "getBlueComponent", Descriptor: "()I", Access: publicMethod, Body: colorComponent(0)},
 			{Name: "getPixel", Descriptor: "(II)I", Access: publicMethod, Body: getPixel},
 			{Name: "setPixel", Descriptor: "(II)V", Access: publicMethod, Body: setPixel},
 			{Name: "copyArea", Descriptor: "(IIIIII)V", Access: publicMethod, Body: copyArea},

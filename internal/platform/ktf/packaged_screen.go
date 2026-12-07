@@ -76,6 +76,15 @@ func AutomaticScreen(descriptor Descriptor) (width, height int) {
 	return width, height
 }
 
+// AutomaticScreen is the handset identified for this BREW module, or the
+// platform default when the module has no registered display.
+func (archive *NativeArchive) AutomaticScreen() (width, height int) {
+	if archive != nil && archive.autoWidth > 0 && archive.autoHeight > 0 {
+		return archive.autoWidth, archive.autoHeight
+	}
+	return wipicrt.RuntimeDisplayPixelWidth, wipicrt.RuntimeDisplayPixelHeight
+}
+
 // packagedScreenSide reads one side of a DisplaySize. Only digits are taken,
 // so a sign, a space or a unit is a field this platform cannot read rather than
 // a number it guessed at, and the length is bounded before the value is built.

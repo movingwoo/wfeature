@@ -2,6 +2,7 @@ package skt
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/movingwoo/wfeature/internal/api/midp"
 	"github.com/movingwoo/wfeature/internal/jvm"
@@ -18,6 +19,7 @@ func (runtime *Runtime) defineMMPPMedia() error {
 		Name: mmppPlayerClass, SuperName: jvm.ObjectClass, Access: jvm.AccessPublic,
 		Fields: []jvm.FieldDefinition{
 			{Name: "source", Descriptor: "[B", Access: jvm.AccessPrivate},
+			{Name: "location", Descriptor: "Ljava/lang/String;", Access: jvm.AccessPrivate},
 			{Name: "loop", Descriptor: "Z", Access: jvm.AccessPrivate},
 			{Name: "volume", Descriptor: "I", Access: jvm.AccessPrivate},
 			{Name: "player", Descriptor: mmppPlayerDescriptor, Access: jvm.AccessPrivate},
@@ -31,6 +33,7 @@ func (runtime *Runtime) defineMMPPMedia() error {
 				return jvm.VoidValue(), call.VM().SetField(owner, mmppPlayerClass, "volume", "I", jvm.IntValue(100))
 			}},
 			{Name: "setMediaSource", Descriptor: "([B)V", Access: method, Body: runtime.mmppSetSource},
+			{Name: "setMediaLocation", Descriptor: "(Ljava/lang/String;)V", Access: method, Body: runtime.mmppSetLocation},
 			{Name: "setPlayBackLoop", Descriptor: "(Z)V", Access: method, Body: func(call *jvm.Invocation, args []jvm.Value) (jvm.Value, error) {
 				owner, err := referenceArgument(args, 0)
 				if err != nil {
@@ -39,6 +42,7 @@ func (runtime *Runtime) defineMMPPMedia() error {
 				return jvm.VoidValue(), call.VM().SetField(owner, mmppPlayerClass, "loop", "Z", args[1])
 			}},
 			{Name: "setVolumeLevel", Descriptor: "(Ljava/lang/String;)V", Access: method, Body: runtime.mmppSetVolume},
+			{Name: "getVolumeLevel", Descriptor: "()Ljava/lang/String;", Access: method, Body: mmppGetVolume},
 			{Name: "start", Descriptor: "()V", Access: method, Body: runtime.mmppStart},
 			{Name: "stop", Descriptor: "()V", Access: method, Body: runtime.mmppStop},
 		},
@@ -93,7 +97,52 @@ func (runtime *Runtime) mmppSetSource(call *jvm.Invocation, args []jvm.Value) (j
 		return jvm.VoidValue(), err
 	}
 	owner, _ := args[0].Reference()
+	if err := call.VM().SetField(owner, mmppPlayerClass, "location", "Ljava/lang/String;", jvm.ReferenceValue(nil)); err != nil {
+		return jvm.VoidValue(), err
+	}
 	return jvm.VoidValue(), call.VM().SetField(owner, mmppPlayerClass, "source", "[B", args[1])
+}
+
+func (runtime *Runtime) mmppSetLocation(call *jvm.Invocation, args []jvm.Value) (jvm.Value, error) {
+	location, err := stringArgument(args, 1)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	if _, err := runtime.mmppResource(location); err != nil {
+		return jvm.VoidValue(), err
+	}
+	if _, err := runtime.mmppStop(call, args); err != nil {
+		return jvm.VoidValue(), err
+	}
+	owner, _ := args[0].Reference()
+	if err := call.VM().SetField(owner, mmppPlayerClass, "source", "[B", jvm.ReferenceValue(nil)); err != nil {
+		return jvm.VoidValue(), err
+	}
+	return jvm.VoidValue(), call.VM().SetField(owner, mmppPlayerClass, "location", "Ljava/lang/String;", args[1])
+}
+
+func (runtime *Runtime) mmppResource(location string) ([]byte, error) {
+	data, ok := runtime.Archive.Resource(strings.TrimPrefix(location, "/"))
+	if !ok || len(data) > maxMediaBytes {
+		return nil, newGuestException("java/io/IOException", "invalid packaged media resource")
+	}
+	return data, nil
+}
+
+func mmppGetVolume(call *jvm.Invocation, args []jvm.Value) (jvm.Value, error) {
+	owner, err := referenceArgument(args, 0)
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	volume, err := call.VM().Field(owner, mmppPlayerClass, "volume", "I")
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	n, err := volume.Int32()
+	if err != nil {
+		return jvm.VoidValue(), err
+	}
+	return jvm.ReferenceValue(call.VM().NewString(strconv.Itoa(int(n / 20)))), nil
 }
 
 func (runtime *Runtime) mmppSetVolume(call *jvm.Invocation, args []jvm.Value) (jvm.Value, error) {
@@ -159,10 +208,20 @@ func (runtime *Runtime) mmppStart(call *jvm.Invocation, args []jvm.Value) (jvm.V
 	if err != nil {
 		return jvm.VoidValue(), err
 	}
-	if source == nil {
-		return jvm.VoidValue(), newGuestException("java/lang/IllegalStateException", "media source is unset")
+	var data []byte
+	if source != nil {
+		data, err = jvm.ByteArraySnapshot(source)
+	} else {
+		location, fieldErr := mmppReferenceField(call, owner, "location", "Ljava/lang/String;")
+		if fieldErr != nil {
+			return jvm.VoidValue(), fieldErr
+		}
+		name, ok := jvm.StringText(location)
+		if !ok {
+			return jvm.VoidValue(), newGuestException("java/lang/IllegalStateException", "media source is unset")
+		}
+		data, err = runtime.mmppResource(name)
 	}
-	data, err := jvm.ByteArraySnapshot(source)
 	if err != nil {
 		return jvm.VoidValue(), err
 	}

@@ -47,6 +47,21 @@ func TestParseWideDownload(t *testing.T) {
 		t.Fatal("incorrect decoded wide program")
 	}
 }
+func TestParseWideHeaderVariant(t *testing.T) {
+	data := wideProgramFixture()[32:]
+	data[5] = 1
+	p, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Wide.Entries[0] != 0x10080 {
+		t.Fatalf("first callback = %#x", p.Wide.Entries[0])
+	}
+	data[5] = 0xff
+	if _, err := Parse(data); err == nil {
+		t.Fatal("accepted an unknown header variant")
+	}
+}
 func TestRejectMalformedWideProgram(t *testing.T) {
 	for _, field := range []int{28, 72, 76, 80, 84, 120} {
 		b := wideProgramFixture()

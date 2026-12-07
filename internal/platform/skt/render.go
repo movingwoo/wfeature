@@ -648,8 +648,13 @@ func (runtime *Runtime) fillGraphicsRect(_ *jvm.VM, arguments []jvm.Value) (jvm.
 	if rect.empty() {
 		return jvm.VoidValue(), nil
 	}
+	alpha := mmppAlpha(arguments)
 	context.withDestinationWrite(func() {
-		context.fillRect(rect)
+		if alpha == mmppOpaque {
+			context.fillRect(rect)
+		} else if alpha > 0 {
+			context.fillMMPPRect(rect, alpha)
+		}
 	})
 	return jvm.VoidValue(), nil
 }

@@ -138,6 +138,74 @@ func TestLocalWideScriptStageProgress(t *testing.T) {
 	}
 }
 
+func TestLocalWideScriptMapSave(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_WIDE_MAP", "the installed word-script archive with a world map")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := backend.NewMemorySaveStore(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare the shore at the recorded coordinates, excluding animated water and the ship.
+	checkSailing := func(s *Session) {
+		t.Helper()
+		frame, w, h, ok := s.Frame()
+		if !ok || w != 176 || h != 201 {
+			t.Fatalf("handset frame = %dx%d, available %t", w, h, ok)
+		}
+		hash := sha256.New()
+		for y := 49; y < 72; y++ {
+			hash.Write(frame[4*(y*w+56) : 4*(y*w+96)])
+		}
+		if got := fmt.Sprintf("%x", hash.Sum(nil)); got != "7d33ceff86cca465535727ad41cbe3dce7ce2d96726f4524d1bfc7e1575148f8" {
+			t.Fatalf("shore at the saved coordinates = %s", got)
+		}
+	}
+	play := func(keys map[int]int32, checkTick, end int) {
+		t.Helper()
+		s, err := Start(t.Context(), data, Options{SaveStore: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		for tick := range end {
+			if tick == checkTick {
+				checkSailing(s)
+			}
+			if key, ok := keys[tick-3]; ok {
+				if err := s.SendKey(t.Context(), KeyRelease, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if key, ok := keys[tick]; ok {
+				if err := s.SendKey(t.Context(), KeyPress, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.sktScript().Advance(t.Context(), 16*time.Millisecond); err != nil {
+				t.Fatalf("tick %d: %v", tick, err)
+			}
+		}
+	}
+	// Skip the introductions, depart, steer and accept the ordinary save prompt.
+	keys := map[int]int32{180: -5, 243: -5, 326: '5', 389: '#', 427: '#',
+		964: -4, 991: -2, 1018: '*', 1056: -5}
+	for _, tick := range []int{480, 613, 746, 879} {
+		keys[tick], keys[tick+19], keys[tick+32] = -5, -4, -5
+		if tick != 879 {
+			keys[tick+85] = '#'
+		}
+	}
+	play(keys, 1018, 1109)
+	if record, ok := store.LoadSave("files/save.dat"); !ok || len(record) != 1336 {
+		t.Fatalf("saved position record size = %d, present %t", len(record), ok)
+	}
+	// A new session selecting Continue returns to the same coordinates.
+	play(map[int]int32{180: -5, 243: -4, 276: -5, 349: '5'}, 432, 433)
+}
+
 func TestLocalWideScriptStageCheckpoint(t *testing.T) {
 	s, archive := openLocalWideStage(t, t.TempDir())
 	defer s.Close()

@@ -56,8 +56,9 @@ each entry is the authoritative index; this table groups them by fix.
 | Fix | Entries | Effect | Evidence |
 | --- | --- | --- | --- |
 | `ktf.card_viewport` | 1 | Clips a client's screen drawing at the bottom of its visible playfield on three LCD heights | [Card drawing](history/test-corpus-2026-12-04.md#runtime-repairs) |
-| `ktf.brew_compact_display` | 5 | Selects a 120×160 display for a fixed-layout applet when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs) |
-| `skt.compact_display` | 2 | Selects 128×160 for a fixed-layout Java class set when the host and package supply no size | [Two Java layouts](history/test-corpus-2026-12-04.md#runtime-repairs) |
+| `ktf.brew_compact_display` | 8 | Selects a 120×160 display for fixed-layout applets when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed playfields](history/test-corpus-2026-12-07.md#earlier-brew-revisions) |
+| `ktf.brew_display_176x220` | 6 | Selects 176×220 for BREW revisions with fixed-width scenes when the host supplies no size | [Handset comparisons](history/test-corpus-2026-12-07.md#automatic-brew-handset) |
+| `skt.compact_display` | 3 | Selects 128×160 for a fixed-layout Java class set when the host and package supply no size | [Two Java layouts](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed map](history/test-corpus-2026-12-07.md#skt-map-handset) |
 | `ktf.brew_packaged_certificate` | 2 | Checks the guest-supplied record against the certificate bound to this installation | [KTF BREW](ktf.md#brew-packaged-certificate) |
 | `ktf.save_subscriber_identity` | 2 | Lets the implicit default handset read the owner record, or the saves, its capture carries. An explicitly configured handset uses the guest's comparison | [KTF owner record](history/ktf.md#ktf-first-launch-2026-11-20-owner-record), [KTF save owner](history/ktf.md#ktf-first-launch-2026-11-21-save-owner) |
 | `ktf.save_owner_handset` | 1 | Uses the subscriber recorded by two checksum-verified private saves as this session's implicit handset | [KTF save owner handset](ktf.md#save-owner-handset) |
@@ -97,6 +98,9 @@ each entry is the authoritative index; this table groups them by fix.
 | `skt.native_certdata_subscriber` | 1 | Runs the original CERTIDATA comparison with an explicitly configured handset and uses the compatibility comparison with the implicit default | [SKT native](skt-native.md#skt-native-identity-cert) |
 | `skt.native_service_allowance` | 1 | Raises a recognized native executable's Host service step allowance for a one-shot load past the default ceiling | [SKT native](skt-native.md#skt-native-identity-load-allowance) |
 | `skt.script_install_identity` | 1 | Accepts a version-four script's comparison of the handset with the user ID its installation was issued, on the implicit handset, in a session-owned copy of the script | [SGS install identity](history/skt.md#sgs-install-identity-2026-11-20) |
+| `skt.script_compact_display` | 1 | Selects the 176 × 201 drawable area used by the port and sea map on the automatic handset | [Display comparison](history/test-corpus-2026-12-07.md#runtime-repairs) |
+| `skt.script_map_probe` | 1 | Returns an empty tile when the script probes beyond its mutable map data | [Port entry](history/test-corpus-2026-12-07.md#runtime-repairs) |
+| `skt.script_map_timer` | 1 | Gives this script's timer callback enough bounded work to build the sea map | [Departure](history/test-corpus-2026-12-07.md#runtime-repairs) |
 
 `skt.tutorial_name_cache` replaces a redundant phase assignment in an in-memory
 class copy when one verified code revision returns from its tutorial equipment

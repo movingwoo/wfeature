@@ -516,8 +516,8 @@ func newRuntime(archive *Archive, options Options) (*Runtime, error) {
 	}
 
 	if archive.Descriptor.EZJava {
-		if err := runtime.defineMMPPMedia(); err != nil {
-			return runtime, runtime.fail("register MMPP media", err)
+		if err := runtime.defineMMPP(); err != nil {
+			return runtime, runtime.fail("register MMPP classes", err)
 		}
 	}
 	isMIDlet, err := machine.IsSubclassOf(archive.Descriptor.MainClass, midp.MIDletClass)

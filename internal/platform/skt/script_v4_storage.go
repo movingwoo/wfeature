@@ -141,6 +141,29 @@ func (s *ScriptSession) wideStorage(id uint16, vm *sgsvm.WideVM) (bool, error) {
 			}
 		}
 		return true, vm.Push(1)
+	case 0xb7: // FreeInt accepts only pointers returned by MallocInt.
+		if _, err := vm.Args(1); err != nil {
+			return true, err
+		}
+		// All current word banks are static. A media handle or a static
+		// word pointer is not a heap allocation and must survive this call.
+		return true, vm.Push(0)
+	case 0xc5: // MemSetInt
+		a, err := vm.Args(3)
+		if err != nil {
+			return true, err
+		}
+		words, err := vm.Address(a[0], int(a[2]))
+		if err != nil {
+			return true, err
+		}
+		if err := vm.Charge(1 + len(words)/4); err != nil {
+			return true, err
+		}
+		for i := range words {
+			words[i] = a[1]
+		}
+		return true, nil
 	case 0xa9, 0xaa, 0xab, 0xac, 0xbd, 0xbf, 0xc6:
 		return true, wideMemory(id, vm)
 	default:

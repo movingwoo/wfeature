@@ -26,6 +26,25 @@ func TestWideIndexedBitmap(t *testing.T) {
 	}
 }
 
+func TestWideExtendedBitmap(t *testing.T) {
+	// A 257-pixel line, an external hotspot, and a two-color RGB palette.
+	data := []byte{0x89, 1, 1, 1, 0, 0xd4, 0xfe, 44, 1, 1, 2, 9, 8, 7, 21, 22, 23}
+	data = append(data, make([]byte, 33)...)
+	data[len(data)-1] = 0x80
+	b, err := readWideBitmap(data, nil)
+	if err != nil || b.w != 257 || b.h != 1 || b.ax != -300 || b.ay != 300 {
+		t.Fatalf("extended geometry = %dx%d (%d,%d), %v", b.w, b.h, b.ax, b.ay, err)
+	}
+	if c, ok := b.pixel(256); !ok || c != 0x151617 {
+		t.Fatalf("last extended pixel = %#x, %v", c, ok)
+	}
+	for _, size := range []int{5, 8, 10, 16, len(data) - 1} {
+		if _, err := readWideBitmap(data[:size], nil); err == nil {
+			t.Fatalf("accepted %d bytes", size)
+		}
+	}
+}
+
 func TestWidePackedHandsetPalette(t *testing.T) {
 	img, err := readWideBitmap([]byte{2, 2, 1, 0, 0, 0x43, 0x40, 0}, nil)
 	if err != nil {
@@ -49,7 +68,7 @@ func TestWideScreenPresentation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := screen.blit(img, 1, 1, 2, 1, 0, 1, 0); err != nil {
+	if err := screen.blit(new(sgsvm.WideVM), img, 1, 1, 2, 1, 0, 1, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, n := fb.Snapshot(); n != 0 {
@@ -89,6 +108,27 @@ func TestWideScreenBoundsNativeWork(t *testing.T) {
 	}
 	if _, n := fb.Snapshot(); n != 0 {
 		t.Fatal("failed flush reached host")
+	}
+}
+
+func TestWideClippedBitmapWork(t *testing.T) {
+	fb, _ := backend.NewMemoryFramebuffer(64, 64)
+	s, err := newWideScreen(fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A tile sheet is redrawn with a one-pixel clip over its bottom corner.
+	bitmap := append([]byte{5, 64, 64, 0, 0, 0, 3}, make([]byte, 64*64/8)...)
+	vm := &sgsvm.WideVM{Resources: []sgsvm.Resource{{Data: bitmap}}}
+	if err := vm.Charge(sgsvm.MaxSteps - 17); err != nil {
+		t.Fatal(err)
+	}
+	s.g.clip = paintRect{63, 63, 64, 64}
+	if err := s.draw(0xf094, []int32{0, 0, 0}, vm); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Charge(1); err == nil {
+		t.Fatal("clipped draw did not charge its bitmap header and visible pixel")
 	}
 }
 

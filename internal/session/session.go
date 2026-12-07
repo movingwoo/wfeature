@@ -137,6 +137,7 @@ func inspectPlatform(archive []byte, platform detect.Platform) (Summary, error) 
 			summary.AID = strconv.FormatUint(uint64(opened.Info.ApplicationID), 10)
 			summary.Name = opened.Info.Name
 			summary.SaveOwner = ktf.NativeSaveOwner(opened.Info)
+			summary.ScreenWidth, summary.ScreenHeight = opened.AutomaticScreen()
 			return summary, nil
 		}
 		opened, err := ktf.Open(archive)
