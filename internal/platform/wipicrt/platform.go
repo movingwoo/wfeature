@@ -26,12 +26,8 @@ type Platform struct {
 	ExitError error
 	// HandleFirstWord is where an identifier's first word points, as an offset
 	// from the identifier, and HandleData where MC_GETDPTR finds the data, as
-	// an offset from that word. The data starts at the same place on both
-	// platforms, AllocationOverhead bytes in; the macros that reach it are the
-	// handset's. On KTF the first word points at the size word four bytes on
-	// and the data is eight past it; on SKT it points at the data itself, and
-	// one SKT title copies a resource out of `*id` and reads a framebuffer's
-	// fields at `**id`.
+	// an offset from the pointed-to address. KTF points at the size word and
+	// skips eight more bytes. SKT points directly at the payload.
 	HandleFirstWord, HandleData uint32
 	// StaleRemovals says the platform's earlier engine wrote the removal list
 	// of its C files without reading it back in a later session, so a save
@@ -64,6 +60,11 @@ type Platform struct {
 	// on boxes of those colours. Zero keeps the encoding's colour, which LGT
 	// and KTF titles key on.
 	TransparentImagePixel uint16
+}
+
+// AllocationHeaderSize is the distance from an issued handle to its payload.
+func (platform Platform) AllocationHeaderSize() uint32 {
+	return platform.HandleFirstWord + platform.HandleData
 }
 
 // ClientHooks are the platform's parts of a service round. A hook left nil is

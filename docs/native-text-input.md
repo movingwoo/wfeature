@@ -72,6 +72,13 @@ target the text goes to; the rules below say how each platform names one.
 
 ### KTF
 
+**BREW text controls.** Settings offers the applet's sole active `ITextCtl`
+when its rectangle is on screen. The editor reads and replaces the same
+AECHAR buffer the numeric keypad edits and the applet reads on confirmation.
+Each ASCII character or KSC5601 byte pair occupies one character position.
+Keypad and Host edits publish the updated control immediately. Quick load
+recovers the active field and its contents from the saved guest memory.
+
 **Two passes.** A shown nested KFC form or a platform-managed text-and-button
 form selects its own field before the card underneath can offer an editor.
 Outside those forms the runtime checks seven routes in order. It tries the
@@ -567,6 +574,31 @@ whole-field commit that keeps the syllable is refused, so the syllable must be
 removed from the dialog's text before the edit is accepted.
 
 ## Validation
+
+### BREW character-name entry, 2026-12-05
+
+The character selection screen activated one of two text controls. The
+shared session always answered that no field was active. Typing a keypad
+digit changed the guest buffer and framebuffer, but the frame counter stayed
+at 243. The browser kept showing the empty field until the next scene.
+
+On a clean launch, Chromium and WebKit both submitted a Korean name,
+reopened the field, appended and deleted a keypad digit, and confirmed the
+name with the game's OK key. The next launch displayed the name in the
+character slot and in dialogue. The release browser run also checked
+Enter during Hangul composition and the visible keypad edit. A quick save
+from the previous build restored the digit already entered at this prompt
+and accepted a Korean replacement.
+To exercise the shared session, quick load and ordinary save, set
+`WFEATURE_KTF_NATIVE_NAME_ARCHIVE` to the archive's absolute path and run
+`go test ./internal/session -run '^TestLocalKTFNativeCharacterName$' -count=1`.
+[Session regression](../internal/session/local_ktf_native_test.go)
+
+Across 23 local BREW packages, each first launch and relaunch produced the
+same final frame as the previous build after 120 startup ticks. All 16
+archives in the separate acceptance collection reached their previous
+stage. The local screenshots and comparisons are under
+`var/acceptance/brew-name-20261205/`.
 
 ### Field selection and LCD updates, 2026-12-01
 

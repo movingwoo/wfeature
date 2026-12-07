@@ -43,6 +43,7 @@ type clientState struct {
 	FrameWidth, FrameHeight                 int
 	ScreenWidth, ScreenHeight               int
 	FlushCount                              uint32
+	DisplayUpdates                          uint32 `json:",omitzero"` // Read slots that stored widget redraws separately.
 	FramePending, PartialFrame, ForcedSlice bool
 	Speed                                   float64
 	ClientWake, LastPaint, NextRoundPaint   heapDeadline
@@ -74,7 +75,9 @@ func (client *Client) captureClientStateAt(now time.Time) (clientState, error) {
 		Initialized: client.initializationStarted, Prepared: client.prepared != nil, InitParameters: slices.Clone(client.initParameters),
 		Argument: client.argument, Executable: client.executable, Subscriber: client.SubscriberNumber, Authentication: client.authentication,
 		Frame: bytes.Clone(client.FrameRGBA), FrameWidth: client.FrameWidth, FrameHeight: client.FrameHeight,
-		ScreenWidth: client.ScreenWidth, ScreenHeight: client.ScreenHeight, FlushCount: client.FlushCount,
+		// At this idle boundary only the presentation count crosses into the next paint.
+		// Keeping a single counter also lets earlier readers open this slot.
+		ScreenWidth: client.ScreenWidth, ScreenHeight: client.ScreenHeight, FlushCount: client.FlushCount + client.DisplayUpdates,
 		FramePending: client.FramePending, PartialFrame: client.PartialFrame, ForcedSlice: client.forcedSlice,
 		Speed: client.SpeedOrDefault(), ClientWake: captureHeapDeadline(client.ClientWakeAt, now), LastPaint: captureHeapDeadline(client.lastPaint, now),
 		NextRoundPaint: captureHeapDeadline(client.NextRoundPaint, now), PaintLoad: client.PaintLoad, PaintCost: client.PaintCost, EntryCost: client.EntryCost,
@@ -273,6 +276,10 @@ func (client *Client) restoreClientStateForActivation(saved clientState, limits 
 	client.SubscriberNumber, client.authentication = saved.Subscriber, saved.Authentication
 	client.FrameRGBA, client.FrameWidth, client.FrameHeight = bytes.Clone(saved.Frame), saved.FrameWidth, saved.FrameHeight
 	client.ScreenWidth, client.ScreenHeight, client.FlushCount = saved.ScreenWidth, saved.ScreenHeight, saved.FlushCount
+	client.DisplayUpdates = saved.DisplayUpdates
+	if err := heapContext.restoreCardViewport(); err != nil {
+		return err
+	}
 	client.FramePending, client.PartialFrame, client.forcedSlice = saved.FramePending, saved.PartialFrame, saved.ForcedSlice
 	client.SpeedMultiplier, client.ClientWakeAt = saved.Speed, saved.ClientWake.restore(now)
 	client.lastPaint, client.NextRoundPaint = saved.LastPaint.restore(now), saved.NextRoundPaint.restore(now)

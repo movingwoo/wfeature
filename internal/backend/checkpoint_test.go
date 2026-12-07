@@ -86,6 +86,23 @@ func TestCheckpointRefusesAnEarlierFormatByVersion(t *testing.T) {
 	}
 }
 
+func TestCompactCletCheckpointValidatesRollbackDigest(t *testing.T) {
+	id := SaveIdentity([]byte("native archive"))
+	data, err := EncodeCheckpoint(Checkpoint{Identity: id, Variant: CheckpointSKTClet, CompactCletHeap: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for size := checkpointHeaderSize; size < compactCletHeaderSize; size++ {
+		if _, err := DecodeCheckpoint(data[:size], id); !errors.Is(err, ErrCheckpointDamaged) {
+			t.Fatalf("truncated compact header of %d bytes returned %v", size, err)
+		}
+	}
+	data[checkpointHeaderSize] ^= 1
+	if _, err := DecodeCheckpoint(data, id); !errors.Is(err, ErrCheckpointDamaged) {
+		t.Fatalf("changed rollback digest returned %v", err)
+	}
+}
+
 func TestCheckpointContainerRejectsDamageIdentityAndUnsupportedVariants(t *testing.T) {
 	identity := SaveIdentity([]byte("authored checkpoint archive"))
 	data, err := EncodeCheckpoint(Checkpoint{Identity: identity, Variant: CheckpointKTFJava, Session: []byte("{}"), Runtime: []byte("{}")})

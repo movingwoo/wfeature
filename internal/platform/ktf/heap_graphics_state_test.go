@@ -1,6 +1,7 @@
 package ktf
 
 import (
+	"bytes"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -9,7 +10,75 @@ import (
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/jvm"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt/wipicrttest"
 )
+
+// An old checkpoint can retain physical screen Graphics and two different
+// frames: the displayed LCD and the guest's partly redrawn back buffer.
+func TestHeapRestoresCardViewport(t *testing.T) {
+	client, runtime := newTestRuntime(t)
+	const width, height, visible = 3, 160, 146
+	client.SetScreen(width, height)
+	graphics, err := runtime.newScreenGraphics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := graphics.Native.(*runtimeGraphicsState)
+	offscreen, _ := gfxGraphics(t, runtime, width, height)
+	plain := &heapNativeContext{runtime: runtime}
+	card := &heapNativeContext{runtime: runtime, cardScreen: &screen.target}
+	for _, item := range []struct {
+		name       string
+		context    *heapNativeContext
+		source     *runtimeGraphicsState
+		wantHeight uint32
+	}{
+		{"legacy LCD", card, screen, visible},
+		{"offscreen image", card, offscreen, height},
+		{"other revision", plain, screen, height},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			payload, err := plain.captureNative(item.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := item.context.restoreGraphics(payload.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := *item.source
+			want.target.Height, want.clipHeight = item.wantHeight, int32(item.wantHeight)
+			if *got != want {
+				t.Fatalf("restored graphics = %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	client.FrameWidth, client.FrameHeight = width, height
+	client.FrameRGBA = bytes.Repeat([]byte{8, 16, 24, 255}, width*height)
+	if err := runtime.FillWIPICFramebuffer(runtime.ScreenFramebuffer, 0xbeef); err != nil {
+		t.Fatal(err)
+	}
+	if err := plain.restoreCardViewport(); err != nil {
+		t.Fatal(err)
+	}
+	if client.FrameRGBA[len(client.FrameRGBA)-4] != 8 || wipicrttest.ReadSurfacePixels(t, runtime.Runtime, screen.target)[width*height-1] != 0xbeef {
+		t.Fatal("another revision's retained or guest frame changed")
+	}
+	if err := card.restoreCardViewport(); err != nil {
+		t.Fatal(err)
+	}
+	pixels := wipicrttest.ReadSurfacePixels(t, runtime.Runtime, screen.target)
+	for index, pixel := range pixels {
+		wantGuest, wantLCD := uint16(0xbeef), []byte{8, 16, 24, 255}
+		if index >= width*visible {
+			wantGuest, wantLCD = 0, []byte{0, 0, 0, 255}
+		}
+		if rgba := client.FrameRGBA[index*4 : index*4+4]; pixel != wantGuest || !bytes.Equal(rgba, wantLCD) {
+			t.Fatalf("pixel %d: guest = %#x, LCD = %v, want %#x and %v", index, pixel, rgba, wantGuest, wantLCD)
+		}
+	}
+}
 
 func TestHeapGraphicsPreservesTransparentColorAndSharedMask(t *testing.T) {
 	client, runtime := newTestRuntime(t)

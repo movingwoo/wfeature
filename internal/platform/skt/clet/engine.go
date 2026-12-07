@@ -17,14 +17,14 @@ import (
 // points, its checkpoint codec, and the platform answers below.
 
 // cletPlatform is what the engine is told about this platform. On SKT a
-// memory identifier's first word points at the data itself, twelve bytes on,
-// so MC_GETDPTR is that word and nothing more.
+// memory identifier's first word points to the payload immediately after it.
+// Clet allocators check this address and subtract four to recover the handle.
 var cletPlatform = wipicrt.Platform{
 	Name:            "SKT Clet",
 	CName:           "SKT WIPI C",
 	CallName:        "SKT Clet",
 	ExitError:       ErrGuestExited,
-	HandleFirstWord: wipicrt.WIPICAllocationOverhead,
+	HandleFirstWord: 4,
 	HandleData:      0,
 	StaleRemovals:   true,
 	// See wipicrt.Runtime.pixelOpArguments for what settles the order.

@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
@@ -38,6 +39,9 @@ func (runtime *initializationRuntime) newScreenGraphics() (*jvm.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	if runtime.client.revision.Has(compatibility.KTFCardViewport) {
+		target.Height = cardViewportHeight(target.Height)
+	}
 	state := &runtimeGraphicsState{
 		target:     target,
 		clipWidth:  int32(target.Width),
@@ -46,6 +50,22 @@ func (runtime *initializationRuntime) newScreenGraphics() (*jvm.Object, error) {
 	}
 	graphics := &jvm.Object{ClassName: "org/kwis/msp/lcdui/Graphics", Native: state, Fields: make(map[string]jvm.Value)}
 	return graphics, nil
+}
+
+// This revision clears only the drawable rows when scrolling its opening
+// text. Its Card receives the physical LCD size, but the screen Graphics
+// must clip at the edge of that drawing area even after setClip or reset.
+func cardViewportHeight(lcdHeight uint32) uint32 {
+	switch lcdHeight {
+	case 160:
+		return 146
+	case 220:
+		return 204
+	case 320:
+		return 296
+	default:
+		return lcdHeight
+	}
 }
 
 func runtimeGraphicsStateOf(arguments []jvm.Value) (*runtimeGraphicsState, error) {

@@ -220,6 +220,7 @@ type initializationRuntime struct {
 	// requesting a fresh Host snapshot. See cInputCard.
 	cInputCardOwner *jvm.Object
 	uicText         uicTextPaint
+	modalPaint      *lwcModalPaint
 	// collecting guards the collector against being entered from inside itself.
 	// It releases guest memory, and a release is not an allocation, so this only
 	// ever fires if a future edit makes one. See collect.go.

@@ -1136,7 +1136,11 @@ func (runtime *Runtime) AllocateWIPIC(size uint32) (uint32, error) {
 	if size == 0 {
 		return 0, nil
 	}
-	total := uint64(size) + uint64(WIPICAllocationOverhead)
+	platform := runtime.Client.Platform
+	total := uint64(size) + uint64(platform.AllocationHeaderSize())
+	// Earlier checkpoint readers require a live block larger than the old
+	// twelve-byte header. Pad small blocks without moving the guest payload.
+	total = max(total, uint64(WIPICAllocationOverhead)+1)
 	address, err := runtime.Allocate(total)
 	if err != nil {
 		return 0, err
@@ -1144,9 +1148,10 @@ func (runtime *Runtime) AllocateWIPIC(size uint32) (uint32, error) {
 	if err := runtime.ClearGuestRange(address, total); err != nil {
 		return 0, fmt.Errorf("clear %s allocation at %#x: %w", runtime.platformCName(), address, err)
 	}
-	header := make([]byte, 8)
-	binary.LittleEndian.PutUint32(header[0:], address+runtime.wipicHandleFirstWord())
-	binary.LittleEndian.PutUint32(header[4:], size)
+	header := binary.LittleEndian.AppendUint32(nil, address+platform.HandleFirstWord)
+	if platform.HandleData != 0 {
+		header = binary.LittleEndian.AppendUint32(header, size)
+	}
 	if err := runtime.Client.core.Memory().Write(address, header); err != nil {
 		return 0, fmt.Errorf("write %s allocation header at %#x: %w", runtime.platformCName(), address, err)
 	}
@@ -1168,15 +1173,6 @@ func (runtime *Runtime) AllocateWIPIC(size uint32) (uint32, error) {
 // Platform.HandleData.
 func (runtime *Runtime) wipicHandleData(first uint32) uint32 {
 	return first + runtime.Client.Platform.HandleData
-}
-
-// wipicHandleFirstWord is what allocateWIPIC stores in an identifier's first
-// word, as an offset from the identifier. Either way the data starts at the
-// same place, wipicAllocationOverhead bytes in, so everything this runtime
-// writes there itself is the same on every platform. See
-// Platform.HandleFirstWord.
-func (runtime *Runtime) wipicHandleFirstWord() uint32 {
-	return runtime.Client.Platform.HandleFirstWord
 }
 
 // ClearGuestRange writes zeros over one guest range in bounded chunks, so the

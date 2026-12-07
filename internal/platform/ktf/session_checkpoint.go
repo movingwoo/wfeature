@@ -210,6 +210,9 @@ func (session *Session) CaptureCheckpointWithSession(ctx context.Context, captur
 		return backend.Checkpoint{}, ErrCheckpointBusy
 	}
 	defer client.Run.Unlock()
+	if client.modalOpen.Load() || len(client.modalLifecycle) != 0 {
+		return backend.Checkpoint{}, ErrCheckpointBusy
+	}
 	now := client.Now()
 	var shared []byte
 	if captureSession != nil {

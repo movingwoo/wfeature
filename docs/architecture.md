@@ -492,14 +492,15 @@ release:
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 8 | `WFSTATE\0` |
-| 8 | 2 | Version, 3 |
+| 8 | 2 | Version 3, or 4 for an SKT Clet with a compact heap from an earlier build |
 | 10 | 2 | Execution variant: 1 KTF Java, 2 KTF module, 3 KTF native, 4 LGT Clet, 5 LGT Java, 6 SKT Java, 7 SKT script, 8 SKT native (Clet) |
 | 12 | 32 | SHA-256 of the whole archive |
 | 44 | 4 | Session section length, at most 64 KiB |
 | 48 | 4 | Runtime section length, at most 128 MiB |
 | 52 | 4 | Reserved, zero; version 1 kept the length of an embedded save here |
-| 56 | 32 | SHA-256 of bytes 0–55 and both sections |
-| 88 | — | Session section, then runtime section |
+| 56 | 32 | SHA-256 of bytes 0–55 and all bytes from offset 88 onward |
+| 88 | 32 | Version 4 only. Digest from the paired version 3 slot, or zero if absent |
+| 88 (v3) or 120 (v4) | — | Session section, then runtime section |
 
 The version is read before the size is bounded, so an envelope of an earlier
 format is refused as unsupported whatever its size. The checksum detects damage;
@@ -508,7 +509,7 @@ JSON allocation, a schema-aware pass bounds depth, value count and estimated
 allocation, and rejects missing, duplicate, unknown or wrongly typed fields. Byte
 payloads keep their raw bytes.
 
-A directory store keeps one Host checkpoint slot per exact archive at
+A directory store normally keeps the active slot for an exact archive at
 `.wfeature-quicksave/owners/<owner>/<archive SHA-256>.v3.wfq`, beside the guest
 owner directory. Reads are bounded and confined to the reserved directory, and
 links and nonregular files are refused. Writes validate the envelope and use the
@@ -521,6 +522,16 @@ changed, and without the bump a 0.5.2 slot would be read as current and refused
 as damaged. A future incompatible state or ABI change must bump the version the
 same way. A slot is outside what an upgrade promises to keep working: an
 incompatible one is refused with its reason and left in place.
+
+A resumed SKT Clet can still hold allocations from a build that placed live
+handles less than 16 bytes apart. As long as one of those blocks is 12 bytes or
+smaller, its next capture uses a version 4 envelope and a separate `.v4.wfq`
+file. The earlier executable still sees its own version 3 slot. If it writes a
+new valid capture, the changed digest selects that progress on the next upgrade,
+even when both files have the same timestamp. Otherwise the version 4 capture
+resumes. Once the guest frees the last compact block, or a fresh session saves,
+the store writes and syncs a compatible version 3 capture before retiring the
+version 4 file.
 
 ### Session API and Host controls
 

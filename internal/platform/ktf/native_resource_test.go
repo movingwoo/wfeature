@@ -1,6 +1,7 @@
 package ktf
 
 import (
+	"bytes"
 	"encoding/binary"
 	"image/color"
 	"testing"
@@ -41,6 +42,43 @@ func buildResourceFile(groups []nativeResourceGroup, items [][]byte) []byte {
 	}
 	binary.LittleEndian.PutUint32(out[indexTable+uint32(len(items))*4:], offset)
 	return out
+}
+
+func TestNativeLoadResourceString(t *testing.T) {
+	platform := newTestNativePlatform(t, map[string][]byte{
+		"a title/labels.bar": buildResourceFile(
+			[]nativeResourceGroup{{Kind: 1, First: 80, Span: 1}, {Kind: 6, First: 82, Item: 2}},
+			[][]byte{{0xfe, 0xfe, 'A', 0xb0, 0xa1, '!'}, {0xfe}, {0xfe, 0xfe, 'B'}},
+		),
+	})
+	name := nativeString(t, platform, "labels.bar")
+	load := servedSlot(t, platform, NativeEntryObject, 0x44)
+	for _, tc := range []struct {
+		label    string
+		id, size uint32
+		want     []byte
+	}{
+		{"mixed text", 80, 10, []byte{'A', 0, 0xb0, 0xa1, '!', 0, 0, 0}},
+		{"odd buffer", 80, 5, []byte{'A', 0, 0, 0}},
+		{"one byte", 80, 1, nil},
+		{"negative size", 80, ^uint32(0), nil},
+		{"short item", 81, 10, nil},
+		{"different kind", 82, 10, nil},
+		{"missing item", 83, 10, nil},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			before := bytes.Repeat([]byte{0xff}, 12)
+			address := nativeTextAt(t, platform, before)
+			result := nativeStackedCall(t, platform, load, []uint32{0, name, tc.id, address}, tc.size)
+			if (result != 0) != (len(tc.want) > 0) {
+				t.Errorf("load result = %d, expected success = %t", result, len(tc.want) > 0)
+			}
+			copy(before, tc.want)
+			if got := nativeRead(t, platform, address, len(before)); !bytes.Equal(got, before) {
+				t.Errorf("buffer = %x, want %x", got, before)
+			}
+		})
+	}
 }
 
 // TestNativeResourceFileAnswersByNumber covers the map from a number to a run

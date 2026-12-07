@@ -442,3 +442,37 @@ func TestClientCheckpointSubprocess(t *testing.T) {
 		t.Fatalf("restore client process: %v\n%s", err, output)
 	}
 }
+
+func TestCheckpointPresentationCountKeepsTheEarlierWireShape(t *testing.T) {
+	fixture := newContinuationFixture(t, 1700000000, continuationFixtureOptions{})
+	fixture.client.FlushCount, fixture.client.DisplayUpdates = 17, 2
+	saved := captureClientForTest(t, fixture.client)
+	data, err := backend.EncodeCheckpointRecord(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, changedShape := fields["DisplayUpdates"]; changedShape || saved.FlushCount != 19 {
+		t.Errorf("old reader needs one presentation count, got LCD %d and separate field %t", saved.FlushCount, changedShape)
+	}
+	delete(fields, "DisplayUpdates")
+	for _, separate := range []bool{false, true} {
+		if separate {
+			fields["DisplayUpdates"] = json.RawMessage("3")
+		}
+		data, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded clientState
+		if err := backend.DecodeCheckpointRecord(data, &decoded); err != nil {
+			t.Fatalf("separate counter present %t: %v", separate, err)
+		}
+		if separate && decoded.DisplayUpdates != 3 {
+			t.Fatal("lost separately recorded widget redraws")
+		}
+	}
+}

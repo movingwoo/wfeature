@@ -1022,7 +1022,7 @@ func (runtime *Runtime) wipicEncodeImage(thread *armcore.Thread) (uint32, error)
 	if err != nil {
 		return 0, err
 	}
-	if err := runtime.Client.core.Memory().Write(handle+WIPICAllocationOverhead, encoded); err != nil {
+	if err := runtime.Client.core.Memory().Write(handle+runtime.Client.Platform.AllocationHeaderSize(), encoded); err != nil {
 		return 0, fmt.Errorf("write %s encoded image: %w", runtime.platformName(), err)
 	}
 	// The length is an out parameter, and a caller that passes null for it has
@@ -1065,7 +1065,7 @@ func (runtime *Runtime) NewWIPICFramebufferRecord(width, height uint32) (uint32,
 	for index, word := range fields {
 		binary.LittleEndian.PutUint32(data[index*4:], word)
 	}
-	if err := runtime.Client.core.Memory().Write(record+WIPICAllocationOverhead, data); err != nil {
+	if err := runtime.Client.core.Memory().Write(record+runtime.Client.Platform.AllocationHeaderSize(), data); err != nil {
 		return 0, fmt.Errorf("write %s framebuffer record: %w", runtime.platformName(), err)
 	}
 	return record, nil
@@ -1291,7 +1291,7 @@ func (runtime *Runtime) WIPICCreateImage(thread *armcore.Thread) (uint32, error)
 	for index, word := range record {
 		binary.LittleEndian.PutUint32(data[index*4:], word)
 	}
-	if err := memory.Write(image+WIPICAllocationOverhead, data); err != nil {
+	if err := memory.Write(image+runtime.Client.Platform.AllocationHeaderSize(), data); err != nil {
 		return 0, fmt.Errorf("write %s image record: %w", runtime.platformName(), err)
 	}
 	// A caller reads the image as a framebuffer through the image handle — and

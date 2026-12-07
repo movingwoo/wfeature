@@ -14,6 +14,8 @@ import (
 const (
 	nativeClassTextControl  = 0x01003009
 	nativeTextControlMax    = 256
+	nativeTextControlLimit  = 8
+	nativeTextControlLength = 12
 	nativeTextControlBuffer = 16
 	nativeTextControlActive = (nativeTextControlBuffer + (nativeTextControlMax+1)*2 + 3) &^ 3
 	nativeTextControlRect   = nativeTextControlActive + 4
@@ -42,7 +44,7 @@ func (p *NativePlatform) installTextControl() {
 		if args[1] != 0 {
 			active[0] = 1
 		}
-		if err := c.core.Memory().Write(args[0]+nativeTextControlActive, active[:]); err != nil {
+		if err := p.writeTextControl(args[0], nativeTextControlActive, active[:]); err != nil {
 			return 0, err
 		}
 		return 0, p.paintTextControl(args[0])
@@ -63,7 +65,7 @@ func (p *NativePlatform) installTextControl() {
 		if err := c.core.Memory().Read(args[1], rect[:]); err != nil {
 			return 0, err
 		}
-		return 0, c.core.Memory().Write(args[0]+nativeTextControlRect, rect[:])
+		return 0, p.writeTextControl(args[0], nativeTextControlRect, rect[:])
 	})
 	c.Serve(s, 0x28, p.textControlReset)
 	c.Serve(s, 0x30, p.textControlSet)
@@ -81,7 +83,7 @@ func (p *NativePlatform) installTextControl() {
 		}
 		var data [4]byte
 		binary.LittleEndian.PutUint32(data[:], min(args[1], nativeTextControlMax))
-		return 0, c.core.Memory().Write(args[0]+8, data[:])
+		return 0, p.writeTextControl(args[0], nativeTextControlLimit, data[:])
 	})
 	c.Serve(NativePlatformTable, 0xa0, p.textToNarrow)
 }
@@ -91,10 +93,7 @@ func (p *NativePlatform) textControlReset(tr *armcore.Thread) (uint32, error) {
 	if err != nil || p.client.blocks[obj] < nativeTextControlSize {
 		return 0, err
 	}
-	if err := p.client.core.Memory().Write(obj+12, make([]byte, 6)); err != nil {
-		return 0, err
-	}
-	return 0, p.paintTextControl(obj)
+	return 0, p.setTextControlValue(obj, nil)
 }
 
 func (p *NativePlatform) textControlSet(tr *armcore.Thread) (uint32, error) {
@@ -102,15 +101,12 @@ func (p *NativePlatform) textControlSet(tr *armcore.Thread) (uint32, error) {
 	if err != nil || p.client.blocks[args[0]] < nativeTextControlSize {
 		return 0, err
 	}
-	limit, err := p.client.ReadWord(args[0] + 8)
+	limit, err := p.client.ReadWord(args[0] + nativeTextControlLimit)
 	if err != nil {
 		return 0, err
 	}
-	if limit == 0 || limit > nativeTextControlMax {
-		limit = nativeTextControlMax
-	}
-	limit = min(limit, args[2])
-	text := make([]byte, 4, (limit+1)*2+4)
+	limit = min(textControlLimit(limit), args[2])
+	text := make([]byte, 0, limit*2)
 	if args[1] != 0 {
 		for i := uint32(0); i < limit; i++ {
 			var letter [2]byte
@@ -123,11 +119,25 @@ func (p *NativePlatform) textControlSet(tr *armcore.Thread) (uint32, error) {
 			text = append(text, letter[:]...)
 		}
 	}
-	binary.LittleEndian.PutUint32(text, uint32((len(text)-4)/2))
-	if err := p.client.core.Memory().Write(args[0]+12, append(text, 0, 0)); err != nil {
-		return 0, err
+	return 0, p.setTextControlValue(args[0], text)
+}
+
+func textControlLimit(limit uint32) uint32 {
+	if limit == 0 || limit > nativeTextControlMax {
+		return nativeTextControlMax
 	}
-	return 0, p.paintTextControl(args[0])
+	return limit
+}
+
+func (p *NativePlatform) setTextControlValue(object uint32, wide []byte) error {
+	// Keep the character count, AECHARs and terminator together for GetTextPtr.
+	record := make([]byte, 4+len(wide)+2)
+	binary.LittleEndian.PutUint32(record, uint32(len(wide)/2))
+	copy(record[4:], wide)
+	if err := p.writeTextControl(object, nativeTextControlLength, record); err != nil {
+		return err
+	}
+	return p.paintTextControl(object)
 }
 
 func (p *NativePlatform) textControlEvent(thread *armcore.Thread) (uint32, error) {
@@ -135,14 +145,11 @@ func (p *NativePlatform) textControlEvent(thread *armcore.Thread) (uint32, error
 	if err != nil || p.client.blocks[args[0]] < nativeTextControlSize || args[1] != nativeEventKeyTyped {
 		return 0, err
 	}
-	fields, err := p.client.ReadFields(args[0]+8, 2)
+	fields, err := p.client.ReadFields(args[0]+nativeTextControlLimit, 2)
 	if err != nil {
 		return 0, err
 	}
-	limit, n := fields[0], fields[1]
-	if limit == 0 || limit > nativeTextControlMax {
-		limit = nativeTextControlMax
-	}
+	limit, n := textControlLimit(fields[0]), fields[1]
 	if n > nativeTextControlMax {
 		return 0, nil
 	}
@@ -161,8 +168,7 @@ func (p *NativePlatform) textControlEvent(thread *armcore.Thread) (uint32, error
 	default:
 		return 0, nil
 	}
-	pos := args[0] + nativeTextControlBuffer + n*2
-	if err := p.client.core.Memory().Write(pos, []byte{letter, 0, 0, 0}); err != nil {
+	if err := p.writeTextControl(args[0], nativeTextControlBuffer+n*2, []byte{letter, 0, 0, 0}); err != nil {
 		return 0, err
 	}
 	if letter != 0 {
@@ -170,7 +176,7 @@ func (p *NativePlatform) textControlEvent(thread *armcore.Thread) (uint32, error
 	}
 	var word [4]byte
 	binary.LittleEndian.PutUint32(word[:], n)
-	if err := p.client.core.Memory().Write(args[0]+12, word[:]); err != nil {
+	if err := p.writeTextControl(args[0], nativeTextControlLength, word[:]); err != nil {
 		return 0, err
 	}
 	return 1, p.paintTextControl(args[0])
@@ -191,7 +197,7 @@ func (p *NativePlatform) paintTextControl(obj uint32) error {
 	if bounds.Empty() {
 		return nil
 	}
-	count, err := p.client.ReadWord(obj + 12)
+	count, err := p.client.ReadWord(obj + nativeTextControlLength)
 	if err != nil || count > nativeTextControlMax {
 		return err
 	}
@@ -218,6 +224,9 @@ func (p *NativePlatform) paintTextControl(obj uint32) error {
 		}
 	}
 	p.screen.draws++
+	// The control updates the LCD even while the applet is waiting for a key
+	// and makes no further display update of its own.
+	p.screen.presents++
 	return nil
 }
 

@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/movingwoo/wfeature/internal/armcore"
+	"github.com/movingwoo/wfeature/internal/backend"
 
 	"github.com/movingwoo/wfeature/internal/jvm"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
@@ -248,5 +252,45 @@ func TestParkingASessionWhoseWorkersHaveStoppedRunsNothing(t *testing.T) {
 	}
 	if got := lifecycleMarker(t, client, object); got != 0 {
 		t.Fatalf("the Jlet is %d, want 0 — a stopped session ran guest code", got)
+	}
+}
+
+func TestClosingALabelDialogPersistsTheParkedJletsProgress(t *testing.T) {
+	client := syntheticLifecycleClient(t)
+	client.Clock = wipicrt.NewManualClock(time.Unix(2, 0))
+	object, _, err := client.NewObject(t.Context(), "game/Lifecycle", "()V")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.runtime.activeJlet = object
+	s := &Session{Client: client}
+	installLabelDialogCard(t, s)
+	store := backend.NewDirectorySaveStore(t.TempDir())
+	client.AttachSaveStore(store)
+	if err := store.StoreSave("progress", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	// Give the fixture's pauseApp the save a game issues on suspension.
+	client.Core().SetFastSupervisorCall(func(_ *armcore.Context, imm uint32) bool {
+		if imm != 127 {
+			return false
+		}
+		if err := client.SaveStore.StoreSave("progress", []byte("current")); err != nil {
+			t.Error(err)
+		}
+		return true
+	})
+	if err := client.Core().Memory().WriteHalfwords(wipicrt.ImageBase+0x1c0, []uint16{0xdf7f, 0x4770}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ServicePaint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pause(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if data, ok := store.LoadSave("progress"); !ok || string(data) != "current" {
+		t.Fatalf("parked save on close = %q", data)
 	}
 }

@@ -95,6 +95,9 @@ func (rt *initializationRuntime) lwcFieldArea(field *jvm.Object) image.Rectangle
 // Keep the LCD image intact so replacing, clearing or hiding a field reveals
 // the original pixels, including after a partial flush.
 func (runtime *initializationRuntime) displayShellText(rgba []byte, width, height int) []byte {
+	if m := runtime.modalPaint; m != nil && m.dialog != nil {
+		return runtime.displayModalDialog(rgba, width, height)
+	}
 	if form, ok := runtime.textButtonForm(); ok {
 		return runtime.displayTextForm(form, rgba, width, height)
 	}

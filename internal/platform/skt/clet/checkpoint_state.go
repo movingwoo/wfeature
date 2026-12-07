@@ -619,7 +619,7 @@ func restoreRuntimeState(client *Client, saved runtimeState, audio *backend.Audi
 	allocations := make([]wipicrt.ArenaBlock, 0, len(saved.WIPICAllocations))
 	for index, record := range saved.WIPICAllocations {
 		end := uint64(record.Address) + wipicrt.AlignArenaSize(record.Size)
-		if record.Size <= uint64(wipicrt.WIPICAllocationOverhead) || record.Size > wipicrt.MaxPlatformAllocation || record.Address < wipicrt.PlatformDataBase || record.Address&3 != 0 ||
+		if record.Size <= uint64(client.Platform.AllocationHeaderSize()) || record.Size > wipicrt.MaxPlatformAllocation || record.Address < wipicrt.PlatformDataBase || record.Address&3 != 0 ||
 			end > saved.Arena.Cursor || index > 0 && saved.WIPICAllocations[index-1].Address >= record.Address {
 			return nil, fmt.Errorf("SKT Clet memory blocks are invalid, repeated or unordered")
 		}

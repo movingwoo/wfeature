@@ -106,12 +106,7 @@ wec/DMInfo <init> ()V noop
 # a title makes to release it has nothing to release.
 org/kwis/msp/lcdui/Image stopImage (Lorg/kwis/msp/lcdui/ImageObserver;)V noop
 
-# A dialog is never put in front of anyone, so the three calls that would
-# arrange one have nothing to arrange: the button text is drawn by the dialog
-# and nothing draws it, and showing it is the same absence as laying it out.
-# doModal is the one that matters and it is below, with the rest of the
-# answers a game believes.
-org/kwis/msp/lwc/DialogComponent setButtonString (ILjava/lang/String;)V noop
+# Standalone show has no dialog loop. doModal presents supported label dialogs.
 org/kwis/msp/lwc/DialogComponent show ()V noop
 
 # A progress bar's margin is padding for a bar this Host does not draw.
@@ -156,13 +151,8 @@ org/kwis/msp/io/FileInputStream close ()V noop
 org/kwis/msp/io/FileOutputStream close ()V noop
 org/kwis/msp/io/FileOutputStream flush ()V noop
 
-# The dialog nobody is shown. doModal is asked what a person chose, and this
-# Host has no way to ask one, so it answers from the dialog's type: a
-# TYPE_NONE dialog closes itself and gets DLG_TIMEOUT, a TYPE_OK dialog has one
-# button so DLG_OK is its only outcome, and a TYPE_OK_CANCEL dialog genuinely
-# has two and is told OK. That last one is a guess, which is why this line is
-# here and why the call also counts a diagnostic; see runtime_library.go for
-# what would end it.
+# The type-based fallback outside supported card-paint label dialogs answers
+# DLG_TIMEOUT for TYPE_NONE and DLG_OK for the other types. It is diagnosed.
 org/kwis/msp/lwc/DialogComponent doModal ()I dialog
 
 # The vendor's own widget toolkit, which one title uses for a single text-entry

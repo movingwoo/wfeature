@@ -62,6 +62,8 @@ type NativePlatform struct {
 	installed bool
 	// screen is what the title draws into.
 	screen *nativeScreen
+	// A pending Host edit belongs to one active BREW text control.
+	textEdit *nativeTextControlState
 	// shapes is what the shape interface keeps: its pen, point size and clip.
 	shapes *nativeShapes
 	// screenWidth and screenHeight are the handset the title is told it runs
@@ -326,6 +328,7 @@ func (platform *NativePlatform) Install() error {
 	client.Serve(NativeEntryObject, nativeObjectSchedule, platform.schedule)
 	client.Serve(NativeEntryObject, nativeObjectPostEvent, platform.postEvent)
 	client.Serve(NativeEntryObject, nativeObjectCancelTimer, platform.cancelTimer)
+	client.Serve(NativeEntryObject, nativeObjectLoadResourceString, platform.loadResourceString)
 	client.Serve(NativeEntryObject, nativeObjectLoadResource, platform.loadResource)
 	client.Serve(NativeEntryObject, nativeObjectFreeResource, platform.freeResource)
 

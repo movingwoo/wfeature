@@ -26,6 +26,9 @@ const ScriptImage = "script_image"
 // KTFBREWCompactDisplay selects the fixed 120 by 160 layout of an early BREW applet.
 const KTFBREWCompactDisplay = "ktf.brew_compact_display"
 
+// KTFCardViewport limits screen Graphics to the drawable rows of one client.
+const KTFCardViewport = "ktf.card_viewport"
+
 // KTFBREWDirectDisplay maps the captured handset framebuffer used by a native module.
 const KTFBREWDirectDisplay = "ktf.brew_direct_display"
 
@@ -69,6 +72,9 @@ const KTFSaveFileTime = "ktf.save_file_time"
 // the key the session's handset gives, for a client that enciphers its saves
 // under a key it derives from PHONENUMBER.
 const KTFSaveSubscriberKey = "ktf.save_subscriber_key"
+
+// SKTCompactDisplay selects the 128 by 160 handset for a fixed-layout class set.
+const SKTCompactDisplay = "skt.compact_display"
 
 // SKTInclusiveSetClip selects the SKT runtime's inclusive clip correction.
 const SKTInclusiveSetClip = "skt.inclusive_set_clip"
@@ -192,6 +198,7 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWCompactDisplay:       {"ktf", NativeModule},
+	KTFCardViewport:             {"ktf", NativeModule},
 	KTFBREWDirectDisplay:        {"ktf", NativeModule},
 	KTFBREWMissingAppletInfo:    {"ktf", NativeModule},
 	KTFBREWPackagedCertificate:  {"ktf", NativeModule},
@@ -222,6 +229,7 @@ var fixScopes = map[string]fixScope{
 	SKTMapYieldWait:             {"skt", JavaClassSet},
 	SKTSaveListYieldWait:        {"skt", JavaClassSet},
 	SKTInclusiveSetClip:         {"skt", JavaClassSet},
+	SKTCompactDisplay:           {"skt", JavaClassSet},
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},
 	SKTTutorialNameCache:        {"skt", JavaClassSet},

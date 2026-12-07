@@ -35,7 +35,7 @@ func (session *Session) TextInput(ctx context.Context) (*backend.TextInput, erro
 	client := session.Client
 	client.Run.Lock()
 	defer client.Run.Unlock()
-	if client.runtime == nil || client.workersStopped {
+	if client.runtime == nil || client.workersStopped || client.modalOpen.Load() {
 		return nil, backend.ErrNoTextInput
 	}
 	target, ok := client.resolveTextInputLocked(textInputResolution{sync: true})
@@ -158,6 +158,9 @@ type textInputResolution struct {
 // resolveTextInputLocked answers the first editor any position names. The
 // caller holds client.run.
 func (client *Client) resolveTextInputLocked(resolution textInputResolution) (textInputTarget, bool) {
+	if m := client.runtime.modalPaint; m != nil && m.dialog != nil {
+		return textInputTarget{}, false
+	}
 	// The shown vendor form owns its embedded field even while the card
 	// underneath still has a focused component or a shown shell.
 	if form := client.runtime.runtimeObjects[runtimeKFCShownFormObject]; componentShown(form) {

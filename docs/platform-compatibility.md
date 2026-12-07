@@ -55,6 +55,9 @@ each entry is the authoritative index; this table groups them by fix.
 
 | Fix | Entries | Effect | Evidence |
 | --- | --- | --- | --- |
+| `ktf.card_viewport` | 1 | Clips a client's screen drawing at the bottom of its visible playfield on three LCD heights | [Card drawing](history/test-corpus-2026-12-04.md#runtime-repairs) |
+| `ktf.brew_compact_display` | 5 | Selects a 120×160 display for a fixed-layout applet when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs) |
+| `skt.compact_display` | 2 | Selects 128×160 for a fixed-layout Java class set when the host and package supply no size | [Two Java layouts](history/test-corpus-2026-12-04.md#runtime-repairs) |
 | `ktf.brew_packaged_certificate` | 2 | Checks the guest-supplied record against the certificate bound to this installation | [KTF BREW](ktf.md#brew-packaged-certificate) |
 | `ktf.save_subscriber_identity` | 2 | Lets the implicit default handset read the owner record, or the saves, its capture carries. An explicitly configured handset uses the guest's comparison | [KTF owner record](history/ktf.md#ktf-first-launch-2026-11-20-owner-record), [KTF save owner](history/ktf.md#ktf-first-launch-2026-11-21-save-owner) |
 | `ktf.save_owner_handset` | 1 | Uses the subscriber recorded by two checksum-verified private saves as this session's implicit handset | [KTF save owner handset](ktf.md#save-owner-handset) |
@@ -88,7 +91,7 @@ each entry is the authoritative index; this table groups them by fix.
 | `skt.native_discard_owner_state` | 4 | Withholds a recognized device dump's install directory so the game starts fresh | [SKT native](skt-native.md#skt-native-identity-discard) |
 | `skt.native_save_identity` | 1 | Runs the guest's save-digit check on an explicit handset, or accepts that comparison on the implicit handset | [SKT native](skt-native.md#skt-native-identity-save) |
 | `skt.native_cert_subscriber` | 1 | Runs the guest's cert.c2s subscriber check on an explicit handset, or accepts that comparison on the implicit handset (error 5001) | [SKT native](skt-native.md#skt-native-identity-cert) |
-| `skt.native_pointer_events` | 1 | Exposes the touch surface for a Clet that takes two-word screen coordinates in its event entry | [SKT native](skt-native.md#skt-native-pointer-events) |
+| `skt.native_pointer_events` | 2 | Exposes the touch surface for Clets that take two-word screen coordinates in their event entry | [SKT native](skt-native.md#skt-native-pointer-events), [MOB export](history/test-corpus-2026-12-04.md#runtime-repairs) |
 | `skt.native_packaged_subscriber` | 1 | Supplies the archived handset number from a validated installation record when the handset is implicit. An explicit handset uses its own number | [SKT native](skt-native.md#skt-native-identity-packaged-subscriber) |
 | `skt.native_paired_certificate` | 1 | Uses the explicit handset for the original guest checks, or selects the identity confirmed by both packaged records for the implicit handset (errors 1004 and 3003) | [SKT native](skt-native.md#skt-native-identity-paired-certificate) |
 | `skt.native_certdata_subscriber` | 1 | Runs the original CERTIDATA comparison with an explicitly configured handset and uses the compatibility comparison with the implicit default | [SKT native](skt-native.md#skt-native-identity-cert) |
