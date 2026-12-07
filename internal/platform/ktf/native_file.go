@@ -40,6 +40,8 @@ const (
 	// may invert that status in its own boolean wrapper before selecting a slot.
 	nativeFileExists = 0x1c
 	nativeFileCreate = 0x10
+	// IFileMgr_GetFreeSpace returns available bytes and optionally writes the total.
+	nativeFileGetFreeSpace = 0x20
 	// nativeFileInformation takes a name and a record to fill. The module
 	// keeps the record and reads the file's length out of its third word.
 	//
@@ -181,6 +183,7 @@ func (platform *NativePlatform) installFiles() error {
 	platform.client.Serve(files, nativeFileInformation, platform.fileInformation)
 	platform.client.Serve(files, nativeFileExists, platform.fileExists)
 	platform.client.Serve(files, nativeFileCreate, platform.createFile)
+	platform.client.Serve(files, nativeFileGetFreeSpace, platform.fileFreeSpace)
 	platform.client.Serve(files, nativeFileLastError, platform.lastFileError)
 
 	platform.client.Serve(nativeFileSurface, nativeFileClose, platform.closeFile)
@@ -208,6 +211,23 @@ func nativeSaveKey(name string) string {
 }
 
 const nativeDBFileAlias = "brew-files/db"
+
+// nativeListedSaveKey maps both generations of stored names to the keys used
+// by file and database handles. Other entries in the save tree use no BREW space.
+func nativeListedSaveKey(stored string) (string, bool) {
+	scope, name, _ := strings.Cut(stored, "/")
+	switch scope {
+	case "fs":
+		// Includes the earlier fs/db/<name> database layout.
+	case "brew-db":
+		name = nativeDBPrefix + name
+	default:
+		return "db", stored == nativeDBFileAlias
+	}
+	base := strings.TrimPrefix(name, nativeDBPrefix)
+	bare, ok := nativeDatabaseName(base)
+	return name, ok && bare == base
+}
 
 func readNativeSave(store wipicrt.SaveStore, key string) ([]byte, bool, error) {
 	data, ok, err := backend.ReadSave(store, nativeSaveKey(key))
@@ -435,6 +455,60 @@ func (platform *NativePlatform) fileInformation(thread *armcore.Thread) (uint32,
 		return 0, fmt.Errorf("write KTF native file record for %q at %#x: %w", name, out, err)
 	}
 	return platform.fileResult(ok), nil
+}
+
+func (platform *NativePlatform) fileFreeSpace(thread *armcore.Thread) (uint32, error) {
+	total, err := thread.Register(1)
+	if err != nil {
+		return 0, err
+	}
+	if total != 0 {
+		if err := platform.client.core.Memory().Write(total, binary.LittleEndian.AppendUint32(nil, wipicrt.StorageBudget)); err != nil {
+			return 0, err
+		}
+	}
+	return platform.availableFileSpace(), nil
+}
+
+func (platform *NativePlatform) availableFileSpace() uint32 {
+	names, _, err := backend.ListSaves(platform.saves, "")
+	if err != nil {
+		platform.note(fmt.Sprintf("list saves for free space: %v", err))
+	}
+	stored := make(map[string]string, len(names))
+	for _, name := range names {
+		key, ok := nativeListedSaveKey(name)
+		if ok && (stored[key] == "" || name == nativeSaveKey(key)) {
+			stored[key] = name
+		}
+	}
+	// A pending write supersedes both stored names, including a truncation.
+	for key := range platform.written {
+		stored[key] = ""
+	}
+	free := wipicrt.StorageBudget
+	for key, name := range stored {
+		var packaged []byte
+		if !strings.HasPrefix(key, nativeDBPrefix) {
+			packaged, _ = platform.packagedFile(key)
+		}
+		data := platform.written[key]
+		if name != "" {
+			data, _, err = backend.ReadSaveLimit(platform.saves, name, int64(len(packaged))+int64(free))
+			if backend.SaveOverLimit(err) {
+				return 0
+			}
+			if err != nil {
+				platform.note(fmt.Sprintf("read %q for free space: %v", name, err))
+				continue
+			}
+		}
+		free -= max(0, len(data)-len(packaged))
+		if free <= 0 {
+			return 0
+		}
+	}
+	return uint32(free)
 }
 
 // fileResult turns an outcome into the answer this interface gives for one,

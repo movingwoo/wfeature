@@ -372,6 +372,11 @@ Java) or a name a file lies below; names are at most 255 bytes; a title has
 the title's own compare and filter functions, and `MC_dbGetAccessMode` answers
 the private area ([history](history/ktf.md#ktf-storage-spec-2026-10-22)).
 The earlier native package retains its existing buffered write/flush policy.
+BREW's `IFileMgr_GetFreeSpace` returns the remaining bytes of the same per-title
+1 MiB budget and writes the total when given a pointer. It counts file growth
+over the packaged copy and the stored size of each native database. Pending
+writes take precedence over earlier saves, including legacy database names.
+Reaching zero leaves the ordinary write policy in effect.
 Its open takes BREW's modes: only create (4) and append (8) make a missing file,
 and read-write (2) refuses one — and refuses an empty file the package does not
 carry and the session has not written, which builds before 2026-10-21 made for

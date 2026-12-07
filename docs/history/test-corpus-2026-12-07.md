@@ -45,6 +45,20 @@ After the K04 correction the library still had 18 modules using the 240×320 fal
 
 All 170 frames captured across both launches of the eight revisions matched their earlier manual handset runs. Explicit 240×320 matched the older automatic runs. The other ten kept 240×320. Two of those center their title artwork and use the larger field during play. One displayed the same free-storage notice at all three sizes, so its playfield could not be assessed. Across all 25 distinct BREW modules, nine now select 120×160, six select 176×220 and ten select 240×320. Chromium reported the registered sizes. Quick saves made at 240×320 restored at that size and matched the previous build after input. [Frame comparisons](../../var/acceptance/brew-screen-1207/layout-pr/comparison.json) · [Browser sessions](../../var/acceptance/brew-screen-1207/layout-pr/pr-picker) · [Checkpoint comparisons](../../var/acceptance/brew-screen-1207/layout-pr/checkpoint-comparisons.json) · [Final frames for all 25](../../var/acceptance/brew-screen-1207/layout-pr/brew-last-frames.png)
 
+## BREW free space
+
+Module `1eb35dba` asks `IFileMgr_GetFreeSpace` for 600 bytes when its settings
+file is missing. With 599 bytes available it displayed the warning. At 600 it
+wrote four bytes and showed the publisher logo. With an empty 1 MiB store
+it wrote the same settings and retained them on relaunch. Both launches ended
+on tick 202 at guest PC `0x101f78` reading address `0x4`. Chromium reported
+the same fault. [Capacity and saves](../../var/acceptance/brew-space-2abdf8wj/observation.json) · [Browser relaunch](../../var/acceptance/brew-space-2abdf8wj/pwa/second/result.json)
+
+Module `53a45278` reached the load menu without a storage warning. After a
+move and an in-game save, a fresh process loaded the 1,032-byte save and
+accepted another move. For the other 23 modules, the sampled frames, stored
+bytes and termination status matched on both launches. [Saved slot](../../var/acceptance/brew-space-2abdf8wj/manual/first/result.json) · [Restored play](../../var/acceptance/brew-space-2abdf8wj/manual/second/route.png) · [Paired runs](../../var/acceptance/brew-space-2abdf8wj/comparison.json)
+
 ## SKT map handset
 
 S02 uses the existing 128×160 handset rule for its Java class set. Its 120×140 map was centered at (60, 90) on 240×320 and moves to (4, 10) on 128×160. All map pixels matched in three captures, including the selected unit and its orders. The browser reported 128×160. Saving turn 3, restarting and choosing Continue recovered the same map and accepted the next command. [Map bounds](../../var/acceptance/test-20261207/display-metrics.json) · [Automatic map](../../var/acceptance/brew-screen-1207/layout-pr/ten/S02/first/160.png) · [Continued map](../../var/acceptance/brew-screen-1207/layout-pr/s02-save/0220.png)
