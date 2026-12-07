@@ -105,7 +105,7 @@ const (
 	// released block goes back and comes out again on the same boundary.
 	nativeBlockAlignment = 8
 
-	// svcCategoryNativeTable is this client's only supervisor-call category:
+	// svcCategoryNativeTable is the category for platform and object tables:
 	// a native client runs on a core of its own with a handler of its own, so
 	// which surface a stub belongs to travels in the identifier rather than in
 	// the category, and the category only has to be a number.
@@ -147,6 +147,7 @@ type NativeSlotHandler func(thread *armcore.Thread) (uint32, error)
 // NativeClient runs a module from the earlier KTF package.
 type NativeClient struct {
 	directDisplay                   bool
+	boundedMapTiles                 bool
 	run                             sync.Mutex
 	servingBuiltins, customBindings bool
 	core                            *armcore.Core
@@ -276,7 +277,12 @@ func LoadNativeClient(archive *NativeArchive, options armcore.CoreOptions) (*Nat
 		arena:      wipicrt.NewGuestArena(nativeArenaBase, nativeArenaSize),
 		blocks:     map[uint32]uint64{},
 	}
-	if compatibility.IdentifyNative("ktf", archive.Module).Has(compatibility.KTFBREWDirectDisplay) {
+	revision := compatibility.IdentifyNative("ktf", archive.Module)
+	client.boundedMapTiles = revision.Has(compatibility.KTFBREWMapTileBounds)
+	if err := client.installMapTileBounds(memory); err != nil {
+		return nil, err
+	}
+	if revision.Has(compatibility.KTFBREWDirectDisplay) {
 		if err := memory.Map(nativeDisplayBase, nativeDisplayWidth*nativeDisplayHeight*2, armcore.PermissionReadWrite); err != nil {
 			return nil, fmt.Errorf("map KTF native framebuffer: %w", err)
 		}
@@ -643,6 +649,9 @@ func (client *NativeClient) recordCall(record NativeCall, failed bool) {
 }
 
 func (client *NativeClient) handleSupervisorCall(ctx context.Context, thread *armcore.Thread, call armcore.SupervisorCall) error {
+	if call.Immediate == nativeMapTileCall && client.boundedMapTiles && call.Address == nativeMapTileAddress {
+		return client.readMapTile(thread)
+	}
 	if call.Immediate != svcCategoryNativeTable {
 		return fmt.Errorf("unknown KTF native supervisor call %#x at %#x", call.Immediate, call.Address)
 	}

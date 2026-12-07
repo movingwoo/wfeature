@@ -29,6 +29,9 @@ const KTFBREWCompactDisplay = "ktf.brew_compact_display"
 // KTFBREWDisplay176x220 selects the 176 by 220 handset of a BREW applet.
 const KTFBREWDisplay176x220 = "ktf.brew_display_176x220"
 
+// KTFBREWMapTileBounds checks foreground tile coordinates in a native map renderer.
+const KTFBREWMapTileBounds = "ktf.brew_map_tile_bounds"
+
 // KTFCardViewport limits screen Graphics to the drawable rows of one client.
 const KTFCardViewport = "ktf.card_viewport"
 
@@ -211,6 +214,7 @@ type fixScope struct {
 var fixScopes = map[string]fixScope{
 	KTFBREWCompactDisplay:       {"ktf", NativeModule},
 	KTFBREWDisplay176x220:       {"ktf", NativeModule},
+	KTFBREWMapTileBounds:        {"ktf", NativeModule},
 	KTFCardViewport:             {"ktf", NativeModule},
 	KTFBREWDirectDisplay:        {"ktf", NativeModule},
 	KTFBREWMissingAppletInfo:    {"ktf", NativeModule},

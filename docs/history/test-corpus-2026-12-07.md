@@ -50,14 +50,24 @@ All 170 frames captured across both launches of the eight revisions matched thei
 Module `1eb35dba` asks `IFileMgr_GetFreeSpace` for 600 bytes when its settings
 file is missing. With 599 bytes available it displayed the warning. At 600 it
 wrote four bytes and showed the publisher logo. With an empty 1 MiB store
-it wrote the same settings and retained them on relaunch. Both launches ended
-on tick 202 at guest PC `0x101f78` reading address `0x4`. Chromium reported
-the same fault. [Capacity and saves](../../var/acceptance/brew-space-2abdf8wj/observation.json) · [Browser relaunch](../../var/acceptance/brew-space-2abdf8wj/pwa/second/result.json)
+it wrote the same settings and retained them on relaunch. With the storage
+change alone, both launches ended on tick 202 at guest PC `0x101f78` reading
+address `0x4`. Chromium reproduced the same map-rendering fault. [Capacity and saves](../../var/acceptance/brew-space-2abdf8wj/observation.json) · [Browser relaunch](../../var/acceptance/brew-space-2abdf8wj/pwa/second/result.json)
 
 Module `53a45278` reached the load menu without a storage warning. After a
 move and an in-game save, a fresh process loaded the 1,032-byte save and
 accepted another move. For the other 23 modules, the sampled frames, stored
 bytes and termination status matched on both launches. [Saved slot](../../var/acceptance/brew-space-2abdf8wj/manual/first/result.json) · [Restored play](../../var/acceptance/brew-space-2abdf8wj/manual/second/route.png) · [Paired runs](../../var/acceptance/brew-space-2abdf8wj/comparison.json)
+
+## BREW foreground map tiles
+
+Module `1eb35dba` draws its title map from 10 columns and 12 rows of 18-pixel tiles. At 240×320 the foreground pass read beyond the map, interpreted the adjacent byte as a sprite and tried to draw it through a null image pointer. The ground pass already checked the map dimensions. A fix keyed to this module now checks the foreground read too. Cells outside the map return zero, the guest's empty tile. [Original trace](../../var/acceptance/brew-logo-d3vlqe1i/observed/registers.txt) · [Handset comparison](../../var/acceptance/brew-logo-d3vlqe1i/sizes.png)
+
+On the automatic 240×320 handset, the CLI and Chromium each started from an empty store, reached the hunting field, then reached it again through Continue in a fresh process. Returning home advanced the date to January 2 and updated the 543-byte game save. The next CLI process restored the same date and balance of 1,000. [Browser hunting field](../../var/acceptance/brew-logo-d3vlqe1i/final/pwa/first/hunting.png) · [Return home](../../var/acceptance/brew-logo-d3vlqe1i/final/play/field/return/01.png) · [Restored day](../../var/acceptance/brew-logo-d3vlqe1i/final/play/field/nextday/03.png)
+
+A quick save made on the old build's publisher logo reached the village on the new build. Checkpoints store the original instruction. At 176×220 a newly written slot ran on the old build, which wrote a slot the new build resumed. [Older quick save](../../var/acceptance/brew-logo-d3vlqe1i/final/play/upgrade/current/route.png) · [Round trip](../../var/acceptance/brew-logo-d3vlqe1i/final/play/reverse)
+
+For the other 24 BREW modules, three sampled frames, saved files and termination status matched the storage-only build on first launch and relaunch. [Paired runs](../../var/acceptance/brew-logo-d3vlqe1i/final/comparison.json)
 
 ## SKT map handset
 

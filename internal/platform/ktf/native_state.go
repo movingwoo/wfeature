@@ -179,6 +179,9 @@ func (session *NativeSession) captureNativeState(now time.Time) (nativeState, er
 	if saved.Core, err = client.core.CaptureState(); err != nil {
 		return nativeState{}, err
 	}
+	if client.boundedMapTiles {
+		saveOriginalMapTileRead(saved.Core.Memory.Pages)
+	}
 	if saved.Thread, err = client.core.CaptureRootThread(client.thread); err != nil {
 		return nativeState{}, err
 	}
@@ -431,6 +434,9 @@ func restoreNativeState(archive *NativeArchive, saved nativeState, options Nativ
 	}
 	core, err := armcore.NewCoreFromState(saved.Core, armcore.CoreOptions{MaxSteps: steps, Quantum: ktfQuantum})
 	if err != nil {
+		return nil, err
+	}
+	if err := client.installMapTileBounds(core.Memory()); err != nil {
 		return nil, err
 	}
 	if err := saved.validate(core.Memory()); err != nil {

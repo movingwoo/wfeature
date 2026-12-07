@@ -50,6 +50,18 @@
       "evidence": "docs/history/test-corpus-2026-12-07.md#skt-map-handset"
     },
     {
+      "id": "ktf-brew-map-tile-bounds-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "1eb35dbaa260baa6b40d624fbb530523e21a03f39f60e4628599002f9ac03f7b"
+      },
+      "fixes": [
+        "ktf.brew_map_tile_bounds"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#brew-foreground-map-tiles"
+    },
+    {
       "id": "ktf-brew-display-176x220-001",
       "platform": "ktf",
       "match": {
