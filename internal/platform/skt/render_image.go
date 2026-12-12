@@ -29,6 +29,11 @@ func (runtime *Runtime) drawGraphicsImage(_ *jvm.VM, arguments []jvm.Value) (jvm
 	}
 	left, top := anchoredImagePosition(x, y, image.width, image.height, horizontal, vertical, context)
 	pixels := image.snapshot()
+	if alpha := mmppAlpha(arguments); alpha != mmppOpaque {
+		for i := 3; i < len(pixels); i += 4 {
+			pixels[i] = byte((int(pixels[i])*alpha + 127) / 255)
+		}
+	}
 	context.withDestinationWrite(func() {
 		context.drawRGBA(pixels, image.width, image.height, left, top)
 	})

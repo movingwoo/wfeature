@@ -38,6 +38,126 @@
       "evidence": "docs/history/test-corpus-2026-12-04.md#runtime-repairs"
     },
     {
+      "id": "skt-compact-display-003",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "11bcfc0c3477c77e1dbe71cbf55ab1802cf58b26465f3e65ecef62ec8fa2a164"
+      },
+      "fixes": [
+        "skt.compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#skt-map-handset"
+    },
+    {
+      "id": "ktf-brew-map-tile-bounds-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "1eb35dbaa260baa6b40d624fbb530523e21a03f39f60e4628599002f9ac03f7b"
+      },
+      "fixes": [
+        "ktf.brew_map_tile_bounds"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#brew-foreground-map-tiles"
+    },
+    {
+      "id": "ktf-brew-display-176x220-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "b9f4b1de2057112481368d85af391aaab4dddd4718e9582314a97c815d53c4fb"
+      },
+      "fixes": [
+        "ktf.brew_display_176x220"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#automatic-brew-handset"
+    },
+    {
+      "id": "ktf-brew-compact-display-005",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "193d94dcd0666a062abcdf1218a3104a2976a38114405e93be14f72d7dc0923c"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-compact-display-006",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "8ba3fb269ad6b477f8d86894ec2110d2ebf10fe5efb4e6538930525873b17173"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-compact-display-007",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "e1d26d3326adf79fd3cc82b1ac0cef4b57a9dbb45c57e2a1700eb923d1522de6"
+      },
+      "fixes": [
+        "ktf.brew_compact_display"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-display-176x220-002",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "8dd63c7cd3cd829580df2ec2e2f7d409a605de58787572ff58a60075c17814de"
+      },
+      "fixes": [
+        "ktf.brew_display_176x220"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-display-176x220-003",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "95b6d5ed51677dd61e2084d71abf59f719e8ed2298882571a911453785826b55"
+      },
+      "fixes": [
+        "ktf.brew_display_176x220"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-display-176x220-004",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "bcafda0824450f620eacd7f99944c25dba2baa6cf66dacc50823f56b1f74b72f"
+      },
+      "fixes": [
+        "ktf.brew_display_176x220"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
+      "id": "ktf-brew-display-176x220-005",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "cac089fd9693a07daec60d04fe2e6320734ea7286cb36a0cf1f2b8ab7ebc739a"
+      },
+      "fixes": [
+        "ktf.brew_display_176x220"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#earlier-brew-revisions"
+    },
+    {
       "id": "ktf-brew-compact-display-004",
       "platform": "ktf",
       "match": {
@@ -548,6 +668,20 @@
       "evidence": "docs/skt-native.md#skt-native-identity-save"
     },
     {
+      "id": "skt-script-compact-display-001",
+      "platform": "skt",
+      "match": {
+        "kind": "script_image",
+        "sha256": "9c66ec4f703d643265526777e9647a1b61162b1828575c0090b597aaf5eae082"
+      },
+      "fixes": [
+        "skt.script_compact_display",
+        "skt.script_map_probe",
+        "skt.script_map_timer"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-07.md#runtime-repairs"
+    },
+    {
       "id": "skt-script-install-identity-001",
       "platform": "skt",
       "match": {
@@ -652,7 +786,8 @@
         "sha256": "53a4527808c40da6e49b3f6661aed60825ca7232942f6e8add9aa15889ace23c"
       },
       "fixes": [
-        "ktf.brew_packaged_certificate"
+        "ktf.brew_packaged_certificate",
+        "ktf.brew_display_176x220"
       ],
       "evidence": "docs/ktf.md#brew-packaged-certificate"
     },

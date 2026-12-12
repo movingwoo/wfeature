@@ -74,7 +74,7 @@ func TestWideEditorPreservesGuestResultBuffer(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if handled, err := wideStrings(0xa2, vm); err != nil || !handled {
+		if handled, err := s.wideStrings(0xa2, vm); err != nil || !handled {
 			t.Fatalf("guest substring: %v", err)
 		}
 		if _, err := wideMediaSpan(vm, 1, 0, 6, false); err != nil {

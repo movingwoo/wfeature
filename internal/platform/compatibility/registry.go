@@ -26,6 +26,12 @@ const ScriptImage = "script_image"
 // KTFBREWCompactDisplay selects the fixed 120 by 160 layout of an early BREW applet.
 const KTFBREWCompactDisplay = "ktf.brew_compact_display"
 
+// KTFBREWDisplay176x220 selects the 176 by 220 handset of a BREW applet.
+const KTFBREWDisplay176x220 = "ktf.brew_display_176x220"
+
+// KTFBREWMapTileBounds checks foreground tile coordinates in a native map renderer.
+const KTFBREWMapTileBounds = "ktf.brew_map_tile_bounds"
+
 // KTFCardViewport limits screen Graphics to the drawable rows of one client.
 const KTFCardViewport = "ktf.card_viewport"
 
@@ -157,6 +163,15 @@ const LGTNullPageMemory = "lgt.null_page_memory"
 // handset with the user ID its installation was issued.
 const SKTScriptInstallIdentity = "skt.script_install_identity"
 
+// SKTScriptCompactDisplay selects the drawable area of a fixed-layout word script.
+const SKTScriptCompactDisplay = "skt.script_compact_display"
+
+// SKTScriptMapProbe gives a missing map byte its empty tile value.
+const SKTScriptMapProbe = "skt.script_map_probe"
+
+// SKTScriptMapTimer selects a bounded timer allowance for loading a world map.
+const SKTScriptMapTimer = "skt.script_map_timer"
+
 // SKTNativeSaveIdentity accepts a recognized native executable's packaged
 // save, which names the handset it was written on.
 const SKTNativeSaveIdentity = "skt.native_save_identity"
@@ -198,6 +213,8 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWCompactDisplay:       {"ktf", NativeModule},
+	KTFBREWDisplay176x220:       {"ktf", NativeModule},
+	KTFBREWMapTileBounds:        {"ktf", NativeModule},
 	KTFCardViewport:             {"ktf", NativeModule},
 	KTFBREWDirectDisplay:        {"ktf", NativeModule},
 	KTFBREWMissingAppletInfo:    {"ktf", NativeModule},
@@ -243,6 +260,9 @@ var fixScopes = map[string]fixScope{
 	SKTNativeSaveIdentity:       {"skt", NativeModule},
 	SKTNativeServiceAllowance:   {"skt", NativeModule},
 	SKTScriptInstallIdentity:    {"skt", ScriptImage},
+	SKTScriptCompactDisplay:     {"skt", ScriptImage},
+	SKTScriptMapProbe:           {"skt", ScriptImage},
+	SKTScriptMapTimer:           {"skt", ScriptImage},
 }
 
 type target struct {

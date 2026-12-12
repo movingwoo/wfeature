@@ -72,7 +72,7 @@ type NativeSessionOptions struct {
 	// one are both the speed it was written for; see NativePlatform.SetSpeed.
 	Speed float64
 	// Width and Height name the handset the title is told it runs on. Zero
-	// for either selects the platform's own 240x320; see
+	// for either selects the archive's automatic handset. See
 	// NativePlatform.SetScreen.
 	Width, Height int
 }

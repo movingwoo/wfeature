@@ -41,15 +41,22 @@ the module's own, and leaves its statics alone: a static's last word is its
 value, not an offset
 ([history](history/ktf.md#ktf-new-archives-2026-10-21-statics)).
 
+For a relocatable subclass, the linker matches virtual overrides by name,
+descriptor and access. It writes the resulting slot back to the compiled
+method record used by guest calls. When the module and the platform number
+their methods differently, a new method keeps its declared slot if free or
+takes a new slot. Inherited calls such as `Card.serviceRepaints()` then
+reach their own method while `showNotify(boolean)` reaches the override.
+[Loading-card regression](history/test-corpus-2026-12-07.md#runtime-repairs)
+
 The Java classes this side publishes (`runtimeJavaClasses`) expose the shared
 class library to compiled titles. On 2026-11-05 they gained the CLDC members
 LGT already answered and two classes, `Writer` and `OutputStreamWriter`
 ([history](history/ktf.md#ktf-parity-fill-2026-11-05)). A new member takes the
 next slot of its class's table and an override takes the slot of the member
-above it, so a title's own subclass, which numbers its methods from the end of
-the parent's table, is unaffected; the relocatable modules lay their own
-numbers over the parent table, and none of them extends a class that gained a
-member. `Class.newInstance` builds a title's own class the way the main class
+above it. Titles in that corpus numbered their own methods from the end of
+the parent's table. None of its relocatable modules extended a class that
+gained a member. `Class.newInstance` builds a title's own class the way the main class
 is built. `Timer`'s Date forms count the delay from the guest clock, so a date
 already past is due at once, like a zero delay. A session restored from a
 checkpoint taken before a member existed keeps the class records it saved: a
@@ -65,13 +72,16 @@ saves belong to the decimal ClassID from the information file. Detection can
 also identify a signed module without a MIF when the signature and resource
 archive share the module basename. Opening it then requires the
 registered module digest and the ClassID its factory compares before creating
-the applet. Four early applets use a registered 120 × 160 display. At 240 × 320
+the applet. Several early applets use a registered 120 × 160 display. At 240 × 320
 one leaves its menu behind the shop and another splits its character selector
 across the screen. A third shows disconnected bands at the right edge, and
 the fourth draws its strategy map on one quarter of the display. Another applet reads physical RGB565 pixels
 after drawing through IDisplay. Its saved addresses for the first two rows
 differ by 240 bytes. The registered framebuffer and the screen report the
-same 120-pixel stride.
+same 120-pixel stride. Other revisions with fixed-width scenes use a
+registered 176 × 220 handset. The runtime and the browser's automatic
+size label use the same module lookup. An unregistered module defaults to
+240 × 320. [Handset comparison](history/test-corpus-2026-12-07.md#automatic-brew-handset)
 
 BREW timers retain distinct function and context pairs and fire once. A
 callback can re-arm itself, and quick loads preserve the pending deadlines.
@@ -362,6 +372,11 @@ Java) or a name a file lies below; names are at most 255 bytes; a title has
 the title's own compare and filter functions, and `MC_dbGetAccessMode` answers
 the private area ([history](history/ktf.md#ktf-storage-spec-2026-10-22)).
 The earlier native package retains its existing buffered write/flush policy.
+BREW's `IFileMgr_GetFreeSpace` returns the remaining bytes of the same per-title
+1 MiB budget and writes the total when given a pointer. It counts file growth
+over the packaged copy and the stored size of each native database. Pending
+writes take precedence over earlier saves, including legacy database names.
+Reaching zero leaves the ordinary write policy in effect.
 Its open takes BREW's modes: only create (4) and append (8) make a missing file,
 and read-write (2) refuses one — and refuses an empty file the package does not
 carry and the session has not written, which builds before 2026-10-21 made for
@@ -400,7 +415,8 @@ Two BREW modules call byte offset `0x08` on interface `0x103028a`. The
 module passes the object in `r0`, the record address in `r1` and its length in
 `r2`. A trace of both modules showed the complete 74-byte packaged record
 at that address. Application 20714 reads `c2sgames.bin` and application
-23682 reads `gbxcerti.dat`.
+23682 reads `gbxcerti.dat`. The latter also selects the 176 × 220 handset
+that clears its menu and preserves its playfield. [Handset comparison](history/test-corpus-2026-12-07.md#earlier-brew-revisions)
 
 The runtime recognizes each module through the compatibility registry and
 checks its MIF application ID and the SHA-256 digest of its own packaged

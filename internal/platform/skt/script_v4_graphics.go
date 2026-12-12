@@ -2,6 +2,7 @@ package skt
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -79,36 +80,50 @@ type wideBitmap struct {
 	colors             [256]uint32
 }
 
+func wideBitmapHeaderSize(kind byte) int {
+	if kind&0x80 != 0 {
+		return 9
+	}
+	return 5
+}
+
 func readWideBitmap(b []byte, palette *[182]uint32) (wideBitmap, error) {
 	var img wideBitmap
-	if len(b) < 5 {
+	if len(b) == 0 || len(b) < wideBitmapHeaderSize(b[0]) {
 		return img, fmt.Errorf("SGS v4 bitmap header truncated")
 	}
-	kind := int(b[0])
+	header := wideBitmapHeaderSize(b[0])
+	kind := int(b[0] & 0x7f)
 	if kind < 2 || kind > 12 {
 		return img, fmt.Errorf("SGS v4 bitmap type %d", kind)
 	}
-	img.w, img.h, img.ax, img.ay = int(b[1]), int(b[2]), int(int8(b[3])), int(int8(b[4]))
+	if header == 9 {
+		img.w, img.h = int(binary.LittleEndian.Uint16(b[1:])), int(binary.LittleEndian.Uint16(b[3:]))
+		img.ax, img.ay = int(int16(binary.LittleEndian.Uint16(b[5:]))), int(int16(binary.LittleEndian.Uint16(b[7:])))
+	} else {
+		img.w, img.h, img.ax, img.ay = int(b[1]), int(b[2]), int(int8(b[3])), int(int8(b[4]))
+	}
+	b = b[header:]
 	img.bits = [...]int{1, 2, 4, 1, 2, 4, 8, 1, 2, 4, 8}[kind-2]
 	n := 1 << img.bits
-	offset := 5
+	offset := 0
 	if kind >= 9 {
-		if len(b) < 7 {
+		if len(b) < 2 {
 			return img, fmt.Errorf("SGS v4 RGB palette header truncated")
 		}
-		colors := int(b[6])
+		colors := int(b[1])
 		if colors == 0 {
 			colors = 256
 		}
-		if b[5] > 1 || colors > n || len(b) < 7+3*colors {
+		if b[0] > 1 || colors > n || len(b) < 2+3*colors {
 			return img, fmt.Errorf("SGS v4 RGB palette invalid")
 		}
-		offset = 7 + 3*colors
+		offset = 2 + 3*colors
 		for i := 0; i < colors; i++ {
-			v := b[7+3*i:]
+			v := b[2+3*i:]
 			img.colors[i] = uint32(v[0])<<16 | uint32(v[1])<<8 | uint32(v[2])
 		}
-		if b[5] != 0 {
+		if b[0] != 0 {
 			img.colors[0] = wideTransparent
 		}
 	} else {
@@ -125,9 +140,9 @@ func readWideBitmap(b []byte, palette *[182]uint32) (wideBitmap, error) {
 			c := i
 			switch kind {
 			case 2, 3:
-				c = int(b[5+i/2] >> uint(4-4*(i&1)) & 15)
+				c = int(b[i/2] >> uint(4-4*(i&1)) & 15)
 			case 5, 6, 7:
-				c = int(b[5+i])
+				c = int(b[i])
 			}
 			if c == 4 || c >= 182 {
 				img.colors[i] = wideTransparent
@@ -141,11 +156,11 @@ func readWideBitmap(b []byte, palette *[182]uint32) (wideBitmap, error) {
 			}
 		}
 	}
-	length := (img.w*img.h*img.bits + 7) / 8
-	if length > len(b)-offset {
+	length := (int64(img.w)*int64(img.h)*int64(img.bits) + 7) / 8
+	if length > int64(len(b)-offset) {
 		return img, fmt.Errorf("SGS v4 bitmap raster truncated: type %d, need %d bytes, have %d", kind, length, len(b)-offset)
 	}
-	img.pixels = b[offset : offset+length]
+	img.pixels = b[offset : offset+int(length)]
 	return img, nil
 }
 func (b *wideBitmap) pixel(i int) (uint32, bool) {
@@ -188,7 +203,7 @@ func (s *wideScreen) blend(x, y int, c uint32, alpha int) {
 
 // Coordinates relative to the hotspot avoid a second translation when
 // mirroring or rotating an image with an off-center (even external) anchor.
-func (s *wideScreen) blit(b wideBitmap, x, y, w, h, alpha, mirror, rotate int) error {
+func (s *wideScreen) blit(vm *sgsvm.WideVM, b wideBitmap, x, y, w, h, alpha, mirror, rotate int) error {
 	if w <= 0 || h <= 0 || b.w == 0 || b.h == 0 {
 		return nil
 	}
@@ -212,6 +227,10 @@ func (s *wideScreen) blit(b wideBitmap, x, y, w, h, alpha, mirror, rotate int) e
 	}
 	x, y = x-ax, y-ay
 	target := paintRect{x, y, x + outW, y + outH}.intersect(s.g.clip)
+	pixels := (target.maxX - target.minX) * (target.maxY - target.minY)
+	if err := vm.Charge((pixels + 31) / 32); err != nil {
+		return err
+	}
 	for py := target.minY; py < target.maxY; py++ {
 		for px := target.minX; px < target.maxX; px++ {
 			dx, dy := px-x, py-y
@@ -412,20 +431,22 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 			return err
 		}
 		k := int(a[1])
-		if len(d) < 5 || k < 0 {
+		if len(d) == 0 || len(d) < wideBitmapHeaderSize(d[0]) || k < 0 {
 			return vm.Push(-1)
 		}
-		switch d[0] {
+		kind := d[0] & 0x7f
+		d = d[wideBitmapHeaderSize(d[0]):]
+		switch kind {
 		case 2, 3:
-			if k >= 1<<(1<<(d[0]-2)) || 5+k/2 >= len(d) {
+			if k >= 1<<(1<<(kind-2)) || k/2 >= len(d) {
 				return vm.Push(-1)
 			}
-			return vm.Push(int32(d[5+k/2] >> uint(4-4*(k&1)) & 15))
+			return vm.Push(int32(d[k/2] >> uint(4-4*(k&1)) & 15))
 		case 5, 6, 7:
-			if k >= 1<<(1<<(d[0]-5)) || 5+k >= len(d) {
+			if k >= 1<<(1<<(kind-5)) || k >= len(d) {
 				return vm.Push(-1)
 			}
-			return vm.Push(int32(d[5+k]))
+			return vm.Push(int32(d[k]))
 		case 4:
 			if k < 16 {
 				return vm.Push(a[1])
@@ -622,6 +643,9 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 	case 0x60:
 		return s.present(wideRect(a))
 	case 0x187, 0xf094, 0xf095, 0xf096, 0xf097, 0xf098, 0xf099:
+		if err := vm.Charge(16); err != nil {
+			return err
+		}
 		slot := a[2]
 		if id == 0x187 {
 			slot = a[4]
@@ -639,7 +663,7 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 			if id == 0xf097 {
 				addr = a[4]
 			}
-			if err := s.override(&img, d[0], vm, addr); err != nil {
+			if err := s.override(&img, d[0]&0x7f, vm, addr); err != nil {
 				return err
 			}
 		}
@@ -660,15 +684,7 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 				y += img.ay * h / img.h
 			}
 		}
-		outW, outH := w, h
-		if rot&1 != 0 {
-			outW, outH = h, w
-		}
-		pixels := min(max(0, outW), s.g.width) * min(max(0, outH), s.g.height)
-		if err := vm.Charge(16 + pixels/32); err != nil {
-			return err
-		}
-		return s.blit(img, x, y, w, h, alpha, mirror, rot)
+		return s.blit(vm, img, x, y, w, h, alpha, mirror, rot)
 	default:
 		return fmt.Errorf("SGS v4 graphics service %#x unsupported", id)
 	}

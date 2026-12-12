@@ -51,23 +51,35 @@ original runtime binaries are distributed with this implementation.
 ## Version 4
 
 The word interpreter reads an optional 32-byte download prefix, a 128-byte
-header, 32-bit region offsets and eleven callback slots. Each operation and
-operand occupies a little-endian 16-bit word. Long addresses put the high
+header, 32-bit region offsets and eleven callback slots. The observed headers
+carry `01` or `04` at byte 5 and share the same validated table layout.
+Each operation and operand occupies a little-endian 16-bit word. Long addresses put the high
 word first and are relative to the header. The operand values, symbol banks
 and integer saves use 32-bit words. The loader checks code alignment, event
 addresses and exact descriptor data sizes within a 4 MiB image. Mutable
 media belongs to the session. The shared CLI and browser use the same bounded
 interpreter, timer clock, file store and audio timeline.
 
-The default display is 240 × 320. A key press supplies its handset code and a
-release supplies 255. The renderer handles indexed images, palette overrides,
-text, the drawing and backup buffers and presentation. Packed sounds pass
+The usual display is 240 × 320. One fixed-layout revision selects a
+176 × 201 drawable area on the automatic handset. A key press supplies its
+handset code and a release supplies 255. The renderer handles indexed images, palette overrides,
+text, the drawing and backup buffers and presentation. A high bit in an
+indexed bitmap's type selects 16-bit dimensions and signed 16-bit anchors.
+Packed sounds pass
 through the shared SMAF decoder. Regular files and the 64-byte user NV area
 start with their archived contents when present. Changed data persists in
 the title's save directory. A quick load restores the last presented frame and
 resumes the saved timers and input state. Later ordinary saves remain current.
 Guest socket calls return the disconnected handset result.
 Random integers use the session's seeded generator with an exclusive upper bound.
+
+The three-word system version bank reports GNEX 1.01.00 before the first
+callback. `GetSysInfo` answers the `PLATFORM` and `VODEX` queries. A third
+installation uses the version and platform to select its startup path, then
+loads the port and the sea map. With `WFEATURE_SKT_WIDE_MAP` set to that
+archive's absolute path, `go test ./internal/session -run '^TestLocalWideScriptMapSave$' -count=1`
+checks departure, steering, an ordinary save and the restored coastline.
+[Port and navigation](history/test-corpus-2026-12-07.md#runtime-repairs)
 
 One local installation reaches its third stage in the browser with its original
 save. Numeric input draws obstacles. Completing the stage records progress

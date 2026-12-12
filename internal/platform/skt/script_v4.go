@@ -22,6 +22,11 @@ func (s *ScriptSession) startWide(ctx context.Context) (*ScriptSession, error) {
 	}
 	w, h := s.options.Framebuffer.Dimensions()
 	s.wide.Variables[4][0], s.wide.Variables[5][0] = int32(w), int32(h)
+	if banks := s.wide.Variables; len(banks) > 10 && len(banks[10]) == 3 {
+		// GetSysInfo is available from GNEX 1.01.00. The runtime version
+		// is exposed as three words before the first guest callback.
+		copy(banks[10], []int32{1, 1, 0})
+	}
 	if err := s.event(ctx, 0, 0); err != nil {
 		return nil, err
 	}
@@ -105,7 +110,7 @@ func (s *ScriptSession) wideService(id uint16, vm *sgsvm.WideVM) error {
 	if done, err := s.wideStorage(id, vm); done || err != nil {
 		return err
 	}
-	if done, err := wideStrings(id, vm); done || err != nil {
+	if done, err := s.wideStrings(id, vm); done || err != nil {
 		return err
 	}
 	if done, err := s.wideMath(id, vm); done || err != nil {
@@ -182,6 +187,28 @@ func (s *ScriptSession) wideService(id uint16, vm *sgsvm.WideVM) error {
 		s.timers[id-0x98].active = false
 	case 0xb4:
 		return s.openWideEditor(vm)
+	case 0x1d8: // GetSysInfo(keyword, destination)
+		a, err := vm.Args(2)
+		if err != nil {
+			return err
+		}
+		key, err := wideString(vm, a[0])
+		if err != nil {
+			return err
+		}
+		var value string
+		switch string(key) {
+		case "PLATFORM":
+			value = "WIPI 2.0"
+		case "VODEX":
+			value = "Not Support"
+		default:
+			return vm.Push(0)
+		}
+		if err := putWideString(vm, a[1], []byte(value)); err != nil {
+			return err
+		}
+		return vm.Push(1)
 	case 0xe1:
 		vm.Exited = true
 	case 7:

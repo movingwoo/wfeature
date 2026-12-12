@@ -266,7 +266,7 @@ func NewNativePlatform(client *NativeClient, archive *NativeArchive, clock wipic
 }
 
 // SetScreen names the handset the title is told it runs on, with zero for
-// either side selecting the platform's own 240x320. It has the same contract
+// either side selecting the archive's automatic handset. It has the same contract
 // as the descriptor package's Client.SetScreen — the size the display record
 // reports and the size of the frame the title draws into are one answer, read
 // from here by both — and it has to be called before Install builds the
@@ -282,17 +282,15 @@ func (platform *NativePlatform) SetScreen(width, height int) {
 // screenSize is the handset to answer with, with the platform's own standing
 // in for whatever was not chosen.
 func (platform *NativePlatform) screenSize() (int, int) {
-	width, height := wipicrt.RuntimeDisplayPixelWidth, wipicrt.RuntimeDisplayPixelHeight
-	if platform != nil {
-		if platform.archive != nil && platform.archive.compactDisplay {
-			width, height = 120, 160
-		}
-		if platform.screenWidth > 0 && platform.screenHeight > 0 {
-			width, height = platform.screenWidth, platform.screenHeight
-		}
-		if platform.client != nil && platform.client.directDisplay {
-			width, height = min(width, nativeDisplayWidth), min(height, nativeDisplayHeight)
-		}
+	if platform == nil {
+		return wipicrt.RuntimeDisplayPixelWidth, wipicrt.RuntimeDisplayPixelHeight
+	}
+	width, height := platform.screenWidth, platform.screenHeight
+	if width <= 0 || height <= 0 {
+		width, height = platform.archive.AutomaticScreen()
+	}
+	if platform.client != nil && platform.client.directDisplay {
+		width, height = min(width, nativeDisplayWidth), min(height, nativeDisplayHeight)
 	}
 	return width, height
 }

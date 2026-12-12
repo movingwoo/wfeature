@@ -7,6 +7,26 @@ import "github.com/movingwoo/wfeature/internal/jvm"
 // what is left here is the part MIDP defines in terms of other MIDP calls, and
 // it stays here so it runs the same way whichever platform is underneath.
 
+// GraphicsColorComponent reads one channel of the packed RGB value shared by
+// the MIDP drawing surface and its WIPI adapter.
+func GraphicsColorComponent(shift uint) jvm.ContextMethod {
+	return func(call *jvm.Invocation, arguments []jvm.Value) (jvm.Value, error) {
+		graphics, err := receiver(arguments)
+		if err != nil {
+			return jvm.VoidValue(), err
+		}
+		value, err := call.InvokeSpecial(graphics, GraphicsClass, "getColor", "()I")
+		if err != nil {
+			return jvm.VoidValue(), err
+		}
+		rgb, err := value.Int32()
+		if err != nil {
+			return jvm.VoidValue(), err
+		}
+		return jvm.IntValue((rgb >> shift) & 0xff), nil
+	}
+}
+
 // canvasRepaint asks for the whole surface. MIDP defines it as the ranged
 // repaint over the canvas's own size, and both of those are virtual: a game
 // that overrides getWidth to letterbox its screen expects the smaller area.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -40,6 +41,60 @@ func localKTFNativeArchive(t *testing.T) []byte {
 	return nil
 }
 
+func TestLocalKTFNativeAutomaticScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name, variable string
+		width, height  int
+	}{
+		{"120x160", "WFEATURE_KTF_NATIVE_120_SCREEN", 120, 160},
+		{"176x220", "WFEATURE_KTF_NATIVE_176_SCREEN", 176, 220},
+		{"240x320", "WFEATURE_KTF_NATIVE_DEFAULT_SCREEN", 240, 320},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paths := testlocal.Value(t, tc.variable, "the BREW archive paths for this handset")
+			for index, path := range filepath.SplitList(paths) {
+				t.Run(strconv.Itoa(index+1), func(t *testing.T) {
+					checkLocalKTFNativeScreen(t, path, tc.width, tc.height)
+				})
+			}
+		})
+	}
+}
+
+func checkLocalKTFNativeScreen(t *testing.T, path string, width, height int) {
+	t.Helper()
+	archive, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := Inspect(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ScreenWidth != width || summary.ScreenHeight != height {
+		t.Errorf("automatic handset in the picker = %dx%d, want %dx%d", summary.ScreenWidth, summary.ScreenHeight, width, height)
+	}
+	for _, tc := range []struct {
+		name         string
+		options      Options
+		wantW, wantH int
+	}{
+		{"automatic", Options{}, width, height},
+		{"explicit", Options{Width: 240, Height: 320}, 240, 320},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Start(t.Context(), archive, tc.options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if w, h := s.Screen(); w != tc.wantW || h != tc.wantH {
+				t.Errorf("session handset = %dx%d, want %dx%d", w, h, tc.wantW, tc.wantH)
+			}
+		})
+	}
+}
+
 // The carrier's earlier download package reaches a Host through the same four
 // moves as everything else, and this is where that is checked: a Host has no
 // switch of its own, so a package the shared layer does not carry is a package
@@ -65,8 +120,8 @@ func TestLocalEarlierKTFPackageIsOnePlatformNeutralSession(t *testing.T) {
 	if !started.Running() {
 		t.Fatal("the session is not running after a successful start")
 	}
-	if width, height := started.Screen(); width != DefaultWidth || height != DefaultHeight {
-		t.Errorf("screen = %dx%d, want the handset's %dx%d", width, height, DefaultWidth, DefaultHeight)
+	if width, height := started.Screen(); width != summary.ScreenWidth || height != summary.ScreenHeight {
+		t.Errorf("screen = %dx%d, inspect reported %dx%d", width, height, summary.ScreenWidth, summary.ScreenHeight)
 	}
 
 	// The title paces itself, so a tick answers with what is left of the

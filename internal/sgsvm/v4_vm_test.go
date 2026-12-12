@@ -67,6 +67,36 @@ func TestWideInvalidCode(t *testing.T) {
 	}
 }
 
+func TestWideMapTimerWorkLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recognized bool
+		timer      bool
+		limit      int
+	}{
+		{"map timer", true, true, 3 * MaxSteps},
+		{"other event", true, false, MaxSteps},
+		{"ordinary timer", false, true, MaxSteps},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := wideTestProgram(0x92, 1, 0xff)
+			p.Wide.LargeMapTimer = tc.recognized
+			if tc.timer {
+				p.Wide.Entries[2] = p.CodeStart
+			}
+			work := tc.limit - 2 // The service opcode and callback terminator each cost one.
+			vm := NewWide(p, func(_ uint16, v *WideVM) error { return v.Charge(work) })
+			if err := vm.Run(t.Context(), p.CodeStart); err != nil {
+				t.Fatalf("exact allowance: %v", err)
+			}
+			work++
+			if err := vm.Run(t.Context(), p.CodeStart); err == nil || !strings.Contains(err.Error(), "work limit") {
+				t.Fatalf("exceeded allowance: %v", err)
+			}
+		})
+	}
+}
+
 func TestWideArithmeticAndStackRegister(t *testing.T) {
 	// The saved depth is one reusable register. ARM shifts use the low
 	// byte as the shift count and extend the sign on right shift.

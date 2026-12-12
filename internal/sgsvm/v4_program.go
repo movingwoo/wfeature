@@ -14,13 +14,14 @@ const MaxWideSize = 4 << 20
 // WideProgram contains the 32-bit symbol banks and eleven event vectors of a
 // version-four image. Code addresses count bytes from the start of its header.
 type WideProgram struct {
-	Entries   [11]int
-	Variables [][]int32
+	Entries       [11]int
+	Variables     [][]int32
+	LargeMapTimer bool // selected by the host for a recognized program
 }
 
 func parseWide(data []byte) (*Program, error) {
 	const header = 128
-	if len(data) < header || len(data) > MaxWideSize || data[5] != 4 {
+	if len(data) < header || len(data) > MaxWideSize || (data[5] != 1 && data[5] != 4) {
 		return nil, fmt.Errorf("SGS: invalid version 4 header")
 	}
 	u32 := func(off int) int { return int(binary.LittleEndian.Uint32(data[off:])) }

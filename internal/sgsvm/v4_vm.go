@@ -22,6 +22,7 @@ type WideVM struct {
 	returns    []int
 	savedDepth int
 	work       int
+	workLimit  int
 	ctx        context.Context
 	err        error
 	ended      bool
@@ -66,8 +67,9 @@ func (v *WideVM) Address(addr int32, count int) ([]int32, error) {
 }
 
 func (v *WideVM) Charge(n int) error {
-	if n < 0 || n > MaxSteps-v.work {
-		return fmt.Errorf("SGS execution work limit %d reached", MaxSteps)
+	limit := max(MaxSteps, v.workLimit)
+	if n < 0 || n > limit-v.work {
+		return fmt.Errorf("SGS execution work limit %d reached", limit)
 	}
 	v.work += n
 	if v.ctx != nil {
@@ -177,10 +179,17 @@ func (v *WideVM) Run(ctx context.Context, entry int) error {
 		return nil
 	}
 	v.ctx = ctx
-	defer func() { v.ctx = nil }()
+	defer func() {
+		v.ctx = nil
+		v.workLimit = 0
+	}()
 	v.err = nil
 	v.ended = false
 	v.work = 0
+	v.workLimit = MaxSteps
+	if v.program.Wide.LargeMapTimer && entry == v.program.Wide.Entries[2] {
+		v.workLimit = 3 * MaxSteps
+	}
 	v.stack = v.stack[:0]
 	v.savedDepth = 0
 	v.returns = v.returns[:0]

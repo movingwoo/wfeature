@@ -32,6 +32,42 @@ var displayJAR []byte
 //go:embed testdata/canvas.jar
 var canvasJAR []byte
 
+func TestJARSwitchesAcceptNonzeroAlignmentBytes(t *testing.T) {
+	archive, err := Open(arithmeticJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// javac emits iload_0, switch and two alignment bytes in each of the
+	// Arithmetic fixture's two switch methods. A handset JAR can fill them.
+	code := bytes.Clone(archive.Entries["Arithmetic.class"])
+	for _, opcode := range []byte{0xaa, 0xab} {
+		prefix := []byte{0x1a, opcode, 0, 0}
+		if bytes.Count(code, prefix) != 1 {
+			t.Fatalf("expected one switch prefix %x in Arithmetic.class", prefix)
+		}
+		index := bytes.Index(code, prefix)
+		code[index+2], code[index+3] = 1, 2
+	}
+	archive.Entries["Arithmetic.class"] = code
+	packed, err := Open(makeJAR(t, archive.Entries))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := jvm.New(packed, jvm.Options{})
+	for _, test := range []struct {
+		method    string
+		key, want int32
+	}{{"denseSwitch", 3, 30}, {"denseSwitch", 99, -1}, {"sparseSwitch", -100, 1}, {"sparseSwitch", 8, -1}} {
+		result, err := vm.InvokeStatic("Arithmetic", test.method, "(I)I", jvm.IntValue(test.key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := result.Int32(); err != nil || got != test.want {
+			t.Errorf("%s(%d) = %d, %v, want %d", test.method, test.key, got, err, test.want)
+		}
+	}
+}
+
 func TestJARToBytecodeExecution(t *testing.T) {
 	archive, err := Open(arithmeticJAR)
 	if err != nil {

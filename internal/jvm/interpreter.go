@@ -1256,12 +1256,8 @@ func lookupSwitch(frame *frame, opcodePC int) error {
 
 func skipSwitchPadding(frame *frame) error {
 	for frame.pc%4 != 0 {
-		padding, err := frame.byte()
-		if err != nil {
+		if _, err := frame.byte(); err != nil {
 			return err
-		}
-		if padding != 0 {
-			return fmt.Errorf("switch padding is not zero")
 		}
 	}
 	return nil

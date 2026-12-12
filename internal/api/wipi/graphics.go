@@ -148,22 +148,6 @@ func StartPaint(graphics *jvm.Object) {
 	}
 }
 
-// colorComponent answers one eight-bit part of the colour as it was set: 16
-// for red, 8 for green and 0 for blue, out of the same word getColor answers.
-func colorComponent(shift uint) jvm.ContextMethod {
-	return func(call *jvm.Invocation, arguments []jvm.Value) (jvm.Value, error) {
-		graphics, err := receiver(arguments)
-		if err != nil {
-			return jvm.VoidValue(), err
-		}
-		color, err := invokeInt(call, graphics, midp.GraphicsClass, "getColor")
-		if err != nil {
-			return jvm.VoidValue(), err
-		}
-		return jvm.IntValue(int32(uint32(color) >> shift & 0xff)), nil
-	}
-}
-
 // getPixel reads one pixel as 0x00RRGGBB, through the translation and not the
 // clip, and answers 0 for a point off the surface — KTF's answer, and the one
 // the WIPI read beside it gives every pixel it hands out.

@@ -105,6 +105,29 @@ func TestAutomaticScreenIsTheDeclarationOrThePlatforms(t *testing.T) {
 	}
 }
 
+func TestNativeAutomaticScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		archive       *NativeArchive
+		width, height int
+	}{
+		{"unregistered", &NativeArchive{}, 240, 320},
+		{"registered compact", &NativeArchive{autoWidth: 120, autoHeight: 160}, 120, 160},
+		{"registered 176", &NativeArchive{autoWidth: 176, autoHeight: 220}, 176, 220},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &NativePlatform{archive: tc.archive}
+			if w, h := p.screenSize(); w != tc.width || h != tc.height {
+				t.Fatalf("automatic display = %dx%d, want %dx%d", w, h, tc.width, tc.height)
+			}
+			p.SetScreen(240, 320)
+			if w, h := p.screenSize(); w != 240 || h != 320 {
+				t.Fatalf("explicit display = %dx%d, want 240x320", w, h)
+			}
+		})
+	}
+}
+
 // A Host that names a screen keeps it: the page's setting and -screen are how a
 // player overrides a declaration, so the descriptor only decides what "no
 // answer" means.

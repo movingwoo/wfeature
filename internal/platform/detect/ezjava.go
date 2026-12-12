@@ -12,7 +12,7 @@ import (
 )
 
 // EZJavaPackage identifies the installed LGT MIDP layout. Its JAD retains
-// the carrier download directory even though the installed JAR is named 0.jar.
+// the carrier download directory even though the installed JAR has a numbered name.
 // The URL is metadata. All executable bytes come from the supplied archive.
 func EZJavaPackage(reader *zip.Reader) ([]byte, *zip.File) {
 	const maxJAD = 64 << 10
@@ -34,7 +34,8 @@ func EZJavaPackage(reader *zip.Reader) ([]byte, *zip.File) {
 			}
 			jad = file
 		case strings.EqualFold(path.Ext(name), ".jar"):
-			if jar != nil || !strings.EqualFold(path.Base(name), "0.jar") {
+			number := strings.TrimSuffix(path.Base(name), path.Ext(name))
+			if jar != nil || number == "" || strings.Trim(number, "0123456789") != "" {
 				return nil, nil
 			}
 			jar = file

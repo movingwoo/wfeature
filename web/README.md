@@ -75,15 +75,15 @@ rules before serving the page or answering an account request.
   running there.
 - **Screen** — the game's own screen size, chosen per game under `📱 화면`:
   `자동` (the default), 128×160, 176×220, 240×320, 240×400 or 320×480.
-  `자동` sends no size and the server asks the archive: a KTF descriptor's
-  `DisplaySize` names the handset the title was packaged for, and one of the
-  earlier revision, with neither `DisplaySize` nor `ResizeType`, is a 176×220
-  package; an SKT archive's resource names sometimes name one, and anything
-  else starts on 240×320. Once a
-  game has run on the page the option reads `자동 176×220`: every started
-  message says what a start without a size takes (`auto_width`,
-  `auto_height`), a start on a chosen size and a quick load included. A size
-  is always sent, 240×320 included, and a stored value the menu does not
+  `자동` sends no size. The server reads `DisplaySize` from a KTF WIPI
+  descriptor and uses 176×220 for an early descriptor with neither
+  `DisplaySize` nor `ResizeType`. Registered KTF BREW revisions use
+  120×160 or 176×220. SKT packages can identify a size through resource
+  names or a known revision. The default is 240×320. After launch, the
+  option shows the resolved size, for example `자동 176×220`. Every
+  started message includes `auto_width` and `auto_height`, even on a
+  manual start or a quick load. An explicit choice always sends that
+  size, including 240×320, and a stored value the menu does not
   offer reads as `자동` both in the menu and in the start
   (`screen-choice.js`). A change takes effect on the next start: while a game
   runs and the choice would put it on another screen than the one it is on,

@@ -5,8 +5,52 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/sgsvm"
 )
+
+func TestWidePlatformInfo(t *testing.T) {
+	banks := make([][]int32, 11)
+	for i := range banks {
+		banks[i] = make([]int32, 1)
+	}
+	banks[10] = make([]int32, 3)
+	p := &sgsvm.Program{Data: []byte{0xff, 0}, CodeEnd: 2,
+		Wide: &sgsvm.WideProgram{Variables: banks}, Resources: []sgsvm.Resource{
+			{Data: []byte("PLATFORM\x00")}, {Mutable: true}, {Data: []byte("OTHER\x00")}, {Data: []byte("VODEX\x00")},
+		}}
+	fb, _ := backend.NewMemoryFramebuffer(2, 1)
+	store, _ := backend.NewMemorySaveStore(nil)
+	s, err := StartScript(t.Context(), &Archive{Script: p}, ScriptOptions{Framebuffer: fb, SaveStore: store, Speed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := s.wide.Variables[10]
+	if version[0] != 1 || version[1] < 1 {
+		t.Fatalf("GNEX version = %v", version)
+	}
+	for _, tc := range []struct {
+		key, result int32
+		value       string
+	}{{0, 1, "WIPI 2.0"}, {3, 1, "Not Support"}, {2, 0, "Not Support"}} {
+		for _, a := range []int32{tc.key, 1} {
+			if err := s.wide.Push(a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.wideService(0x1d8, s.wide); err != nil {
+			t.Fatal(err)
+		}
+		a, err := s.wide.Args(1)
+		if err != nil || a[0] != tc.result {
+			t.Fatalf("GetSysInfo(%d) = %v, %v", tc.key, a, err)
+		}
+		value, err := wideString(s.wide, 1)
+		if err != nil || string(value) != tc.value {
+			t.Fatalf("GetSysInfo(%d) destination = %q, %v", tc.key, value, err)
+		}
+	}
+}
 
 func TestWideRandomBounds(t *testing.T) {
 	source := rand.NewPCG(1, 2)
