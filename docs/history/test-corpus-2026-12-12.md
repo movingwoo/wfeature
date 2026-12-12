@@ -85,22 +85,56 @@ OK confirmed the name and `#` accepted the stats. Both the
 [Host editor](../../var/acceptance/repair-1212/browser-match/K06/30.png)
 reached practice.
 
+### Restoring earlier checkpoints
+
+An earlier quick save can contain the state that caused the original fault.
+The following changes apply only to registered revisions. They run on the
+restored session and leave the slot and ordinary saves in place.
+
+- **K06.** Save at the name prompt, load, then press 2 and 3. The field used
+  to receive only the second key if the first arrived before the next paint.
+  The heap now records the current card's focused text box by reference.
+  An empty binding records a paint with no target. For a slot without that
+  binding, a keypad edit that arrives first requests one paint to identify
+  the field. A field left focused after confirmation cannot claim the key.
+  Chromium accepted both letters in ten trials with an older slot and ten
+  with a new one, including immediate input.
+- **K04.** An older slot can resume after the dial call, so changing the
+  return value on a new call cannot release it. In this module, operation
+  31 with mode 3, request 1, a refused socket and no failure flag identifies
+  the wait. While busy, restore the failure flag that the call site sets at
+  `0x134072` and let the guest handle it. After timeout the guest has already
+  closed the socket and shown the notice. Clear only the outstanding request
+  that `0x133a68` skipped. Both slots reached the menu after confirmation.
+- **S02.** On automatic load from 240×320, the Canvas's cached translation
+  changes from (32, 71) to (0, 0) and its cached clipping height from 222 to
+  178. The drawing, queued and presented frames stay separate. The first
+  regular repaint fills pixels that the old clip never drew.
+- **K05.** The applet retains its old drawing origin. Keeping the full saved
+  surface and presenting its centered 120×160 area preserves later blits and
+  repeated loads. Changing the surface size alone displaced the next frame.
+  Both display corrections leave a manually selected handset alone.
+
 ### Local regression tests
 
 Each variable names the absolute path to one local archive. Set the variables
 for the archives on hand, then run the tests without the Go test cache.
 
 ```sh
-go test -count=1 ./internal/platform/ktf ./internal/platform/skt ./internal/session \
-  -run 'TestLocal(WideScriptSlots|ImmediateDialError|DrawnTextBoxKeys|FixedHandset|KTFNativeAutomaticScreen)/^(first|second|installation|120x160)$'
+go test -count=1 ./internal/platform/ktf \
+  -run '^TestLocal(ImmediateDialError|PendingDialCheckpoint|DrawnTextBoxKeys)$'
+go test -count=1 ./internal/platform/skt -run '^TestLocalFixedHandset$'
+go test -count=1 ./internal/session -run '^TestLocal(WideScriptSlots|AutomaticCheckpointScreen)$'
+go test -count=1 ./internal/session -run '^TestLocalKTFNativeAutomaticScreen$/^120x160$'
 ```
 
 | ID | Variable | Test |
 | --- | --- | --- |
 | S01 | `WFEATURE_SKT_WIDE_SLOTS` | `internal/session.TestLocalWideScriptSlots` |
-| K04 | `WFEATURE_KTF_OFFLINE_CLIENT` | `internal/platform/ktf.TestLocalImmediateDialError` |
-| S02 | `WFEATURE_SKT_FIXED_HANDSET` | `internal/platform/skt.TestLocalFixedHandset` |
+| K04 | `WFEATURE_KTF_OFFLINE_CLIENT` | `internal/platform/ktf.TestLocalImmediateDialError`, `TestLocalPendingDialCheckpoint` |
+| S02 | `WFEATURE_SKT_FIXED_HANDSET` | `internal/platform/skt.TestLocalFixedHandset`, `internal/session.TestLocalAutomaticCheckpointScreen` |
 | K05 | `WFEATURE_KTF_NATIVE_120_SCREEN` | `internal/session.TestLocalKTFNativeAutomaticScreen/120x160` |
+| K05 | `WFEATURE_KTF_CENTERED_HANDSET` | `internal/session.TestLocalAutomaticCheckpointScreen` |
 | K06 | `WFEATURE_KTF_FOCUSED_KEYPAD` | `internal/platform/ktf.TestLocalDrawnTextBoxKeys` |
 
 ## Original observations

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"image"
 	"image/color"
 	"math"
 	"strings"
@@ -17,6 +18,27 @@ import (
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt/wipicrttest"
 	"github.com/movingwoo/wfeature/internal/testfixture"
 )
+
+func TestNativeCheckpointCenteredFrame(t *testing.T) {
+	frame := image.NewRGBA(image.Rect(0, 0, 240, 320))
+	screen := &nativeScreen{frame: frame, viewport: image.Rect(60, 80, 180, 240), presents: 3}
+	s := &NativeSession{platform: &NativePlatform{screen: screen}}
+	before := s.FrameDigest()
+	frame.SetRGBA(59, 80, color.RGBA{R: 255, A: 255})
+	if s.FrameDigest() != before {
+		t.Fatal("border affected the visible digest")
+	}
+	frame.SetRGBA(60, 80, color.RGBA{G: 255, A: 255})
+	frame.SetRGBA(179, 239, color.RGBA{B: 255, A: 255})
+	pixels, w, h, n := s.Frame()
+	if w != 120 || h != 160 || len(pixels) != 120*160*4 || n != 3 || pixels[1] != 255 || pixels[len(pixels)-2] != 255 || s.FrameDigest() == before {
+		t.Fatalf("visible frame %dx%d, %d bytes, %d presents", w, h, len(pixels), n)
+	}
+	pixels[1] = 0
+	if frame.RGBAAt(60, 80).G != 255 {
+		t.Fatal("host frame aliases the guest surface")
+	}
+}
 
 func TestNativeCheckpointFixtureUsesOrdinaryStartupFramesAndInput(t *testing.T) {
 	archive, err := testfixture.KTFNativeCheckpointArchive()

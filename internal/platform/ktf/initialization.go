@@ -284,6 +284,7 @@ type initializationRuntime struct {
 	paintedText       []*jvm.Object
 	lastPaintedText   []*jvm.Object
 	lastPaintedCard   *jvm.Object
+	restoredTextCard  *jvm.Object // older slot awaiting its first text observation
 	lwcLCD            lwcTextFrame
 	// shellWalkSeen is the visited set of a walk through a shell's
 	// containers, empty between walks; see shellTextFields.

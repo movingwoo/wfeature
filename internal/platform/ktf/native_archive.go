@@ -126,13 +126,14 @@ func nativeFields(section []byte) []NativeField {
 
 // NativeArchive is an opened earlier-generation KTF package.
 type NativeArchive struct {
-	Info             NativeInfo
-	ModuleName       string
-	recoveredClassID uint32
-	autoWidth        int
-	autoHeight       int
-	Module           []byte
-	Files            map[string][]byte
+	Info               NativeInfo
+	ModuleName         string
+	recoveredClassID   uint32
+	autoWidth          int
+	autoHeight         int
+	centeredCheckpoint bool
+	Module             []byte
+	Files              map[string][]byte
 }
 
 // GuestFiles composes the guest filesystem view. Unlike the descriptor package
@@ -204,6 +205,7 @@ func OpenNative(data []byte) (*NativeArchive, error) {
 		}
 	}
 	revision := compatibility.IdentifyNative("ktf", archive.Module)
+	archive.centeredCheckpoint = revision.Has(compatibility.KTFBREWCenteredCheckpoint)
 	switch {
 	case revision.Has(compatibility.KTFBREWCompactDisplay), revision.Has(compatibility.KTFBREWDirectDisplay):
 		archive.autoWidth, archive.autoHeight = 120, 160

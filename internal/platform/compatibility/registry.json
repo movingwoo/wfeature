@@ -21,7 +21,8 @@
         "sha256": "9723dd2bc6cbbf3c3a57eb1c148255bcf58099cec612cd636b8e3fefdc00f5d3"
       },
       "fixes": [
-        "ktf.immediate_dial_error"
+        "ktf.immediate_dial_error",
+        "ktf.dial_checkpoint"
       ],
       "evidence": "docs/history/test-corpus-2026-12-12.md#offline-dial"
     },
@@ -33,7 +34,8 @@
         "sha256": "cdc13294db88883ac996691241a6c573c3543b62925baf438e893477b82d3291"
       },
       "fixes": [
-        "ktf.brew_compact_display"
+        "ktf.brew_compact_display",
+        "ktf.brew_centered_checkpoint"
       ],
       "evidence": "docs/history/test-corpus-2026-12-12.md#fixed-displays"
     },

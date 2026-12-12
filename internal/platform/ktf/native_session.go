@@ -3,6 +3,8 @@ package ktf
 import (
 	"context"
 	"fmt"
+	"image"
+	"image/draw"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -228,8 +230,13 @@ func (session *NativeSession) Frame() ([]byte, int, int, uint32) {
 	if frame == nil {
 		return nil, 0, 0, 0
 	}
-	bounds := frame.Bounds()
-	return append([]byte(nil), frame.Pix...), bounds.Dx(), bounds.Dy(), uint32(presents)
+	bounds := session.platform.screen.visibleBounds()
+	if bounds == frame.Bounds() {
+		return append([]byte(nil), frame.Pix...), bounds.Dx(), bounds.Dy(), uint32(presents)
+	}
+	out := image.NewRGBA(bounds.Sub(bounds.Min))
+	draw.Draw(out, out.Bounds(), frame, bounds.Min, draw.Src)
+	return out.Pix, bounds.Dx(), bounds.Dy(), uint32(presents)
 }
 
 // FrameDigest fingerprints the current screen. A route waits on what the

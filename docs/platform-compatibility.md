@@ -56,6 +56,7 @@ each entry is the authoritative index; this table groups them by fix.
 | Fix | Entries | Effect | Evidence |
 | --- | --- | --- | --- |
 | `ktf.card_viewport` | 1 | Clips a client's screen drawing at the bottom of its visible playfield on three LCD heights | [Card drawing](history/test-corpus-2026-12-04.md#runtime-repairs) |
+| `ktf.brew_centered_checkpoint` | 1 | Presents the centered playfield from an older large display on automatic load | [Restored playfield](history/test-corpus-2026-12-12.md#restoring-earlier-checkpoints) |
 | `ktf.brew_compact_display` | 9 | Selects a 120×160 display for fixed-layout applets when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed playfields](history/test-corpus-2026-12-07.md#earlier-brew-revisions), [Street map](history/test-corpus-2026-12-12.md#fixed-displays) |
 | `ktf.brew_display_176x220` | 6 | Selects 176×220 for BREW revisions with fixed-width scenes when the host supplies no size | [Handset comparisons](history/test-corpus-2026-12-07.md#automatic-brew-handset) |
 | `ktf.brew_map_tile_bounds` | 1 | Reads foreground tiles outside the map as empty cells | [Foreground map tiles](history/test-corpus-2026-12-07.md#brew-foreground-map-tiles) |
@@ -67,6 +68,7 @@ each entry is the authoritative index; this table groups them by fix.
 | `ktf.card_cached_text` | 2 | Binds the selected name field to its visible form and updates the text array drawn by the card | [KTF cached fields](native-text-input.md#card-cached-fields) |
 | `ktf.drawn_text_box_keys` | 1 | Routes keypad edits to the focused box read by the top card's current paint | [Keypad entry](history/test-corpus-2026-12-12.md#keypad-entry) |
 | `ktf.character_picker` | 1 | Edits the five uppercase name cells while the guest's character selector is active | [Five-cell name selector](history/ktf.md#five-cell-name-selector) |
+| `ktf.dial_checkpoint` | 1 | Recovers a refused dial already in progress or timed out when captured | [Restored request](history/test-corpus-2026-12-12.md#restoring-earlier-checkpoints) |
 | `ktf.dial_failure_notice` | 1 | Rewrites a client's dial callback so that a failed dial stores the title's own network-error state, and answers its saved-file check with the title's branch for a server that holds nothing. As packaged the callback drops the failure and the title waits without end | [KTF dial failure](network.md#ktf-dial-failure-notice) |
 | `ktf.immediate_dial_error` | 1 | Returns a synchronous connection error to a client that ignores the callback error and repeats its timeout notice | [Offline dial](history/test-corpus-2026-12-12.md#offline-dial) |
 | `ktf.withheld_private_file` | 1 | Keeps a capture's options record from the guest: it lists saves the capture does not carry, and the title starts a reset character from them | [KTF withheld files](ktf.md#withheld-private-files) |

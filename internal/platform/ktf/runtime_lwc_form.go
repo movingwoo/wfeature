@@ -203,7 +203,20 @@ func (rt *initializationRuntime) pressDrawnTextBoxKey(key int32) (bool, error) {
 	if key != KeyClear && key != KeyStar && key != KeyHash && (key < KeyNum0 || key > KeyNum9) {
 		return false, nil
 	}
-	if rt.lastPaintedCard == nil || rt.lastPaintedCard != rt.topCard() || rt.hostCarrierInFlight() {
+	if rt.hostCarrierInFlight() {
+		return false, nil
+	}
+	// Older checkpoints omitted the last paint's field. If the first
+	// keypad edit beats the next paint, let the card identify the box
+	// before dispatching it. Focus alone can outlive the name screen.
+	if card := rt.restoredTextCard; card != nil && card == rt.topCard() {
+		rt.restoredTextCard = nil
+		rt.RepaintPending = true
+		if _, err := rt.paintTopCard(); err != nil {
+			return true, err
+		}
+	}
+	if rt.lastPaintedCard == nil || rt.lastPaintedCard != rt.topCard() {
 		return false, nil
 	}
 	field := rt.drawnTextComponent()

@@ -419,6 +419,7 @@ func (runtime *initializationRuntime) beginTextReads() {
 // changes only on a paint that read text, which also records the card, and is
 // emptied by one that read more than a name screen does.
 func (runtime *initializationRuntime) endTextReads(card *jvm.Object, painted bool) {
+	runtime.restoredTextCard = nil
 	if !painted || card != runtime.topCard() {
 		runtime.lwcLCD.painter, runtime.lwcLCD.reads = nil, nil
 		runtime.uicText.resetReads()
@@ -439,6 +440,9 @@ func (runtime *initializationRuntime) endTextReads(card *jvm.Object, painted boo
 // Dropping a card from the display releases its recorded fields. Pushing it
 // again starts a new paint.
 func (runtime *initializationRuntime) forgetRemovedCardText() {
+	if runtime.restoredTextCard != runtime.topCard() {
+		runtime.restoredTextCard = nil
+	}
 	if card := runtime.lastPaintedCard; card != nil && !slices.Contains(runtime.displayCards, card) {
 		runtime.lastPaintedText, runtime.lastPaintedCard = nil, nil
 	}

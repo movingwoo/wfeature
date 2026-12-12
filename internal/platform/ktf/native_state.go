@@ -468,6 +468,13 @@ func restoreNativeState(archive *NativeArchive, saved nativeState, options Nativ
 	platform.started = now.Add(-saved.Elapsed)
 	platform.application, platform.fileTable = saved.Application, saved.FileTable
 	platform.screen = &nativeScreen{frame: saved.Screen.restore(), presents: saved.Presents, draws: saved.Draws, missed: saved.Missed}
+	// This applet cached the center offset at startup. Keep its original
+	// drawing surface across subsequent captures and present the fixed
+	// playfield on the automatic handset.
+	if archive.centeredCheckpoint && options.Width == 0 && options.Height == 0 &&
+		saved.Screen.Width == 240 && saved.Screen.Height == 320 {
+		platform.screen.viewport = image.Rect(60, 80, 180, 240)
+	}
 	for _, record := range saved.Images {
 		platform.images[record.Object] = &nativeImage{data: record.Data, length: record.Length, bytes: bytes.Clone(record.Bytes), frame: record.Frame.restore()}
 	}

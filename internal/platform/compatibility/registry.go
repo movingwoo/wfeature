@@ -26,6 +26,9 @@ const ScriptImage = "script_image"
 // KTFBREWCompactDisplay selects the fixed 120 by 160 layout of an early BREW applet.
 const KTFBREWCompactDisplay = "ktf.brew_compact_display"
 
+// KTFBREWCenteredCheckpoint retains an applet's cached drawing origin on load.
+const KTFBREWCenteredCheckpoint = "ktf.brew_centered_checkpoint"
+
 // KTFBREWDisplay176x220 selects the 176 by 220 handset of a BREW applet.
 const KTFBREWDisplay176x220 = "ktf.brew_display_176x220"
 
@@ -62,6 +65,9 @@ const KTFDialFailureNotice = "ktf.dial_failure_notice"
 
 // KTFImmediateDialError selects the client's working synchronous error path.
 const KTFImmediateDialError = "ktf.immediate_dial_error"
+
+// KTFDialCheckpoint identifies the request layout of the older offline wait.
+const KTFDialCheckpoint = "ktf.dial_checkpoint"
 
 // KTFWithheldPrivateFile keeps a named private file of a recognized capture
 // from the guest, for a capture whose file lists saves it does not carry.
@@ -231,6 +237,7 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWCompactDisplay:       {"ktf", NativeModule},
+	KTFBREWCenteredCheckpoint:   {"ktf", NativeModule},
 	KTFBREWDisplay176x220:       {"ktf", NativeModule},
 	KTFBREWMapTileBounds:        {"ktf", NativeModule},
 	KTFCardViewport:             {"ktf", NativeModule},
@@ -242,6 +249,7 @@ var fixScopes = map[string]fixScope{
 	KTFCharacterPicker:          {"ktf", NativeModule},
 	KTFDialFailureNotice:        {"ktf", NativeModule},
 	KTFImmediateDialError:       {"ktf", NativeModule},
+	KTFDialCheckpoint:           {"ktf", NativeModule},
 	KTFNullPageMemory:           {"ktf", NativeModule},
 	KTFSaveFileTime:             {"ktf", NativeModule},
 	KTFSaveOwnerHandset:         {"ktf", NativeModule},
