@@ -58,6 +58,93 @@ func TestWidePackedHandsetPalette(t *testing.T) {
 	}
 }
 
+func TestWidePaletteOverrideReservedSelectors(t *testing.T) {
+	screen := new(wideScreen)
+	screen.palette[181] = 0x123456
+	vm := sgsvm.NewWide(&sgsvm.Program{
+		Wide: &sgsvm.WideProgram{Variables: [][]int32{{0x04f8b6b5}}},
+	}, nil)
+	img := wideBitmap{bits: 2, pixels: []byte{0x1b}}
+	if err := screen.override(&img, 6, vm, 0); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := img.pixel(0); !ok || c != 0x123456 {
+		t.Fatalf("last valid selector: %#x, %v", c, ok)
+	}
+	for i := 1; i <= 3; i++ {
+		if _, ok := img.pixel(i); ok {
+			t.Fatalf("pixel %d should be transparent", i)
+		}
+	}
+	if err := screen.override(&img, 6, vm, 1); err == nil {
+		t.Fatal("accepted an override outside the word bank")
+	}
+}
+
+func TestWideAbsentPalette(t *testing.T) {
+	vm := sgsvm.NewWide(&sgsvm.Program{
+		Wide: &sgsvm.WideProgram{Variables: [][]int32{{0, 0x1234, 0, 7}}},
+	}, nil)
+	screen := new(wideScreen)
+	if err := screen.draw(0x2d, []int32{1, 0}, vm); err != nil || vm.Variables[0][1] != 0x1234 {
+		t.Fatalf("absent palette changed the packed colors: %v, %v", vm.Variables, err)
+	}
+	for _, addr := range []int32{-1, 2, 3, 4} {
+		if err := screen.draw(0x2d, []int32{1, addr}, vm); err == nil {
+			t.Fatalf("accepted malformed palette at %d", addr)
+		}
+	}
+}
+
+func TestWideScroll(t *testing.T) {
+	fb, _ := backend.NewMemoryFramebuffer(3, 2)
+	screen, err := newWideScreen(fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use distinct channels to catch a byte shift in place of a pixel shift.
+	rgba := func(values ...byte) []byte {
+		var pixels []byte
+		for _, v := range values {
+			pixels = append(pixels, v, v|0x10, v|0x20, 255)
+		}
+		return pixels
+	}
+	original := rgba(1, 2, 3, 4, 5, 6)
+	copy(screen.back, original)
+	copy(screen.g.pixels, original)
+	screen.g.clip = paintRect{0, 0, 1, 1}
+	visible := bytes.Clone(screen.visible)
+	scroll := func(args ...int32) {
+		t.Helper()
+		vm := new(sgsvm.WideVM)
+		for _, v := range args {
+			vm.Push(v)
+		}
+		if ok, err := screen.call(0x54, vm); !ok || err != nil {
+			t.Fatalf("scroll handled %v: %v", ok, err)
+		}
+		if _, err := vm.Args(1); err == nil {
+			t.Fatal("scroll left an operand")
+		}
+	}
+	scroll(1, -1, 1, 0)
+	shifted := rgba(255, 255, 255, 2, 3, 255)
+	if !bytes.Equal(screen.back, shifted) || !bytes.Equal(screen.g.pixels, original) {
+		t.Fatalf("backup scroll: %x, drawing: %x", screen.back, screen.g.pixels)
+	}
+	scroll(0, 4, -1, 1)
+	scroll(1, 2, 0, -1)
+	scroll(2, 1, 0, 0)
+	if !bytes.Equal(screen.g.pixels, rgba(6, 4, 5, 3, 1, 2)) || !bytes.Equal(screen.back, shifted) {
+		t.Fatalf("drawing scroll: %x, backup: %x", screen.g.pixels, screen.back)
+	}
+	scroll(1, -1<<31, 0, 0)
+	if !bytes.Equal(screen.back, rgba(255, 255, 255, 255, 255, 255)) || !bytes.Equal(screen.visible, visible) || screen.presents != 0 {
+		t.Fatal("oversized scroll did not blank only the selected buffer")
+	}
+}
+
 func TestWideScreenPresentation(t *testing.T) {
 	fb, _ := backend.NewMemoryFramebuffer(4, 3)
 	screen, err := newWideScreen(fb)

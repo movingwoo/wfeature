@@ -138,6 +138,48 @@ func TestLocalWideScriptStageProgress(t *testing.T) {
 	}
 }
 
+// The timer polls the last key event. Each press lasts only one 16 ms step,
+// including the presses that reach the match and start scrolling its backdrop.
+func TestLocalWideScriptSlots(t *testing.T) {
+	data, err := os.ReadFile(testlocal.Value(t, "WFEATURE_SKT_WIDE_SLOTS", "the word script with parallel slot arrays"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := backend.NewMemorySaveStore(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[int]int32{330: -5, 450: -5, 550: '1', 660: '1', 900: -5, 1000: -5}
+	moves := []int32{-4, -4, '1', '3', '1', '7', '9', -4, '1', '1', '3', '5', '6', '8'}
+	for tick := 1370; tick < 2400; tick += 25 {
+		keys[tick] = moves[(tick/25)%len(moves)]
+	}
+	// Character selection, the first exchange and the scrolling playfield.
+	frames := map[int]string{
+		800:  "d799e138a851abbbf3dd1371e91aa390af66c6a0fa98fdf9dfb3affae72f5659",
+		1500: "280e00edaa7a893e4645339eb296bb0db603b18bbb1f7ae6859802e7f9f4de18",
+		2400: "fcd680baa81b05e533e831d2adca198b8aa04a124f4f8c36e180b5aeda010565",
+	}
+	for _, phase := range []string{"first", "second"} {
+		t.Run(phase, func(t *testing.T) {
+			s, err := Start(t.Context(), data, Options{SaveStore: store})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			for tick := 0; tick <= 2400; tick++ {
+				advanceLocalWideStage(t, s, keys, tick)
+				if want, check := frames[tick]; check {
+					rgba, w, h, ok := s.Frame()
+					if !ok || w != 176 || h != 180 || fmt.Sprintf("%x", sha256.Sum256(rgba)) != want {
+						t.Fatalf("tick %d: frame %dx%d %x", tick, w, h, sha256.Sum256(rgba))
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestLocalWideScriptMapSave(t *testing.T) {
 	path := testlocal.Value(t, "WFEATURE_SKT_WIDE_MAP", "the installed word-script archive with a world map")
 	data, err := os.ReadFile(path)

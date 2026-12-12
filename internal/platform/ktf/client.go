@@ -804,6 +804,7 @@ func LoadClient(image ClientImage, options armcore.CoreOptions) (*Client, error)
 		moduleSegment: segmentBase,
 	}
 	engine.Hooks = client.engineHooks()
+	engine.Platform.ImmediateDialError = client.revision.Has(compatibility.KTFImmediateDialError)
 	// KTF handsets decode byte content as EUC-KR; games index parsed strings
 	// by character position, so the platform charset must match. Guest Java
 	// threads share the single cooperative ARM core, so every Thread.start

@@ -56,16 +56,19 @@ each entry is the authoritative index; this table groups them by fix.
 | Fix | Entries | Effect | Evidence |
 | --- | --- | --- | --- |
 | `ktf.card_viewport` | 1 | Clips a client's screen drawing at the bottom of its visible playfield on three LCD heights | [Card drawing](history/test-corpus-2026-12-04.md#runtime-repairs) |
-| `ktf.brew_compact_display` | 8 | Selects a 120×160 display for fixed-layout applets when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed playfields](history/test-corpus-2026-12-07.md#earlier-brew-revisions) |
+| `ktf.brew_compact_display` | 9 | Selects a 120×160 display for fixed-layout applets when the host supplies no size | [Compact BREW dialogue](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed playfields](history/test-corpus-2026-12-07.md#earlier-brew-revisions), [Street map](history/test-corpus-2026-12-12.md#fixed-displays) |
 | `ktf.brew_display_176x220` | 6 | Selects 176×220 for BREW revisions with fixed-width scenes when the host supplies no size | [Handset comparisons](history/test-corpus-2026-12-07.md#automatic-brew-handset) |
 | `ktf.brew_map_tile_bounds` | 1 | Reads foreground tiles outside the map as empty cells | [Foreground map tiles](history/test-corpus-2026-12-07.md#brew-foreground-map-tiles) |
 | `skt.compact_display` | 3 | Selects 128×160 for a fixed-layout Java class set when the host and package supply no size | [Two Java layouts](history/test-corpus-2026-12-04.md#runtime-repairs), [Fixed map](history/test-corpus-2026-12-07.md#skt-map-handset) |
+| `skt.display_176x178` | 1 | Selects a 176×178 Java canvas for a fixed dashboard when the host and package supply no size | [Dashboard](history/test-corpus-2026-12-12.md#fixed-displays) |
 | `ktf.brew_packaged_certificate` | 2 | Checks the guest-supplied record against the certificate bound to this installation | [KTF BREW](ktf.md#brew-packaged-certificate) |
 | `ktf.save_subscriber_identity` | 2 | Lets the implicit default handset read the owner record, or the saves, its capture carries. An explicitly configured handset uses the guest's comparison | [KTF owner record](history/ktf.md#ktf-first-launch-2026-11-20-owner-record), [KTF save owner](history/ktf.md#ktf-first-launch-2026-11-21-save-owner) |
 | `ktf.save_owner_handset` | 1 | Uses the subscriber recorded by two checksum-verified private saves as this session's implicit handset | [KTF save owner handset](ktf.md#save-owner-handset) |
 | `ktf.card_cached_text` | 2 | Binds the selected name field to its visible form and updates the text array drawn by the card | [KTF cached fields](native-text-input.md#card-cached-fields) |
+| `ktf.drawn_text_box_keys` | 1 | Routes keypad edits to the focused box read by the top card's current paint | [Keypad entry](history/test-corpus-2026-12-12.md#keypad-entry) |
 | `ktf.character_picker` | 1 | Edits the five uppercase name cells while the guest's character selector is active | [Five-cell name selector](history/ktf.md#five-cell-name-selector) |
 | `ktf.dial_failure_notice` | 1 | Rewrites a client's dial callback so that a failed dial stores the title's own network-error state, and answers its saved-file check with the title's branch for a server that holds nothing. As packaged the callback drops the failure and the title waits without end | [KTF dial failure](network.md#ktf-dial-failure-notice) |
+| `ktf.immediate_dial_error` | 1 | Returns a synchronous connection error to a client that ignores the callback error and repeats its timeout notice | [Offline dial](history/test-corpus-2026-12-12.md#offline-dial) |
 | `ktf.withheld_private_file` | 1 | Keeps a capture's options record from the guest: it lists saves the capture does not carry, and the title starts a reset character from them | [KTF withheld files](ktf.md#withheld-private-files) |
 | `ktf.save_subscriber_key` | 1 | With the implicit handset, presents a capture's saves, which the client enciphers under a key derived from `PHONENUMBER`, under the session's key. An explicitly configured handset reads them as packaged | [KTF save key](ktf.md#save-subscriber-key) |
 | `ktf.save_file_time` | 1 | Sends a client's comparison of the file time its save records with the file's time now to the exit a matching time takes, so a save its capture carries is not deleted | [KTF save file time](ktf.md#save-file-time) |
@@ -100,6 +103,9 @@ each entry is the authoritative index; this table groups them by fix.
 | `skt.native_service_allowance` | 1 | Raises a recognized native executable's Host service step allowance for a one-shot load past the default ceiling | [SKT native](skt-native.md#skt-native-identity-load-allowance) |
 | `skt.script_install_identity` | 1 | Accepts a version-four script's comparison of the handset with the user ID its installation was issued, on the implicit handset, in a session-owned copy of the script | [SGS install identity](history/skt.md#sgs-install-identity-2026-11-20) |
 | `skt.script_compact_display` | 1 | Selects the 176 × 201 drawable area used by the port and sea map on the automatic handset | [Display comparison](history/test-corpus-2026-12-07.md#runtime-repairs) |
+| `skt.script_display_176x180` | 1 | Selects the script's 176×180 playfield on the automatic handset | [Playfield](history/test-corpus-2026-12-12.md#word-script-play) |
+| `skt.script_poll_keys` | 1 | Delivers a short tap's release after the script's main timer samples the press | [Key polling](history/test-corpus-2026-12-12.md#word-script-play) |
+| `skt.script_slot_sentinel` | 1 | Resolves the empty slot of a set of parallel arrays to the preceding array's final word | [Slot addressing](history/test-corpus-2026-12-12.md#word-script-play) |
 | `skt.script_map_probe` | 1 | Returns an empty tile when the script probes beyond its mutable map data | [Port entry](history/test-corpus-2026-12-07.md#runtime-repairs) |
 | `skt.script_map_timer` | 1 | Gives this script's timer callback enough bounded work to build the sea map | [Departure](history/test-corpus-2026-12-07.md#runtime-repairs) |
 

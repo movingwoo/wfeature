@@ -11,6 +11,47 @@ import (
 	"github.com/movingwoo/wfeature/internal/jvm"
 )
 
+func TestDrawnTextBoxKeypadRequiresCurrentPaintAndFocus(t *testing.T) {
+	s, field := focusedLWCField(t, runtimeTextBoxComponentClass, textConstraintAny, "")
+	rt := s.Client.runtime
+	delete(rt.runtimeObjects, "lwc:focus")
+	keys := keyRecordingCard(t, s, "test/NameEntry")
+	card := rt.topCard()
+	paint := func(fields ...*jvm.Object) {
+		rt.paintTextReads = fields
+		rt.endTextReads(card, true)
+	}
+	press := func(key int32, want bool, text string) {
+		t.Helper()
+		got, err := rt.pressDrawnTextBoxKey(key)
+		if got != want || err != nil || runtimeComponentText(field) != text {
+			t.Fatalf("key %d: handled %t, text %q, error %v", key, got, runtimeComponentText(field), err)
+		}
+	}
+	paint(field)
+	press('2', false, "")
+	field.Fields[componentFocusedField] = jvm.IntValue(1)
+	// The default runtime leaves a card that draws its own input in control.
+	if err := rt.dispatchKeyToCards(KeyPressed, '2'); err != nil || len(*keys) != 1 || runtimeComponentText(field) != "" {
+		t.Fatalf("unregistered card: %v, %v", *keys, err)
+	}
+	press('2', true, "a")
+	press('3', true, "ad")
+	press(KeyFire, false, "ad")
+	press(KeyLeft, false, "ad")
+	press(KeyHash, true, "a")
+	press(KeyClear, true, "")
+	paint()
+	press('2', false, "")
+	other := newWidget(runtimeTextBoxComponentClass)
+	other.Fields[componentFocusedField] = jvm.IntValue(1)
+	paint(field, other)
+	press('2', false, "")
+	paint(field)
+	keyRecordingCard(t, s, "test/Overlay")
+	press('2', false, "")
+}
+
 func TestShownTextFormEditsTraversesAndInvokesItsGuestButton(t *testing.T) {
 	s, field := focusedLWCField(t, runtimeTextBoxComponentClass, 0, "")
 	rt := s.Client.runtime

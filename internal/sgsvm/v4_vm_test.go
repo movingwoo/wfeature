@@ -43,6 +43,44 @@ func TestWideExecution(t *testing.T) {
 	}
 }
 
+func TestWideSlotSentinel(t *testing.T) {
+	// Increment bank 2 at the slot in symbol 3, then read the same cell.
+	p := wideTestProgram(0x78, 2, 3, 1, 0x72, 0, 2, 3, 0xff)
+	p.Wide.Variables = [][]int32{{0}, {7, 11}, {13, 17}, {-1}, {-1}}
+	run := func(want int32) {
+		t.Helper()
+		vm := NewWide(p, nil)
+		err := vm.Run(t.Context(), p.CodeStart)
+		if want == 0 {
+			if err == nil || !strings.Contains(err.Error(), "outside declared extent") || vm.Variables[1][1] != 11 {
+				t.Fatalf("invalid slot: %v, %v", err, vm.Variables)
+			}
+			return
+		}
+		if err != nil || vm.Variables[0][0] != want {
+			t.Fatalf("read %v, want %d: %v", vm.Variables, want, err)
+		}
+	}
+	run(0)
+	p.Wide.SlotSentinel = &WideSlotSentinel{IndexSymbol: 3, FirstBank: 2, LastBank: 2, Slots: 2}
+	run(12)
+	p.Wide.Variables[3][0] = 1
+	run(18)
+	for _, index := range []int32{-2, 2} {
+		p.Wide.Variables[3][0] = index
+		run(0)
+	}
+	p.Wide.Variables[3][0] = -1
+	p.Wide.SlotSentinel.IndexSymbol = 4
+	run(0)
+	p.Wide.SlotSentinel.IndexSymbol = 3
+	p.Wide.SlotSentinel.LastBank = 1
+	run(0)
+	p.Wide.SlotSentinel.LastBank = 2
+	p.Wide.Variables[2] = []int32{1}
+	run(0)
+}
+
 func TestWideInvalidCode(t *testing.T) {
 	for _, tc := range []struct {
 		words []uint16

@@ -52,8 +52,13 @@ func openScript(data []byte) (*Archive, error) {
 	archive := &Archive{Script: program, scriptDigest: hex.EncodeToString(identity[:]), Descriptor: Descriptor{Name: program.Name}, ScriptSaveOwner: fmt.Sprintf("sgs-%x", identity[:16])}
 	if program.Wide != nil {
 		program.Wide.LargeMapTimer = compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptMapTimer)
+		if compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptSlotSentinel) {
+			program.Wide.SlotSentinel = &sgsvm.WideSlotSentinel{IndexSymbol: 83, FirstBank: 160, LastBank: 194, Slots: 10}
+		}
 		if compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptCompactDisplay) {
 			program.Width, program.Height = 176, 201
+		} else if compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptDisplay176x180) {
+			program.Width, program.Height = 176, 180
 		}
 		archive.Entries, err = scriptInstalledFiles(reader, path.Dir(scriptName))
 		if err != nil {

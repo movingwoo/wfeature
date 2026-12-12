@@ -13,11 +13,12 @@ import (
 type wideScriptCheckpoint = scriptCheckpointRecord[wideExecutionState, wideScreenState]
 
 type wideExecutionState struct {
-	Machine sgsvm.WideState
-	Files   [15]wideFileCheckpoint
-	Held    int16
-	KeyDue  time.Duration
-	Editor  *wideEditorState
+	Machine   sgsvm.WideState
+	Files     [15]wideFileCheckpoint
+	Held      int16
+	KeyDue    time.Duration
+	KeyUnread bool `json:",omitzero"`
+	Editor    *wideEditorState
 }
 
 type wideEditorState struct {
@@ -90,7 +91,7 @@ func (s *ScriptSession) captureWideCheckpoint() ([]byte, error) {
 		return nil, err
 	}
 	saved := wideScriptCheckpoint{Version: 2, Graphics: s.screen.checkpoint(),
-		VM: wideExecutionState{Machine: machine, Files: s.captureWideFiles(), Held: s.wideHeld, KeyDue: s.wideKeyDue}}
+		VM: wideExecutionState{Machine: machine, Files: s.captureWideFiles(), Held: s.wideHeld, KeyDue: s.wideKeyDue, KeyUnread: s.wideKeyUnread}}
 	if e := s.wideEditor; e != nil {
 		saved.VM.Editor = &wideEditorState{e.media, e.limit, e.mode}
 	}
@@ -131,6 +132,10 @@ func prepareWideCheckpoint(archive *Archive, data []byte, options ScriptOptions)
 		v.Held != 0 && v.KeyDue == 0 {
 		return nil, fmt.Errorf("SGS v4 checkpoint has invalid key repeat state")
 	}
+	if v.KeyUnread && (v.Editor != nil || !s.timers[0].active || v.KeyDue == 0 || !s.widePollsKeys()) {
+		return nil, fmt.Errorf("SGS v4 checkpoint has invalid pending key poll")
+	}
+	s.wideKeyUnread = v.KeyUnread
 	s.wideHeld, s.wideKeyDue, prepared.files = v.Held, v.KeyDue, v.Files
 	if e := v.Editor; e != nil {
 		if _, err := wideResource(s.wide, e.Media, true); err != nil {

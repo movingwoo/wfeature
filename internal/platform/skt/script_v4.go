@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/sgsvm"
 	"github.com/movingwoo/wfeature/internal/wipic"
 )
@@ -43,6 +44,10 @@ func validateWideSystem(vm *sgsvm.WideVM) error {
 		}
 	}
 	return nil
+}
+
+func (s *ScriptSession) widePollsKeys() bool {
+	return compatibility.HasFix("skt", compatibility.ScriptImage, s.archive.scriptDigest, compatibility.SKTScriptPollKeys)
 }
 
 func (s *ScriptSession) sendWideKey(ctx context.Context, action string, code int32) error {
@@ -88,13 +93,24 @@ func (s *ScriptSession) sendWideKey(ctx context.Context, action string, code int
 		}
 		return nil
 	}
+	// A polling script stores only the most recent key event. A release
+	// between two timer ticks would overwrite a tap before the first read.
+	// A new press supersedes a pending tap on this single-key handset.
 	switch action {
 	case "press":
 		s.wideHeld = key
+		s.wideKeyUnread = s.timers[0].active && s.widePollsKeys()
 		s.wideKeyDue = s.clock + 500*time.Millisecond
 	case "release":
+		if key != s.wideHeld && s.widePollsKeys() {
+			return nil
+		}
 		if s.wideHeld == key {
 			s.wideHeld = 0
+			if s.wideKeyUnread && s.timers[0].active && !s.paused {
+				return nil
+			}
+			s.wideKeyUnread = false
 		}
 		key = 255
 	default:

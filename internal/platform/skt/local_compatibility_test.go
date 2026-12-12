@@ -16,6 +16,16 @@ import (
 
 func TestLocalCompactHandsets(t *testing.T) {
 	paths := testlocal.Value(t, "WFEATURE_SKT_COMPACT_ARCHIVES", "the local compact handset archives")
+	checkLocalHandsets(t, paths, 128, 160)
+}
+
+func TestLocalFixedHandset(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_FIXED_HANDSET", "the local 176 by 178 class set")
+	checkLocalHandsets(t, path, 176, 178)
+}
+
+func checkLocalHandsets(t *testing.T, paths string, width, height int) {
+	t.Helper()
 	for _, path := range strings.Split(paths, string(os.PathListSeparator)) {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -26,7 +36,7 @@ func TestLocalCompactHandsets(t *testing.T) {
 			t.Fatal(err)
 		}
 		archive.Descriptor.Name = "Renamed"
-		if w, h, ok := PackagedScreen(archive); !ok || w != 128 || h != 160 {
+		if w, h, ok := PackagedScreen(archive); !ok || w != width || h != height {
 			t.Fatalf("packaged screen = %dx%d, %t", w, h, ok)
 		}
 		for name, original := range archive.Entries {

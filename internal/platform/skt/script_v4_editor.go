@@ -33,6 +33,7 @@ func (s *ScriptSession) openWideEditor(vm *sgsvm.WideVM) error {
 	}
 	s.wideEditor = &wideEditor{media: a[1], limit: int(a[2]), mode: a[3]}
 	s.wideHeld = 0
+	s.wideKeyUnread = false
 	vm.EndEvent()
 	return nil
 }

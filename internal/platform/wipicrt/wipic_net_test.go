@@ -26,6 +26,15 @@ func TestNetConnectFailsThroughTheCallbackItWasGiven(t *testing.T) {
 	}
 }
 
+func TestNetConnectImmediateErrorDoesNotQueueCallback(t *testing.T) {
+	client, runtime := wipicrttest.NewRuntime(t)
+	client.Platform.ImmediateDialError = true
+	code := wipicrttest.NetCall(t, runtime, wipicrt.WIPICNetConnect, wipicrt.ImageBase|1, 0x1234)
+	if code != wipicrt.WipiErrorCode || len(runtime.PendingNetCallbacks) != 0 {
+		t.Fatalf("synchronous failure returned %#x with %d callbacks", code, len(runtime.PendingNetCallbacks))
+	}
+}
+
 // A caller that passes no callback keeps the old answer: there is nowhere to
 // deliver a failure, so the synchronous error is the only "no" available. This
 // is what keeps titles that never register one from noticing this code.

@@ -42,7 +42,7 @@ something the game handles.
 | KTF | `org.kwis.msf.io.Network.disconnect` | accepted no-op; closes the local slot socket if one is open |
 | KTF | `org.kwis.msf.io.URL.find` | the in-process slot socket for the recognized relay endpoint once connected; otherwise `SchemeNotFoundException` |
 | KTF | WIPI C net table, `close` | success, and drops pending connect callbacks — closing what never opened is not a failure |
-| KTF | WIPI C net table, `connect` | accepts a callback request (at most 16 pending), then reports failure through it; without a callback or with a full queue, refuses immediately |
+| KTF | WIPI C net table, `connect` | Reports failure through the callback (at most 16 pending). Refuses immediately for a missing callback, a full queue or [one registered client](history/test-corpus-2026-12-12.md#offline-dial). |
 | KTF | WIPI C net table, everything else | `0xffffffff` |
 | KTF | `MC_knlGetAccessLevel` | `0xff`: all API groups are permitted; individual network operations still fail |
 | KTF native | BREW network manager, `OpenSocket` | a socket, one object for every socket |

@@ -24,6 +24,9 @@ type Platform struct {
 	// ExitError is the sentinel MC_knlExit ends the program with, which the
 	// platform's Host matches to tell an ending from a failure.
 	ExitError error
+	// ImmediateDialError selects MC_netConnect's synchronous failure path
+	// for a client that ignores the error passed to its callback.
+	ImmediateDialError bool
 	// HandleFirstWord is where an identifier's first word points, as an offset
 	// from the identifier, and HandleData where MC_GETDPTR finds the data, as
 	// an offset from the pointed-to address. KTF points at the size word and

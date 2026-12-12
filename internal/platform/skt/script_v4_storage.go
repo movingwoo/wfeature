@@ -108,7 +108,7 @@ func (s *ScriptSession) wideStorage(id uint16, vm *sgsvm.WideVM) (bool, error) {
 		return true, s.wideFile(id, vm)
 	}
 	switch id {
-	case 0x82, 0x83, 0x8b:
+	case 0x82, 0x83, 0x8a, 0x8b:
 		return true, s.wideSound(id, vm)
 	case 0x93, 0x94:
 		return true, s.wideNV(id == 0x94, vm)
@@ -253,6 +253,9 @@ func wideMemory(id uint16, vm *sgsvm.WideVM) error {
 }
 
 func (s *ScriptSession) wideSound(id uint16, vm *sgsvm.WideVM) error {
+	if id == 0x8a {
+		return vm.Push(int32(s.audio.Volume() / 10))
+	}
 	if id == 0x83 {
 		s.audio.Advance(s.clock)
 		s.audio.StopAll()

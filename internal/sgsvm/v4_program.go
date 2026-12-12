@@ -17,6 +17,14 @@ type WideProgram struct {
 	Entries       [11]int
 	Variables     [][]int32
 	LargeMapTimer bool // selected by the host for a recognized program
+	SlotSentinel  *WideSlotSentinel
+}
+
+// WideSlotSentinel describes parallel arrays in a recognized image whose
+// empty slot (-1) aliases the last word of the preceding array. Only the
+// named scalar subscript can select this alias.
+type WideSlotSentinel struct {
+	IndexSymbol, FirstBank, LastBank, Slots int
 }
 
 func parseWide(data []byte) (*Program, error) {

@@ -102,6 +102,12 @@ repeated digits. In an email or URL field, the zero key enters a digit.
 Positioned text boxes draw explicit line breaks and wrap at the field width.
 Buttons and choices display one line.
 
+[One registered KTF client](history/test-corpus-2026-12-12.md#keypad-entry)
+paints its own box and omits keypad forwarding. Its last completed paint must
+read a single focused text box on the current top card. Only then do digits,
+`*`, `#` and Clear edit that box. The card retains navigation and confirmation.
+The more permissive field history available to the Host editor cannot capture keys.
+
 - *Explicit focus* follows the recorded parent chain to the currently shown
   shell, including nested containers and shell subclasses. Detached children and
   hidden ancestors are unavailable. A field that never belonged to a container

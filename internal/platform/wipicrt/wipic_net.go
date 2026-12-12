@@ -56,7 +56,7 @@ func (runtime *Runtime) handleWIPICNetCall(thread *armcore.Thread, function uint
 		if err != nil {
 			return 0, err
 		}
-		if callback == 0 {
+		if callback == 0 || runtime.Client.Platform.ImmediateDialError {
 			runtime.CountDiagnostic("wipic net connect refused")
 			return WipiErrorCode, nil
 		}
