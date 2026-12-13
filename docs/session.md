@@ -132,6 +132,9 @@ connection's pending commands stay outside the save.
 - An [LGT Clet](lgt.md#display-and-input) accepts keys after timers and
   network callbacks, then once more after the first event batch returns.
   Both batches respect the space remaining in the platform event queue.
+  Submitting a key only appends an event, so it needs no new interpreter
+  stack. Before slice expiry the owner can skip an empty queue window.
+  This check includes keys deferred earlier in the same call.
   When keys alone wake an idle session before its next frame and no timer
   is due, the session can deliver them without advancing the frame clock.
   The next tick keeps its deadline and charges the guest work as usual.
@@ -150,6 +153,8 @@ connection's pending commands stay outside the save.
 
 The [measurements](history/emulator-performance.md#bounded-input-and-foreground-scheduling)
 separate control replies from the time to reach the game's event handler.
+The [callback comparison](history/emulator-performance.md#reducing-callback-work)
+also covers four accounts sharing a server.
 
 ## Active session measurements
 

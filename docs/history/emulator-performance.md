@@ -884,3 +884,233 @@ WebKit passed all 82 frame delivery, checkpoint and keypad checks. The
 rapid-fire probe also completed both rounds without protocol errors.
 Physical device latency, power use and behavior on other CPUs remain
 unmeasured.
+
+## Reducing callback work
+
+A second comparison starts with the foreground scheduler and worker
+grants above. Its control and candidate both exclude unrelated local
+edits. The two-account route still reached an SKT press with 84,036,508
+instructions and an LGT timer with 8,180,783. We sampled guest
+instructions separately from the timing runs. Sampling shortens some
+quanta and can make the engine step into a sequence it usually executes
+as a unit. A frequently sampled instruction alone does not establish
+the cost of dispatch.
+
+### Instruction paths
+
+We first joined the existing division stages. A small signed ARM
+quotient can branch directly to the verified return path. The Thumb
+case can stay in the same dispatch through scaling and sign correction.
+The SKT press still took 379–381 ms in the first trial, close to
+382 ms in the control. The LGT timer took 59–61 ms, down from 71–72 ms.
+This led to separate checks of the two callback workloads.
+
+- The SKT path repeatedly read one bit from a buffered byte. The fast
+  path covers a nonempty counter. A refill can have side effects and
+  always runs in the interpreter.
+- The LGT path included a constant halfword fill. It can commit complete
+  iterations within one data page. The existing textured span already
+  covered a separate hot rendering loop.
+
+All four paths are [instruction matches](../armcore.md) without archive
+or address checks. The test fixtures assemble short routines locally.
+Each candidate runs against the same bytes with shortcuts disabled.
+The tests compare registers, flags, instruction counts, stop positions,
+faults and affected memory. They also cover rewritten instructions,
+small budgets, watches and page boundaries.
+
+The following medians use one Go slot and both build orders on the
+same machine. The ARM and Thumb tests ran four times per build. The
+fill covers 240 halfwords per operation. The JVM loops ran six times
+per build and report one guest call inside a 1,000-call loop.
+
+| Benchmark | Scheduled control, ns | Updated, ns |
+| --- | ---: | ---: |
+| Signed ARM division | 36.58 | 33.66 |
+| Signed Thumb division | 192.40 | 53.41 |
+| Buffered bit read | 120.90 | 36.44 |
+| Halfword fill | 8,975.50 | 242.75 |
+| JVM instance call | 390.90 | 387.10 |
+| JVM static call | 357.05 | 349.55 |
+
+Run `BenchmarkSignedDivisionPaths` and `BenchmarkBufferPaths` in
+`internal/armcore` and `BenchmarkGuestCallLoopInstance` and
+`BenchmarkGuestCallLoopStatic` in `internal/jvm`. For the control we
+supplied the same benchmark fixtures through a local test overlay.
+Instance-call measurements overlap, so the small median difference
+there is inconclusive.
+
+### Scheduler cost
+
+An LGT key only appends to the event queue. Creating a fresh suspension
+for this operation and handing control back twice each tick with an
+empty queue both cost time. The session now skips an early queue window
+only when the owner can rule out pending work, including deferred keys.
+An expired slice still offers the owner a turn. In a 64-window test the
+median of three runs fell from 8.07 to 2.78 microseconds. Both allocated
+425 bytes in 15 allocations per call.
+
+The JVM now tests a single instruction count shared by nested frames.
+The next check is due at the earlier of the step limit or the next
+foreground turn. Tests cover both sides of the 4,096-instruction
+boundary and a platform declining another window.
+
+### Equal-work callback measurements
+
+We repeated the instrumented run with the candidate first, stack
+sampling off and callback counters on. Both visits reached each of these
+workloads with the same instruction and supervisor call counts. The two
+times are in visit order.
+
+| Callback | Instructions | Supervisor calls | Scheduled control, ms | Updated, ms |
+| --- | ---: | ---: | ---: | ---: |
+| SKT key | 84,036,508 | 1,572 | 382.36 / 381.72 | 327.97 / 329.27 |
+| LGT timer | 8,180,783 | 9,893 | 73.23 / 69.18 | 63.16 / 61.04 |
+| LGT event | 15,902,650 | 4,653 | 57.95 / 56.96 | 45.45 / 45.21 |
+| LGT event | 9,603,777 | 108,446 | 138.70 / 117.40 | 136.25 / 137.42 |
+
+The event with the most supervisor calls remained slow. The time for
+an entire callback can include native work and time spent descheduled.
+
+A separate socket trace matched all 192 edges per platform per build
+through receipt, session dispatch and guest delivery. The release that
+arrived during the long SKT press waited 323.11 and 349.22 ms in the
+control, then 288.48 and 279.52 ms after the change. LGT's maximum
+delivery time was 88.73 and 87.24 ms respectively. Its early queue
+turns fell from 3,892 to 88. Turns due to slice expiry are counted
+separately. The interpreter still waits for a running input callback
+to return before dispatching the next key.
+
+### Four accounts sharing the server
+
+Four independent TLS WebSockets on loopback ran an SKT Clet, an LGT
+Clet, a KTF package and an LGT Java application concurrently on an Apple
+M1. We used Go 1.27.4 release builds with the repository PGO profiles
+and no tracing. Each process started with empty saves for the four
+accounts and ran a second visit on the first visit's writes. Each
+12-second window sent 48 taps per account, each held for 45 ms. Each
+release was followed by a ping and a text cancellation.
+
+The scheduled control and updated builds ran in both orders. We also
+ran one pair of visits on the original main branch at `4097349` to
+measure the combined change. These updated runs precede the final
+LGT argument-read change measured below. CPU is the mean process usage as a
+percentage of one core. WebSocket bytes received by the clients include
+message headers and exclude TLS. The picture and byte columns are
+means per window, summed across all four accounts. Percentiles pool
+all replies in that row.
+
+| Go slots | Build | Windows | CPU % | Pictures | KiB | Ping p95 ms | Cancel p95 ms | Cancel max ms | Cancels over 32 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | Original | 2 | 78.11 | 869.50 | 972.1 | 0.55 | 36.87 | 415.79 | 31 / 384 |
+| Default | Scheduled | 4 | 77.19 | 868.25 | 969.6 | 0.53 | 1.05 | 3.04 | 0 / 768 |
+| Default | Updated | 4 | 72.48 | 870.25 | 962.1 | 0.55 | 1.09 | 3.64 | 0 / 768 |
+| One | Original | 2 | 68.61 | 855.00 | 974.4 | 56.22 | 67.88 | 540.05 | 129 / 384 |
+| One | Scheduled | 4 | 68.88 | 873.00 | 918.4 | 47.02 | 49.08 | 80.59 | 89 / 768 |
+| One | Updated | 4 | 65.28 | 870.00 | 919.9 | 39.80 | 42.45 | 93.24 | 112 / 768 |
+
+The updated server used less CPU in every paired window. Median guest
+speed in each account stayed at 1.00 with default scheduling and at
+least 0.98 with one slot on the two scheduled builds. Mean resident
+memory stayed within 1 MiB between those builds in each configuration.
+Their byte counts differed by less than 1% in opposite directions.
+Picture counts also varied. These runs cannot establish a bandwidth
+saving.
+
+With one slot, more cancellation replies exceeded 32 ms on the updated
+build than in the scheduled control, despite the lower p95. The maximum
+also increased. In 27 of the 29 affected tap rounds all four accounts
+were late together. For 105 of the 112 late replies the paired ping was
+within 5 ms. A ping is answered by the socket reader, so a guest event
+queue alone cannot account for those stalls. The measurements cover
+host replies and delivery to guest code. Display latency, physical power
+draw and temperature remain unmeasured.
+
+### Small LGT memory copies
+
+We counted supervisor calls by service on a separate run. Both visits
+to the 9,603,777-instruction event made 103,185 calls to `memcpy`. Of
+these, 70,018 copied two bytes, 16,326 copied four and 15,178 copied one.
+The 8,180,783-instruction timer made 7,724 two-byte copies on each visit.
+
+On this Go toolchain, the existing two-byte and 32-byte copies already
+allocated nothing on the heap. An explicit small array added work. The
+useful change was reading all three arguments under one thread lock
+while the guest is suspended. The normal memory calls still check access,
+handle overlapping copies, invalidate rewritten code and notify watches.
+These calls stay outside the interpreter's quantum lock.
+
+With one Go slot, three runs of `BenchmarkStdlibCopy` in
+`internal/platform/lgt` gave the following median times. The benchmark
+covers the standard library handler and excludes the guest call into it.
+
+| Bytes | Before, ns | After, ns | Heap allocations per call on both builds |
+| ---: | ---: | ---: | ---: |
+| 2 | 82.65 | 55.93 | 0 |
+| 32 | 82.18 | 56.17 | 0 |
+| 480 | 169.90 | 141.50 | 1 |
+
+We repeated the four-account run with this last change. The table
+compares the original branch and the final build, with two visits each.
+The response times pool 384 cancellation replies per row. The last two
+columns total both 12-second windows.
+
+| Go slots | Build | Mean CPU % | Cancel p95 ms | Cancel max ms | Over 32 ms | Pictures | WebSocket bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | Original | 78.11 | 36.87 | 415.79 | 31 | 1,739 | 1,990,875 |
+| Default | Final | 70.78 | 0.97 | 6.40 | 0 | 1,745 | 1,927,357 |
+| One | Original | 68.61 | 67.88 | 540.05 | 129 | 1,710 | 1,995,596 |
+| One | Final | 66.19 | 38.45 | 43.59 | 36 | 1,741 | 1,952,765 |
+
+This final pair measures the combined changes. The two visits cannot
+isolate the effect of the copy handler on the entire server. Single-slot
+response times varied across runs. Neither this traffic sample nor the
+earlier paired comparison establishes a repeatable network saving.
+
+The final two-account counter run reached the same instruction and
+supervisor counts in both visits. The SKT press took 331.12 and 327.14
+ms. The LGT timer took 59.16 and 57.12 ms. The larger LGT event took
+44.93 and 45.44 ms, while the event with 103,185 copies still took
+133.41 and 130.77 ms. The latter overlaps the scheduled control's
+range. Reducing argument access cost leaves the underlying guest calls
+in place.
+
+### Debug logging and validation
+
+On the four-account route a compiled Java application stalled during
+one debug visit. We repeated it alone with each debug build. The
+scheduled control and the final build each had one slow visit and one
+fast visit. Cancellation p95 on the slow visits reached 7.91 and 7.75
+seconds respectively. Both pairs produced over 1.2 million Java
+interface log lines each. In a private diagnostic run with the same
+debug build accepting only info and higher levels, the two visits had
+p95 below 9 ms. A separate release run was below 7 ms. Both of those
+runs ended at the information screen. The slow debug visits were still
+in an earlier scene. These checks overlapped other tests, and the
+different guest progress prevents assigning the full delay to logging.
+The debug profile keeps its detailed diagnostics.
+
+Uncached acceptance compared the scheduled control and the final build
+on 15 local packages by digest and stage. Both returned 52 passes and
+the same 10 skips. The CLI checked both launches for each package on
+each build with the implicit handset. It gave each package an empty
+save root, then verified that the second launch opened exactly the
+first launch's writes. All 60 visits completed without command errors.
+Fourteen packages had identical save bytes across builds. One file
+differed in three bytes of an eight-byte timestamp within 1 ms of its
+write.
+
+We inspected both final frames per package per build. Of 150 paired
+captures, 138 matched byte for byte. Four differences showed the same
+menu, dialogue or animated background. Eight showed different points
+in one SKT opening sequence. We alternated another four visits per
+build on that package with the same inputs. The control also reached
+different scenes across runs. All four final frames from the additional
+candidate runs exactly matched final frames seen on the control.
+
+The four-account release test reached a dialogue, two interactive
+scenes and an information screen on both visits. Short CLI routes also
+ended at notices, logos and menus. These checks establish behavior only
+along the sampled paths. Chromium and WebKit passed 108 checks across
+frame delivery, checkpoints, keypad and shared accounts. Both rounds
+of the rapid-fire load probe completed without protocol errors.

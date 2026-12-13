@@ -731,6 +731,10 @@ var ErrExited = errors.New("session: the game exited")
 // finished. Tick has always reported this; the input paths had not.
 func (s *Session) SendKey(ctx context.Context, action string, code int32) error {
 	return s.guarded("session key", func() error {
+		if _, queued := s.engine.(lgtEngine); queued && !s.inFlight {
+			// Enqueueing alone needs no suspended guest stack.
+			return s.sendKey(ctx, action, code)
+		}
 		if s.keySlots > 0 {
 			// Only LGT offers this window. Its SendKey appends to the
 			// platform queue without entering a guest callback.

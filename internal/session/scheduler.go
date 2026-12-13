@@ -35,6 +35,11 @@ func pullCall(host *InputContext, run func(context.Context)) (next func() (bound
 				return
 			}
 			expired := !time.Now().Before(deadline)
+			// A queue window can consume a key already deferred by Yield,
+			// even when Ready reports an empty receive channel.
+			if !expired && room > 0 && host.Pending != nil && !host.Pending() {
+				return
+			}
 			if !expired && room == 0 {
 				ready := host.Yield != nil
 				if host.Ready != nil {

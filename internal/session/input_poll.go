@@ -4,7 +4,8 @@ import "context"
 
 // InputContext belongs to one synchronous Tick, SendKey or SendPointer.
 // Yield may service only host state. QueueKeys may submit up to room keys
-// between native event handlers. Pending ends a batch between rounds.
+// between native event handlers. Pending includes already queued keys.
+// It ends a batch between rounds and skips empty key windows.
 type InputContext struct {
 	context.Context
 	// Ready cheaply checks for waiting input. A nil check requests a turn

@@ -234,3 +234,47 @@ func TestScheduledJ2MEKeyAndRepaint(t *testing.T) {
 		t.Fatalf("MIDlet saw %d: %v", events, err)
 	}
 }
+
+func TestScheduledKeySlotsWaitForPendingInputOrDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pending := false
+		host := &InputContext{Context: t.Context(), QueueKeys: func(int) {}, Pending: func() bool { return pending }}
+		next, stop := pullCall(host, func(ctx context.Context) {
+			_, input := takeInputPoll(ctx)
+			input.QueueKeys(2)
+			pending = true
+			input.QueueKeys(3)
+			pending = false
+			time.Sleep(foregroundSlice)
+			input.QueueKeys(4)
+		})
+		defer stop()
+		if got, ok := next(); !ok || got != (boundary{keySlots: 3}) {
+			t.Fatalf("pending input: %+v", got)
+		}
+		if got, ok := next(); !ok || got != (boundary{expired: true, keySlots: 4}) {
+			t.Fatalf("expired slice: %+v", got)
+		}
+		if _, more := next(); more {
+			t.Fatal("unexpected extra turn")
+		}
+	})
+}
+
+func BenchmarkEmptyKeySlots(b *testing.B) {
+	host := &InputContext{Context: b.Context(), QueueKeys: func(int) {}, Pending: func() bool { return false }}
+	s := &Session{}
+	run := func(ctx context.Context) error {
+		_, input := takeInputPoll(ctx)
+		for range 64 {
+			input.QueueKeys(2)
+		}
+		return nil
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := s.foreground(host, run); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

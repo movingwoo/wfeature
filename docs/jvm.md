@@ -136,7 +136,10 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
   nested bytecode calls. The hook runs before fetching the next opcode.
   Returning preserves the frame and step count. The hook belongs to one
   synchronous invocation. Threads started by that invocation have their
-  own executions. See [foreground scheduling](session.md#native-input-during-execution).
+  own executions. Each opcode checks the earlier of the next hook and
+  the step limit. At the limit the platform must grant another window
+  before a hook can run. Restoring a thread rechecks the saved step
+  count before the first opcode. See [foreground scheduling](session.md#native-input-during-execution).
 - `Thread` and `Runnable` are runtime-owned. Without `GuestThreadStarter` a
   started thread is a goroutine with an execution of its own, whose
   `MaxSteps` covers the thread's whole life; with it, the platform queues the

@@ -193,3 +193,26 @@ func TestIdleYieldRejectsExternallyBackedArrays(t *testing.T) {
 		t.Fatal("observed externally mutable storage")
 	}
 }
+
+func TestForegroundYieldRenewsAtTheStepLimit(t *testing.T) {
+	for _, limit := range []uint64{23, 4095, 4096, 4097, 8192} {
+		windows, turns := 0, 0
+		vm := New(mapClassSource{"YieldWorker": yieldWorkerClass}, Options{MaxSteps: limit, RenewSteps: func() error {
+			windows++
+			if windows == 3 {
+				return ErrStepLimit
+			}
+			return nil
+		}})
+		thread, err := vm.NewObject("YieldWorker", "()V")
+		if err != nil {
+			t.Fatal(err)
+		}
+		windows = 0
+		_, err = vm.InvokeVirtualWithYield(thread, "run", "()V", func() { turns++ })
+		vm.Close()
+		if !errors.Is(err, ErrStepLimit) || windows != 3 || turns != 3*int((limit+4095)/4096) {
+			t.Fatalf("limit=%d windows=%d turns=%d err=%v", limit, windows, turns, err)
+		}
+	}
+}

@@ -283,6 +283,7 @@ type VM struct {
 
 type execution struct {
 	steps        uint64
+	nextCheck    uint64 // earlier of the next host turn and the step limit
 	yield        func() // owned by one synchronous host invocation
 	frames       int
 	nativeDepth  int
@@ -499,7 +500,10 @@ func (vm *VM) InvokeVirtualWithYield(receiver *Object, name, descriptor string, 
 		return VoidValue(), fmt.Errorf("invoke %s.%s%s: %w", receiver.ClassName, name, descriptor, err)
 	}
 	state := vm.newExecution()
-	state.yield = yield
+	if yield != nil {
+		state.yield = yield
+		state.nextCheck = 0
+	}
 	result, err := vm.invokeInstance(state, receiver.ClassName, receiver, name, descriptor, arguments)
 	if err != nil {
 		return VoidValue(), err
@@ -843,9 +847,27 @@ func validateArguments(arguments []Value, parameters []Type) error {
 
 func (vm *VM) newExecution() *execution {
 	return &execution{
+		nextCheck:    vm.config.MaxSteps,
 		id:           vm.nextExecution.Add(1),
 		initializing: make(map[string]bool),
 	}
+}
+
+// Use one comparison per opcode even when a foreground callback is
+// installed. Nested frames share the same count. A restored thread has
+// nextCheck zero and rechecks its saved budget before the first opcode.
+func (vm *VM) checkSteps(state *execution) error {
+	if state.steps >= vm.config.MaxSteps {
+		if err := vm.renewSteps(state); err != nil {
+			return err
+		}
+	}
+	state.nextCheck = vm.config.MaxSteps
+	if state.yield != nil {
+		state.yield()
+		state.nextCheck = state.steps + min(uint64(4096), vm.config.MaxSteps-state.steps)
+	}
+	return nil
 }
 
 // renewSteps answers an exhausted step budget: without a platform hook the
