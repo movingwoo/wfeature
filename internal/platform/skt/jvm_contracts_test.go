@@ -16,6 +16,49 @@ var jvmContractsJAR []byte
 // contract holds.
 const jvmContractsChecks = int32(1)<<11 - 1
 
+func TestMIDletRepeatedInheritedFields(t *testing.T) {
+	archive, err := Open(jvmContractsJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game, err := Start(archive, testRuntimeOptions(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(game.VM.Close)
+	for range 2 {
+		if got := invokeFixtureInt(t, game, "JVMContractsMIDlet", "fieldLoop"); got != 47104 {
+			t.Fatalf("fieldLoop = %d, want 47104", got)
+		}
+	}
+}
+
+func BenchmarkMIDletFields(b *testing.B) {
+	archive, err := Open(jvmContractsJAR)
+	if err != nil {
+		b.Fatal(err)
+	}
+	framebuffer, err := backend.NewMemoryFramebuffer(4, 3)
+	if err != nil {
+		b.Fatal(err)
+	}
+	game, err := Start(archive, Options{Framebuffer: framebuffer})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(game.VM.Close)
+	b.ReportAllocs()
+	for b.Loop() {
+		v, err := game.VM.InvokeStatic("JVMContractsMIDlet", "fieldLoop", "()I")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if got, err := v.Int32(); err != nil || got != 47104 {
+			b.Fatalf("result=%d error=%v", got, err)
+		}
+	}
+}
+
 func TestMIDletCollectionHintsKeepDispatchResponsive(t *testing.T) {
 	archive, err := Open(jvmContractsJAR)
 	if err != nil {

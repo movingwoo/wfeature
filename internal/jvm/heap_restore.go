@@ -425,6 +425,7 @@ func (vm *VM) restoreHeapState(saved HeapState, codec HeapCodec, threadsAllowed 
 	vm.mu.Lock()
 	vm.aotMu.Lock()
 	vm.statics, vm.classMonitors, vm.declaringFields = statics, monitors, make(map[fieldKey]fieldResolution)
+	clear(vm.fieldOperands[:])
 	vm.instanceAnswers = make(map[instanceKey]bool)
 	vm.internedStrings, vm.internedStringBytes = interned, internedBytes
 	vm.classObjects = classObjects

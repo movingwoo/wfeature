@@ -214,6 +214,7 @@ func (vm *VM) DefineClassFile(data []byte) error {
 	}
 	vm.mu.Lock()
 	clear(vm.declaringFields)
+	clear(vm.fieldOperands[:])
 	clear(vm.instanceAnswers)
 	vm.mu.Unlock()
 	return nil
@@ -238,6 +239,7 @@ func (vm *VM) defineClass(definition ClassDefinition, builtin bool) error {
 	// or one a cast's walk could not load before, so what was worked out
 	// before it existed is thrown away.
 	clear(vm.declaringFields)
+	clear(vm.fieldOperands[:])
 	clear(vm.instanceAnswers)
 	if len(constants) > 0 {
 		if vm.definedConstants == nil {

@@ -69,3 +69,40 @@ func TestTableSwitchNeedsNoOffsetAllocation(t *testing.T) {
 		t.Fatalf("tableswitch allocated %.1f objects", allocs)
 	}
 }
+
+func TestInstanceFieldOperandsFollowTheirClassAndDefinition(t *testing.T) {
+	vm := New(nil, Options{})
+	t.Cleanup(vm.Close)
+	ref := classfile.Reference{Kind: classfile.FieldReference, Class: "fixture/Child", Name: "count", Descriptor: "I"}
+	owner, other := &classfile.Class{}, &classfile.Class{}
+	check := func(source *classfile.Class, index uint16, r classfile.Reference, want string, kind TypeKind) {
+		t.Helper()
+		got, err := vm.instanceField(source, index, r)
+		if err != nil || got.key != want || got.kind != kind {
+			t.Fatalf("index %d got %+v, %v", index, got, err)
+		}
+	}
+	check(owner, 7, ref, "fixture/Child.count:I", TypeInt)
+	check(owner, 7, ref, "fixture/Child.count:I", TypeInt)
+	if err := vm.DefineClass(ClassDefinition{Name: "fixture/Parent", SuperName: "java/lang/Object", Fields: []FieldDefinition{{Name: "count", Descriptor: "I"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.DefineClass(ClassDefinition{Name: "fixture/Child", SuperName: "fixture/Parent"}); err != nil {
+		t.Fatal(err)
+	}
+	check(owner, 7, ref, "fixture/Parent.count:I", TypeInt)
+	second := ref
+	second.Name, second.Descriptor = "time", "J"
+	check(other, 7, second, "fixture/Child.time:J", TypeLong)
+	check(owner, 7, ref, "fixture/Parent.count:I", TypeInt)
+	check(owner, 7+uint16(len(vm.fieldOperands)), second, "fixture/Child.time:J", TypeLong)
+	check(owner, 7, ref, "fixture/Parent.count:I", TypeInt)
+	bad := ref
+	bad.Descriptor = "V"
+	if _, err := vm.instanceField(owner, 8, bad); err == nil {
+		t.Fatal("invalid field type accepted")
+	}
+	if err := vm.SetField(&Object{}, "fixture/Child", "count", "I", LongValue(1)); err == nil {
+		t.Fatal("field type check skipped")
+	}
+}

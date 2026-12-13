@@ -455,7 +455,7 @@ func (vm *VM) step(state *execution, frame *frame, opcodePC int, opcode byte) (s
 			if err != nil {
 				return stepResult{}, err
 			}
-			value, err := vm.instanceValue(object, reference)
+			value, err := vm.instanceValue(object, frame.class, index, reference)
 			if err != nil {
 				return stepResult{}, err
 			}
@@ -469,7 +469,7 @@ func (vm *VM) step(state *execution, frame *frame, opcodePC int, opcode byte) (s
 		if err != nil {
 			return stepResult{}, err
 		}
-		if err := vm.setInstanceValue(object, reference, value); err != nil {
+		if err := vm.setInstanceValue(object, frame.class, index, reference, value); err != nil {
 			return stepResult{}, err
 		}
 		// Reported after the store and only when it happened: an observer is
