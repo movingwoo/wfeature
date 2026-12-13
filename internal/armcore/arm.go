@@ -50,6 +50,7 @@ const (
 	armSaturatingArithmetic
 	armSignedHalfwordMultiply
 	armDepthSpan // a verified sequence starting with an unconditional single transfer
+	armQuotient  // three verified shift-and-subtract steps
 )
 
 // classifyARM answers the form of an encoding. The order of the tests is the

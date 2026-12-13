@@ -1,0 +1,199 @@
+package armcore
+
+import (
+	"encoding/binary"
+	"math/rand/v2"
+	"testing"
+)
+
+// Assemble the two register-only parts of shift-and-subtract division.
+// The reference interpreter runs the same bytes with stand-ins disabled.
+func quotientFixture(thumb bool) []byte {
+	var code []byte
+	if thumb {
+		emit := func(h uint16) { code = binary.LittleEndian.AppendUint16(code, h) }
+		emit(0x4288) // cmp r0, r1
+		emit(0xd301) // blo next
+		emit(0x1a40) // subs r0, r0, r1
+		emit(0x431a) // orrs r2, r3
+		for shift := uint16(1); shift <= 3; shift++ {
+			emit(0x080c | shift<<6) // lsrs r4, r1, #shift
+			emit(0x42a0)            // cmp r0, r4
+			emit(0xd302)            // blo next
+			emit(0x1b00)            // subs r0, r0, r4
+			emit(0x081c | shift<<6) // lsrs r4, r3, #shift
+			emit(0x4322)            // orrs r2, r4
+		}
+		emit(0x2800) // cmp r0, #0
+	} else {
+		emit := func(word uint32) { code = binary.LittleEndian.AppendUint32(code, word) }
+		for shift := 2; shift >= 0; shift-- {
+			argument := uint32(1 | shift<<7)
+			if shift > 0 {
+				argument |= 1 << 5 // LSR
+			}
+			emit(0xe0000000 | 3<<21 | 1<<20 | 12<<12 | argument)        // rsbs ip, r0, r1, lsr #shift
+			emit(0x20000000 | 2<<21 | 1<<16 | 1<<12 | uint32(shift)<<7) // subcs r1, r1, r0, lsl #shift
+			adc := uint32(0xe0000000 | 5<<21 | 2<<16 | 2<<12 | 2)
+			if shift == 0 {
+				adc |= 1 << 20
+			}
+			emit(adc)
+		}
+	}
+	return code
+}
+
+func quotientMemory(t testing.TB, pc uint32, code []byte, refuse bool) *Memory {
+	t.Helper()
+	m := NewMemory()
+	m.standInsRefused = refuse
+	if err := m.Map(pc&^memoryPageMask, 2*memoryPageSize, PermissionReadWriteExecute); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Load(pc, code); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestQuotientStepsMatchInterpreter(t *testing.T) {
+	const pc = 0x12040
+	rng := rand.New(rand.NewPCG(23, 77))
+	for _, thumb := range []bool{true, false} {
+		code := quotientFixture(thumb)
+		m := quotientMemory(t, pc, code, false)
+		ref := quotientMemory(t, pc, code, true)
+		end := uint32(pc + len(code))
+		stride := uint32(4)
+		if thumb {
+			stride = 2
+		}
+		check := func(input Context, stop, budget uint32) {
+			t.Helper()
+			got, want := input, input
+			result, err := (Engine{}).Run(&got, m, stop, budget)
+			control, other := (Engine{}).Run(&want, ref, stop, budget)
+			if err != nil || other != nil || result != control || got != want || m.armSteps != ref.armSteps {
+				t.Fatalf("Thumb=%t stop=%x budget=%d input=%+v\ngot %+v %+v %v\nwant %+v %+v %v", thumb, stop, budget, input, result, got, err, control, want, other)
+			}
+		}
+		edges := [...]uint32{0, 1, 2, 7, 0x7fffffff, 0x80000000, 0xffffffff}
+		for i := 0; i < 3000; i++ {
+			in := NewContext()
+			for j := range in.Registers {
+				in.Registers[j] = rng.Uint32()
+			}
+			in.Registers[RegisterPC] = pc
+			in.CPSR |= rng.Uint32() & 0xf8000000
+			if thumb {
+				in.CPSR |= flagThumb
+			}
+			if i < len(edges)*len(edges) {
+				in.Registers[0], in.Registers[1] = edges[i/len(edges)], edges[i%len(edges)]
+				for n := uint32(1); n <= (end-pc)/stride; n++ {
+					check(in, end, n)
+					// A taken branch may skip a stop inside the sequence.
+					check(in, pc+n*stride, 40)
+				}
+			}
+			check(in, end, 40)
+		}
+	}
+}
+
+func TestQuotientRequiresWholeCachedSequence(t *testing.T) {
+	for _, thumb := range []bool{true, false} {
+		code := quotientFixture(thumb)
+		match := matchesARMQuotient
+		if thumb {
+			match = matchesThumbQuotient
+		}
+		if !match(code) || match(code[:len(code)-1]) {
+			t.Fatalf("Thumb=%t incomplete sequence check", thumb)
+		}
+		for i := range code {
+			for bit := byte(1); bit != 0; bit <<= 1 {
+				code[i] ^= bit
+				if match(code) {
+					t.Fatalf("Thumb=%t accepted bit %#x changed in byte %d", thumb, bit, i)
+				}
+				code[i] ^= bit
+			}
+		}
+
+		promoted := func(m *Memory, pc uint32) bool {
+			m.beginQuantum()
+			defer m.endQuantum()
+			if thumb {
+				d, err := m.decodeThumb(pc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return d.form == thumbQuotient
+			}
+			form, _, err := m.decodeARM(pc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return form == armQuotient
+		}
+		const pc = 0x12040
+		const split = 0x12000 + uint32(memoryPageSize) - 4
+		m := quotientMemory(t, pc, code, false)
+		if !promoted(m, pc) || promoted(quotientMemory(t, pc, code, true), pc) || promoted(quotientMemory(t, split, code, false), split) {
+			t.Fatalf("Thumb=%t unexpected promotion", thumb)
+		}
+		last := len(code) - 1
+		if err := m.Write(pc+uint32(last), []byte{code[last] ^ 1}); err != nil {
+			t.Fatal(err)
+		}
+		if promoted(m, pc) {
+			t.Fatalf("Thumb=%t kept promotion after rewrite", thumb)
+		}
+	}
+}
+
+func BenchmarkQuotientSteps(b *testing.B) {
+	const pc = 0x12040
+	for _, kind := range []string{"ARM", "Thumb"} {
+		for _, mode := range []string{"interpreted", "cached"} {
+			b.Run(kind+"/"+mode, func(b *testing.B) {
+				code := quotientFixture(kind == "Thumb")
+				m := quotientMemory(b, pc, code, mode == "interpreted")
+				c := NewContext()
+				if kind == "Thumb" {
+					c.CPSR |= flagThumb
+				}
+				for b.Loop() {
+					c.Registers[0], c.Registers[1], c.Registers[RegisterPC] = 17, 31, pc
+					if _, err := (Engine{}).Run(&c, m, pc+uint32(len(code)), 40); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestQuotientWatchRetainsEveryPC(t *testing.T) {
+	const pc = 0x12040
+	for _, thumb := range []bool{false, true} {
+		code := quotientFixture(thumb)
+		m := quotientMemory(t, pc, code, false)
+		m.watchCount = 1
+		c := NewContext()
+		c.Registers[RegisterPC] = pc
+		stride := 4
+		if thumb {
+			stride = 2
+			c.CPSR |= flagThumb
+		}
+		// Equal, zero operands take every subtraction in Thumb state.
+		count := uint32(len(code) / stride)
+		got, err := (Engine{}).Run(&c, m, 0xffffffff, count)
+		if err != nil || got.Steps != count || m.executingPC != uint32(pc+len(code)-stride) {
+			t.Fatalf("Thumb=%t stopped at %#x after %+v, err=%v", thumb, m.executingPC, got, err)
+		}
+	}
+}

@@ -38,6 +38,7 @@ const (
 	thumbLongBranchSuffix
 	thumbLongBranchExchangeSuffix
 	thumbHint
+	thumbQuotient // four verified shift-and-subtract steps
 )
 
 func classifyThumb(value uint32) thumbForm {

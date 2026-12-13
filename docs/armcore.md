@@ -143,7 +143,16 @@ partial mapping or a page alias that could change the code or stack inputs
 takes the ordinary interpreter path. A later invalid texture read resumes at
 the next uncommitted pixel so the fault names its guest instruction.
 
-The Thumb recognizers run at a backward branch. A loop that returns from
+The decoder also recognizes two register-only sequences in integer division.
+The ARM sequence appends three quotient bits in nine instructions. The
+Thumb sequence tests four bits in 12 to 23 instructions, depending on the
+branches taken. Each sequence has to match in full on one executable page.
+The engine preserves scratch registers, flags and the exact instruction
+charge, even for a zero divisor. A watch, a stop inside the sequence or a
+quantum too short for its longest path keeps ordinary instruction dispatch.
+Any write to the code page invalidates the cached match.
+
+The Thumb loop recognizers run at a backward branch. A loop that returns from
 inside the body remains outside those shapes. An investigation on 2026-10-19
 found one LGT Clet spending 88% of its guest
 instructions in two such ARM loops of its own library, a byte fill that counts

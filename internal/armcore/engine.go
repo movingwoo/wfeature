@@ -187,7 +187,16 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 			case thumbPush:
 				err = executeThumbPush(context, memory, value)
 			default:
-				supervisorCall, err = executeThumbForm(decoded.form, context, memory, pc, value)
+				// Keep promoted sequences off the common dispatch path.
+				if decoded.form == thumbQuotient {
+					if count-steps >= thumbQuotientHalfwords && end-pc >= thumbQuotientHalfwords*2 && memory.watchCount == 0 && !memory.standInsRefused {
+						steps += runThumbQuotient(context, pc) - 1
+						continue
+					}
+					err = executeThumbALU(context, value)
+				} else {
+					supervisorCall, err = executeThumbForm(decoded.form, context, memory, pc, value)
+				}
 			}
 			if err != nil {
 				return RunResult{Steps: steps}, &InstructionError{PC: pc, Instruction: uint32(decoded.instruction), Thumb: true, Cause: err}
@@ -214,25 +223,33 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 		var err error
 		switch form {
 		case armDataProcessing:
-			if conditionPassed(context.CPSR, instruction>>28) {
+			if armConditionPassed(context.CPSR, instruction) {
 				err = executeARMDataProcessing(context, pc, instruction)
 			}
 		case armSingleTransfer:
-			if conditionPassed(context.CPSR, instruction>>28) {
+			if armConditionPassed(context.CPSR, instruction) {
 				err = executeARMSingleTransfer(context, memory, pc, instruction)
 			}
 		case armBranch:
-			if conditionPassed(context.CPSR, instruction>>28) {
+			if armConditionPassed(context.CPSR, instruction) {
 				executeARMBranch(context, pc, instruction)
 			}
 		case armBranchExchange:
-			if conditionPassed(context.CPSR, instruction>>28) {
+			if armConditionPassed(context.CPSR, instruction) {
 				executeARMBranchExchange(context, pc, instruction)
 			}
 		default:
-			// Keep the common ARM forms on their existing dispatch path. Only
-			// the decoder can promote this particular unconditional load.
-			if form == armDepthSpan {
+			if form == armQuotient {
+				if count-steps >= armQuotientWords && end-pc >= armQuotientWords*4 && memory.watchCount == 0 && !memory.standInsRefused {
+					runARMQuotient(context, pc)
+					memory.armSteps += armQuotientWords - 1
+					steps += armQuotientWords - 1
+					continue
+				}
+				err = executeARMDataProcessing(context, pc, instruction)
+			} else if form == armDepthSpan {
+				// Keep the common ARM forms on their existing dispatch path. Only
+				// the decoder can promote this particular unconditional load.
 				if retired := memory.runDepthSpan(context, pc, end, count-steps); retired != 0 {
 					memory.armSteps += uint64(retired - 1)
 					steps += retired - 1
@@ -255,4 +272,12 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 	}
 
 	return RunResult{Reason: StopCountExhausted, Steps: steps}, nil
+}
+
+// Most ARM data, transfer and branch instructions use AL. Only the
+// conditional forms need the full flag test. The decoder handles the
+// separate instruction space at 0xf before it reaches these cases.
+func armConditionPassed(cpsr, instruction uint32) bool {
+	condition := instruction >> 28
+	return condition == 0xe || conditionPassed(cpsr, condition)
 }
