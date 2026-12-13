@@ -182,6 +182,11 @@ func (v *WideVM) write(addr int, value int32) {
 func (v *WideVM) EndEvent() { v.ended = true }
 
 func (v *WideVM) Run(ctx context.Context, entry int) error {
+	return v.RunWithYield(ctx, entry, nil)
+}
+
+// RunWithYield uses the same instruction boundaries as the narrow VM.
+func (v *WideVM) RunWithYield(ctx context.Context, entry int, yield func()) error {
 	if entry == 0 || v.Exited {
 		return nil
 	}
@@ -201,7 +206,10 @@ func (v *WideVM) Run(ctx context.Context, entry int) error {
 	v.savedDepth = 0
 	v.returns = v.returns[:0]
 	v.jump(entry)
-	for v.err == nil && !v.ended && !v.Exited {
+	for steps := 0; v.err == nil && !v.ended && !v.Exited; steps++ {
+		if steps&255 == 0 && yield != nil {
+			yield()
+		}
 		pc := v.PC
 		if err := v.Charge(1); err != nil {
 			return fmt.Errorf("SGS v4 at %#x: %w", pc, err)

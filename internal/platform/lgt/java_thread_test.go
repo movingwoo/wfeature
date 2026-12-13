@@ -161,6 +161,26 @@ func TestAFinishedGuestThreadIsNotGrantedAnotherSlice(t *testing.T) {
 	}
 }
 
+func TestJavaWorkerGrantReturnsControlToForeground(t *testing.T) {
+	client := fixtureClient(t)
+	worker := &javaWorker{
+		armThread: armcore.NewThread(armcore.NewContext()),
+		grant:     make(chan context.Context),
+		events:    make(chan javaWorkerEvent, 1),
+	}
+	go func() {
+		<-worker.grant
+		worker.events <- javaWorkerEvent{done: true}
+	}()
+	var turns int
+	client.thread.SetYieldHook(func() { turns++ })
+	defer client.thread.SetYieldHook(nil)
+	event, err := client.grantJavaSlice(t.Context(), worker)
+	if err != nil || !event.done || !worker.done || turns != 1 {
+		t.Fatalf("worker grant: %+v turns=%d err=%v", event, turns, err)
+	}
+}
+
 // `Thread.isAlive` is baked slot 13, and it answers the worker's real state: a
 // thread nothing started is not alive, a started one is, and one whose worker
 // has finished is not. A title's paint asks this every frame while a loader

@@ -60,9 +60,9 @@ const (
 	tickBudget = 32 * time.Millisecond
 
 	// commandBuffer is how many messages from the page may queue while the
-	// emulator is inside a tick. Input is the only thing that arrives in
-	// bursts, and a burst deeper than this is a stuck key rather than a
-	// player.
+	// emulator is inside a tick. A burst can fill every slot while a
+	// handler is busy. The reader waits for space so the release after
+	// that burst still reaches the game.
 	commandBuffer = 64
 
 	// statsInterval is how often the page is told what the session costs.
@@ -140,7 +140,7 @@ func (s *Server) serveSession(writer http.ResponseWriter, request *http.Request,
 		server:       s,
 		login:        login,
 		connection:   connection,
-		commands:     make(chan clientMessage, commandBuffer),
+		commandQueue: newCommandQueue(commandBuffer),
 		handoffs:     make(chan sessionHandoff),
 		done:         make(chan struct{}),
 		stop:         make(chan struct{}),
@@ -197,8 +197,8 @@ type sessionRunner struct {
 	textInput     *backend.TextInput
 	textInputGame *session.Session
 	textInputID   uint64
-	commands      chan clientMessage
-	frames        chan pendingFrame
+	commandQueue
+	frames chan pendingFrame
 	// protocol is what the page asked for when it connected; an older page
 	// keeps receiving complete PNGs and JSON sound. See frame_patch.go.
 	protocol int
@@ -380,18 +380,17 @@ func (r *sessionRunner) readCommands(cancel context.CancelFunc) {
 			r.send(serverMessage{Kind: serverError, Message: err.Error()})
 			continue
 		}
-		// Liveness answers do not wait behind a long guest call.
+		// Liveness answers bypass guest dispatch once decoded. A full
+		// queue can still back up the socket before we read the ping.
 		if message.Kind == clientPing {
 			r.send(serverMessage{Kind: serverResult, ID: message.ID})
 			continue
 		}
-		select {
-		case r.commands <- message:
-		default:
-			// The queue is full, which means the emulator is not keeping up
-			// with input rather than that this message is special. Dropping
-			// the newest keeps the ones already accepted in order.
-			r.server.logger.Debug("session command dropped", "kind", message.Kind)
+		// Dropping the newest message here could strand a key or touch
+		// after its press has been accepted. Keep the reader on this
+		// command until there is room, preserving checkpoint order too.
+		if !r.enqueueCommand(r.connectionCtx, message) {
+			return
 		}
 	}
 }
@@ -503,6 +502,10 @@ func (r *sessionRunner) loop(ctx context.Context) {
 			return
 		}
 		if r.game == nil {
+			if len(r.deferred) != 0 {
+				r.dispatchDeferred(ctx)
+				continue
+			}
 			// Nothing is running: wait for a command rather than spin.
 			select {
 			case <-ctx.Done():
@@ -514,13 +517,13 @@ func (r *sessionRunner) loop(ctx context.Context) {
 				if !ok {
 					return
 				}
-				r.handle(ctx, message)
+				r.dispatch(ctx, message)
 			}
 			continue
 		}
 
 		entered := time.Now()
-		progress, err := r.game.Tick(r.gameCtx, tickBudget)
+		progress, err := r.game.Tick(r.inputContext(ctx), tickBudget)
 		r.ticks++
 		r.tickTotal += time.Since(entered)
 
@@ -597,7 +600,9 @@ func endedByExit(reason string) string {
 // drainCommands handles everything queued, then waits out the guest's idle
 // time if it asked for any.
 func (r *sessionRunner) drainCommands(ctx context.Context, wait time.Duration) {
-	for {
+	// Limit each batch even when the reader refills every slot. Check
+	// ownership before starting another potentially long guest call.
+	for range commandBuffer {
 		select {
 		case <-ctx.Done():
 			return
@@ -605,40 +610,47 @@ func (r *sessionRunner) drainCommands(ctx context.Context, wait time.Duration) {
 			return
 		case handoff := <-r.handoffs:
 			r.handoff(handoff)
-		case message, ok := <-r.commands:
-			if !ok {
-				return
-			}
-			r.handle(ctx, message)
-			// The command can present a frame or change the next deadline.
-			// Finish the queued batch, then tick with the new guest state.
-			wait = 0
-			continue
+			return
 		default:
 		}
-		break
-	}
-	if wait <= 0 {
-		return
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-r.stop:
-	case <-timer.C:
-	case handoff := <-r.handoffs:
-		r.handoff(handoff)
-	case message, ok := <-r.commands:
-		if ok {
-			r.handle(ctx, message)
+
+		switch {
+		case len(r.deferred) > 0:
+			r.dispatchDeferred(ctx)
+		case len(r.commands) > 0:
+			// Only the owner receives, so this cannot block.
+			r.dispatch(ctx, <-r.commands)
+		case wait <= 0:
+			return
+		default:
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-r.stop:
+				return
+			case <-timer.C:
+				return
+			case handoff := <-r.handoffs:
+				r.handoff(handoff)
+				return
+			case message, ok := <-r.commands:
+				if !ok {
+					return
+				}
+				r.dispatch(ctx, message)
+			}
 		}
+		// The command can present a frame or change the next deadline.
+		// Finish the queued batch, then tick with the new guest state.
+		wait = 0
 	}
 }
 
-func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
+func (r *sessionRunner) authorized(ctx context.Context) bool {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	if r.login.Token != "" {
 		// Other servers can revoke the cookie, and local setup can rebind
@@ -646,9 +658,16 @@ func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
 		login, err := r.server.accounts.Lookup(ctx, r.login.Token)
 		if err != nil {
 			_ = r.connection.Close()
-			return
+			return false
 		}
 		r.login = login
+	}
+	return true
+}
+
+func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
+	if !r.authorized(ctx) {
+		return
 	}
 	if timelineCommand(message.Kind) && message.Epoch != r.outputEpoch.Load() {
 		if message.ID != 0 {
@@ -666,10 +685,7 @@ func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
 	case clientQuickLoad:
 		r.quickLoad(ctx, message)
 	case clientAudioResume:
-		if r.soundTiming && r.game != nil {
-			r.audioNeedsReset = true
-			r.audioDefinitions.dropped()
-		}
+		r.requestAudioReset()
 	case clientPark:
 		if r.game != nil {
 			r.park()
@@ -684,7 +700,7 @@ func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
 				return
 			}
 		}
-		switch err := r.game.SendKey(r.gameCtx, message.Action, message.Code); {
+		switch err := r.game.SendKey(r.inputContext(ctx), message.Action, message.Code); {
 		case err == nil:
 			if message.Action == session.KeyPress {
 				if r.heldKeys == nil {
@@ -706,7 +722,7 @@ func (r *sessionRunner) handle(ctx context.Context, message clientMessage) {
 		if r.game == nil {
 			return
 		}
-		switch err := r.game.SendPointer(r.gameCtx, message.Action, message.X, message.Y); {
+		switch err := r.game.SendPointer(r.inputContext(ctx), message.Action, message.X, message.Y); {
 		case err == nil:
 			if message.Action == "release" {
 				r.heldPointer = nil
@@ -1817,14 +1833,19 @@ func (r *sessionRunner) sendDroppable(message serverMessage) {
 }
 
 func (r *sessionRunner) queue(message serverMessage, droppable bool) bool {
+	outgoing, ok := r.encodeText(message)
+	return ok && r.enqueue(outgoing, droppable)
+}
+
+func (r *sessionRunner) encodeText(message serverMessage) (outboundMessage, bool) {
 	message.Epoch = r.outputEpoch.Load()
 	encoded, err := encodeMessage(message)
 	if err != nil {
 		r.server.logger.Warn("session message could not be encoded", "error", err)
-		return false
+		return outboundMessage{}, false
 	}
-	return r.enqueue(outboundMessage{text: string(encoded), audio: message.Kind == serverAudio,
-		epoch: message.Epoch, timeline: message.Kind == serverAudio || message.Kind == serverVibrate || message.Kind == serverStats}, droppable)
+	return outboundMessage{text: string(encoded), audio: message.Kind == serverAudio,
+		epoch: message.Epoch, timeline: message.Kind == serverAudio || message.Kind == serverVibrate || message.Kind == serverStats}, true
 }
 
 // enqueue hands a finished message to the writer and reports whether it went.

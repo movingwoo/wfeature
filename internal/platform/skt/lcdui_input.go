@@ -386,9 +386,9 @@ func (runtime *Runtime) fireCommand(displayable *jvm.Object, command *jvm.Object
 	if runtime.logger != nil {
 		runtime.logger.Debug("MIDP command", "label", commandLabelText(command), "class", displayable.ClassName)
 	}
-	if _, err := runtime.VM.InvokeVirtual(listener, "commandAction",
+	if _, err := runtime.VM.InvokeVirtualWithYield(listener, "commandAction",
 		"(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
-		jvm.ReferenceValue(command), jvm.ReferenceValue(displayable)); err != nil {
+		runtime.dispatchYield, jvm.ReferenceValue(command), jvm.ReferenceValue(displayable)); err != nil {
 		if absorbed := runtime.absorbUncaughtCallback("commandAction "+listener.ClassName, err); absorbed != nil {
 			return fmt.Errorf("deliver commandAction: %w", absorbed)
 		}

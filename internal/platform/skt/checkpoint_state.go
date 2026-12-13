@@ -727,7 +727,7 @@ func (runtime *Runtime) checkpointEvent(name string) func() error {
 			runtime.displayMu.Lock()
 			runtime.paintPosted = false
 			runtime.displayMu.Unlock()
-			return runtime.paintPendingCanvas()
+			return runtime.paintPendingCanvasWithYield(runtime.dispatchYield)
 		}
 	case "Screen.paint":
 		return runtime.paintPendingScreen

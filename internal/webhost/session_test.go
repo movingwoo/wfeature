@@ -859,9 +859,9 @@ func TestQueuedKeysInvalidateIdleWait(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer game.Close()
-		r := &sessionRunner{game: game, gameCtx: t.Context(), commands: make(chan clientMessage, 2)}
+		r := &sessionRunner{game: game, gameCtx: t.Context(), commandQueue: newCommandQueue(2)}
 		for _, key := range []int32{'1', '2'} {
-			r.commands <- clientMessage{Kind: clientKey, Action: session.KeyPress, Code: key}
+			r.enqueueCommand(t.Context(), clientMessage{Kind: clientKey, Action: session.KeyPress, Code: key})
 		}
 		progress, err := game.Tick(t.Context(), tickBudget)
 		if err != nil || progress.Wait <= 0 {

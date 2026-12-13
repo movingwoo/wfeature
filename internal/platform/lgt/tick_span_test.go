@@ -118,6 +118,40 @@ func TestTickForWaitsTheSpanTheTickStoodFor(t *testing.T) {
 	}
 }
 
+func TestNativeKeyCanWakeAnIdleSessionWithoutAdvancingItsTimer(t *testing.T) {
+	for _, due := range []bool{false, true} {
+		ctx := t.Context()
+		session, err := StartSession(ctx, fixtureArchive(t), SessionOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close(ctx)
+		c := session.client
+		structure, err := c.allocate(8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callSlot(t, c, slotDefTimer, structure, c.clet.HandleEvent)
+		callSlot(t, c, slotSetTimer, structure, 20, 0, 0)
+		if due {
+			c.timers[structure].dueAt = 0
+		}
+		session.nextDue = time.Now().Add(time.Second)
+		wall, elapsed := session.nextDue, c.clock.elapsed
+		session.SendKey(true, '5')
+		wait, err := session.TickForInput(ctx, nil, func(int) {})
+		if err != nil || len(c.events) != 0 {
+			t.Fatalf("due=%v, pending=%d, err=%v", due, len(c.events), err)
+		}
+		if c.timers[structure].armed == due {
+			t.Fatalf("due=%v, timer armed=%v after input", due, c.timers[structure].armed)
+		}
+		if !due && (session.nextDue != wall || c.clock.elapsed != elapsed || wait <= 0) {
+			t.Fatal("a key stole time from the next frame")
+		}
+	}
+}
+
 // A tick reports the guest time it **actually** stood for, not the span it set
 // out to stand for. `TickFor` charges the wall clock with that number, so a
 // tick whose work overran its span has to say so; reporting the span instead

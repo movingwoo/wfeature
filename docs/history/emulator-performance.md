@@ -6,6 +6,8 @@ explain which approaches failed. The [follow-up](#performance-changes-2026-12-13
 covers the changes, their costs and the controls used to check them.
 The [input and interpreter follow-up](#input-and-interpreter-follow-up)
 compares two revisions of the performance branch on Apple silicon and Linux x86-64.
+The [native input measurements](#native-input-scheduling) cover the
+subsequent change to scheduling on the merged tree.
 
 The first two sections and their full archive survey used a local integration
 tree based on `c49a82d`, including other pending compatibility, save
@@ -563,3 +565,322 @@ on both phones remain unmeasured.
 The earlier corpus failures and three KTF timeouts are covered separately
 in the [compatibility change](https://github.com/movingwoo/wfeature/pull/308).
 These targeted trials do not repeat the full corpus survey.
+
+## Native input scheduling
+
+The [host](../session.md#native-input-during-execution) now checks for
+work at [foreground ARM boundaries](../armcore.md#execution-and-threads)
+and finishes a batch of SKT rounds when input is waiting. It keeps the
+live guest call on its original stack. Re-entering a synchronous key
+handler could expose a partially updated game to the next key. A shorter
+host budget alone cannot interrupt that handler.
+
+A first experiment admitted LGT keys after timers, before dispatch. On
+two visits, 42 of 192 key transitions still waited over 32 ms to reach
+the game, compared with 40 on the control. A separate trace located
+two more waits. A key waking an idle session could start a full tick and
+wait behind a roughly 37 ms timer. A release during a long event could
+wait for that event and the following tick's timer. The final version
+also services native keys during idle time without advancing the frame
+deadline and admits one more bounded batch after event delivery.
+Already due timers retain priority. A running timer still has to finish.
+
+### Measuring guest dispatch
+
+We compared the working tree at `40973494` with and without the scheduling
+change. Both builds included the same pending local changes. Two accounts
+ran an SKT Clet and an LGT Clet together over TLS WebSockets on loopback
+on an Apple M1 with Go 1.27.4 and release PGO. Each run used fresh saves
+per account, the implicit handset and a return visit on the first visit's
+files. After the first frame and 1.6 seconds of settling, each player made
+48 taps, 250 ms apart, holding for 45 ms. The last eight taps used the
+four directions twice. The other taps used confirm.
+
+Temporary build overlays recorded each decoded input and the call site
+immediately before the native event invocation. Both builds ran twice in
+alternation, with control probes immediately following each release. All
+384 transitions per platform per build reached the expected handler in
+order with matching key codes and actions. The table pools four visits
+per build. Percentiles use nearest rank. Times are milliseconds from
+server receipt to guest dispatch, excluding display and browser delay.
+
+| Platform and build | Median | p95 | Maximum | Over 32 ms |
+| --- | ---: | ---: | ---: | ---: |
+| LGT control | 4.39 | 38.07 | 131.34 | 82 |
+| LGT updated | 0.81 | 35.47 | 86.70 | 39 |
+| SKT control | 0.22 | 5.87 | 348.03 | 12 |
+| SKT updated | 0.21 | 4.94 | 353.46 | 12 |
+
+On SKT the fourth press occupied the handler for 391–392 ms on the
+control and 389–398 ms after the change. Its release still waited
+344–353 ms on the updated build. These results give no evidence that
+scheduling shortens the long SKT callback. Reducing that wait requires
+less work inside the handler or a verified point where the program can
+accept another key safely.
+
+### Measuring host controls
+
+A separate pair of release builds had no observation hooks. We kept the
+same tap schedule and sent a ping and a text cancellation 0, 30, 90 or
+150 ms after release. Each timing had a first and return visit per build.
+We ran the offsets in ascending order for the control and descending order
+for the update. Each cell gives first / return p95 in milliseconds over
+48 cancellations. Ping takes the reader path in both builds.
+
+| Offset | SKT control | SKT updated | LGT control | LGT updated |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 ms | 18.31 / 20.97 | 0.77 / 0.69 | 36.49 / 37.04 | 0.67 / 0.61 |
+| 30 ms | 47.55 / 47.45 | 0.92 / 1.73 | 33.63 / 34.64 | 0.91 / 1.75 |
+| 90 ms | 8.55 / 8.36 | 1.15 / 1.18 | 32.89 / 36.75 | 1.03 / 1.23 |
+| 150 ms | 4.75 / 5.02 | 1.24 / 1.34 | 32.89 / 33.12 | 1.03 / 1.25 |
+
+Pooling 384 replies per platform and build, p95 fell from 8.43 to
+1.14 ms on SKT and from 36.26 to 1.04 ms on LGT. The longest SKT
+cancellation took 357.51 ms before and 2.68 ms after the change.
+A cancellation can now pass a pending release. Its reply establishes
+only that the host handled the edit request. A save, load or park still
+waits for a complete guest call. A slow account lookup, platform call
+or blocked connection can still delay a reply.
+
+Across the eight 12-second windows per build, mean server CPU was
+69.86% and 68.92% of one core. The clients received 5,702,103 and
+5,525,258 WebSocket bytes, including frame headers and excluding TLS.
+They received 5,494 and 5,489 pictures. Frame timing and content varied.
+This sample cannot establish a CPU or bandwidth saving. On both visits
+the final frames showed the same SKT dialog and LGT dungeon scene across
+both versions. Physical touch, display timing and power remain unmeasured.
+
+### Acceptance for the scheduling change
+
+Both trees produced 40 passes and two skips in a cache-disabled check of
+11 local packages. The same SKT Clet had no JAR manifest for the sound
+probe and its animated opening did not settle for the interactive probe.
+Three isolated repeats per build also skipped at 150 ticks. A temporary
+test overlay extended only the observation limit to 600 ticks. Both
+repeats per build still skipped, with eight distinct frames in the last
+32 ticks. We kept the original results.
+
+In a separate four-account check of the updated release server we ran each
+native package twice concurrently, giving one account the tap sequence and
+one no key input. All four received the same control probes. On both first
+and return visits the idle SKT account stayed on the title screen while the
+active one reached an in-game dialog. The idle LGT account stayed at a
+notice while the active one reached the dungeon.
+
+The CLI ran all eleven packages twice per build with separate empty saves
+and return visits on the first launch's files. All 44 visits completed.
+We inspected both final frames per package and build. Of 110 paired
+captures, 102 matched byte for byte. Eight differed during logo animation,
+text or a scene transition on three SKT routes. We reversed build order
+and repeated those three routes for another 12 visits. The control also
+produced the later scene and dialogue frames seen on the updated build.
+Several short routes reached only opening screens. These checks do not
+establish full playability.
+
+Chromium and WebKit each passed 12 frame delivery and 14 checkpoint
+checks. Keypad checks passed 16 on Chromium and 14 on WebKit. These
+browser fixtures cover input, rendering and persistence. The native
+dispatch times above come from the separate server traces.
+
+### Key release when the command queue fills
+
+A separate overload probe used the repository SKT Clet fixture and the
+session WebSocket reader over an in-memory connection. We delivered a
+press of 1, paused command dispatch and sent complete taps of 3 followed
+by release of 1. A ping confirmed the reader had seen the entire burst
+before we drained the queue.
+
+With 31 taps ahead of the release, both builds cleared the hold. With
+32 taps, all 64 slots were occupied and the reader dropped the release.
+The queue emptied but both the host and the runtime still held 1. The
+release routine used when parking cleared both. We also reproduced the
+lost release with all 64 slots held by deferred commands on the updated
+build. This demonstrates a pre-existing overload risk. All transitions
+arrived in the paced runs above. Any recovery must preserve the order of
+keys relative to checkpoints and reject input from an earlier timeline.
+
+## Profiling long callbacks before scheduling
+
+We repeated the two-account native route after repairing input admission.
+Temporary overlays counted instructions and completed interpreter stops
+inside each SKT key, LGT timer and LGT event callback. The first and
+return visits together gave the following measurements on the M1. Times
+include the observation code. Each row's last three columns refer to its
+slowest call.
+
+| Callback | Calls | p95 ms | Max ms | Instructions | ARM stops | Of which SVC |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SKT key | 192 | 0.44 | 399.13 | 84,036,508 | 6,665 | 1,572 |
+| LGT timer | 912 | 38.24 | 69.76 | 8,180,783 | 10,278 | 9,893 |
+| LGT event | 192 | 0.01 | 134.86 | 9,603,777 | 108,818 | 108,446 |
+
+Both long SKT presses retired the same 84,036,508 instructions. In a
+separate run with a guest stack sample every 4,093 instructions, five
+64-byte code regions accounted for about 67.5% of the SKT key samples in
+calls over a million instructions. The corresponding shares for LGT
+timers and events were 45.0% and 65.1%. The samples recorded no dropped
+callers. Shortening quanta for sampling changes timings, so the table
+uses the run without stack sampling.
+
+The multicore CPU profile attributed 75% of its samples to thread
+wakeups. We repeated each archive alone with one Go slot to check the
+interpreter paths. Across two 12-second windows per archive the Go CPU
+profiles attributed 0.66 of 0.77 labelled seconds for SKT keys, 7.35 of
+8.01 for LGT timers and 0.23 of 0.35 for LGT events to the ARM interpreter
+loop. Sampling and core placement limit comparisons between configurations.
+
+This mix argues against switching to the host on every supervisor call.
+The slowest LGT event alone crossed more than 100,000 of them. A timed
+slice can combine many short calls and still interrupt the computation
+between platform calls. The longest gap within the slowest SKT press
+was 4.38 ms. A slice target cannot guarantee a wall-time deadline.
+
+## Bounded input and foreground scheduling
+
+The [overload probe](#key-release-when-the-command-queue-fills) is now a
+socket regression. A full queue blocked the reader on the release until
+an earlier command was dispatched. Both the host and guest cleared their
+holds, including when all 64 entries had moved to the deferred list.
+A pointer release behind a drag and a save retained its position. A
+waiting reader also exited on cancellation or server stop. This trades
+socket read latency for ordered delivery while the connection stays open.
+The input queue and the deferred list share the original 64 slots.
+
+The [scheduler](../session.md#native-input-during-execution) keeps a live
+stack per foreground call. The session owner can handle bounded controls
+while an interpreter is suspended. It never runs another guest handler
+on that stack. A KTF dialog exposed a lifetime issue with copying a hook
+into a derived ARM call. In the regression the original owner received all
+four turns, including three after a change of owner. Reading the root
+thread's current hook delivered those three to the new owner.
+
+### Guest delivery and host turns
+
+The control included the earlier native input work. Both builds used
+the same release profile, two accounts and the same first and return
+routes. An offline check of the socket, host and platform traces matched
+all 192 key edges per platform per build, including their action, order
+and translated code. The table measures receipt by the server to entry
+into the game's key handler, over 96 edges per visit.
+
+| Route | Control p95 ms | Scheduled p95 ms | Control max ms | Scheduled max ms | Over 32 ms, control / scheduled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SKT first | 7.80 | 6.42 | 346.05 | 335.83 | 3 / 3 |
+| SKT return | 6.30 | 6.31 | 356.35 | 334.13 | 3 / 3 |
+| LGT first | 35.07 | 35.12 | 81.29 | 86.41 | 9 / 8 |
+| LGT return | 35.68 | 34.35 | 84.28 | 94.58 | 10 / 5 |
+
+The 382.6 and 380.9 ms SKT key calls returned to the owner 188 and
+184 times before completion. Respectively five and three turns came
+before expiry for waiting input. The release still waited for the press
+handler to complete. LGT's worst observed delay increased on both
+visits. The traces establish opportunities to service the host, with
+no evidence for a general reduction in guest input latency.
+
+| Platform | Expired slices | Median ms | p95 ms | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SKT | 1,213 | 2.03 | 2.32 | 3.54 | 8.62 |
+| LGT | 5,189 | 2.04 | 2.12 | 2.17 | 7.00 |
+
+Each interval covers the owner's resume until the next suspension.
+These rows exclude early returns for input, event insertion and call
+completion. Instrumentation was confined to temporary builds. The
+2 ms target leaves the guest instruction and service budgets in place.
+
+### Cost without tracing
+
+The same two accounts ran for two 12-second windows per build and Go
+slot setting. Each sent 48 taps per window, with a ping and a text
+cancellation after each release. CPU is the average server process
+usage as a percentage of one core. Frames and WebSocket bytes received
+by both clients are totals over both visits, including control traffic
+in the byte count.
+
+| Go slots | Build | CPU % | Frames | Bytes | Text cancel p95 range, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default | Control | 70.65 | 1,371 | 1,393,312 | 0.91–1.11 |
+| Default | Scheduled | 68.48 | 1,370 | 1,352,183 | 0.92–1.68 |
+| One | Control | 64.06 | 1,371 | 1,440,331 | 49.32–52.05 |
+| One | Scheduled | 64.19 | 1,372 | 1,392,390 | 31.91–38.29 |
+
+The final SKT dialog and LGT scene matched on both visits. An earlier
+single-slot trial ranged from 29 to 67 ms in the control. CPU and
+latency depend on scheduling, and scene timing can change encoded bytes.
+These short runs do not establish a repeatable CPU or bandwidth saving.
+No frame encoding or wire format changed.
+
+Three alternating benchmark pairs also exercised unscheduled JVM code
+on one slot. The median cost of a virtual call was 382.9 ns in the
+control and 393.9 ns with the boundary check. Static calls measured
+352.7 and 356.4 ns. Allocation counts stayed at 17 and 12 per 1,000-call
+loop respectively. The interpreter check has a possible cost even when
+a caller supplies no hook.
+
+### Waiting for compiled Java workers
+
+In a four-account check during other tests, one LGT Java route had a
+560 ms p95 for a text cancellation. The machine was under load, so we
+isolated the account and timed individual phases. The foreground thread
+could spend over 140 ms waiting for work in a key callback without
+reaching its own next ARM boundary. A worker can hold a monitor that
+the callback needs, or the callback can run a worker until a condition
+changes. The foreground instruction checks alone miss that time.
+
+KTF and LGT now [pause the worker](../armcore.md#execution-and-threads)
+at ARM boundaries within a grant. Only the waiting caller services the
+host. One grant still has one completion event and spends its original
+step budget. An authored loop retired exactly five instructions across
+three worker pauses before hitting its limit. A separate regression
+unwound a failing owner and verified the next grant.
+
+We repeated the single-account route with three Go slots, first with
+the worker change and then without it. The figures combine an empty-save
+visit and a return visit per version. Tests were running on the same
+machine. Each interval starts when the owner resumes execution and ends
+when it next regains control, including ordinary returns.
+
+| LGT Java | Intervals over 32 ms | Longest interval, ms | Longest input delivery phase, ms | Text cancel p95, first / return, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Foreground only | 6 | 106.48 | 479.60 | 0.95 / 9.57 |
+| Including the worker | 0 | 22.11 | 563.28 | 3.90 / 1.70 |
+
+Both builds delivered 80 and 75 pictures on the two active windows.
+All four visits ended on the same information screen. The total time in
+the longest input phase increased in this pair. The worker change gives
+the host opportunities to run within that phase. A native operation or
+a blocked system call can still keep the owner waiting.
+
+### Cross-platform validation
+
+Uncached acceptance on the same 15 local packages gave 52 passes and
+10 skips in both the control and final build. Matching by archive digest
+and stage found no changed outcome. Eight stages skip the earlier KTF
+package. One SKT sound probe needs a JAR manifest and one interactive
+probe waits for an animated opening to settle.
+
+The CLI launched all 15 packages twice per build. Each had an implicit
+handset, an empty save root and a second launch on exactly the first
+launch's writes. All 60 visits completed without command errors. We
+inspected both final frames per archive and build. Of 150 paired captures,
+136 matched byte for byte. The 14 differences were on six SKT routes.
+Six pairs showed the same menu, dialogue or animated background. The
+other eight were different points in one opening sequence. We repeated
+the six routes on the control and compared the later scenes with the
+[earlier paired runs](#acceptance-for-the-scheduling-change). All eight
+later frames had exact matches in those earlier runs. Fourteen packages
+had identical save bytes. The one changed file on the remaining package
+differed only in three bytes of an eight-byte time value within 4 ms of
+the write. Repeating the control also changed those bytes.
+
+The release server exercised all 15 packages in four groups of two to
+five accounts, and the debug server exercised four. Each account ran
+both visits. The final screens included menus, notices, dialogue and
+play. One LGT route ended on a network wait. We repeated that route on
+both builds and waited another 11 seconds. Both showed the local
+notification. With six more confirm taps both reached the opening
+scene and, on the next launch, an interactive scene with an inventory.
+These short routes cannot establish full playability. Chromium and
+WebKit passed all 82 frame delivery, checkpoint and keypad checks. The
+rapid-fire probe also completed both rounds without protocol errors.
+Physical device latency, power use and behavior on other CPUs remain
+unmeasured.

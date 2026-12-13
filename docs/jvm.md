@@ -131,6 +131,12 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
 
 ### Threads and monitors
 
+- `InvokeVirtualWithYield` offers the owner a turn before the first
+  bytecode and every 4,096 instructions of that execution, including
+  nested bytecode calls. The hook runs before fetching the next opcode.
+  Returning preserves the frame and step count. The hook belongs to one
+  synchronous invocation. Threads started by that invocation have their
+  own executions. See [foreground scheduling](session.md#native-input-during-execution).
 - `Thread` and `Runnable` are runtime-owned. Without `GuestThreadStarter` a
   started thread is a goroutine with an execution of its own, whose
   `MaxSteps` covers the thread's whole life; with it, the platform queues the

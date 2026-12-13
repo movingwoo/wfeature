@@ -44,6 +44,85 @@ func TestCoreRunsARMFunctionAcrossBoundedQuanta(t *testing.T) {
 	}
 }
 
+func TestYieldObservesCancellationBeforeAnotherQuantum(t *testing.T) {
+	core := NewCore(CoreOptions{Quantum: 2, MaxSteps: 100})
+	loadARM(t, core.Memory(), 0x1000, 0xe2800001, 0xeafffffd) // add r0, #1 and loop
+	parent := NewThread(NewContext())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	parent.SetYieldHook(cancel)
+	result, err := core.Call(ctx, parent, 0x1000, 0x2000, nil, nil)
+	if !errors.Is(err, context.Canceled) || result.Steps != 2 || len(parent.LiveContexts()) != 1 {
+		t.Fatalf("cancelled call = %+v, err=%v, frames=%d", result, err, len(parent.LiveContexts()))
+	}
+}
+
+func TestParkedCallYieldsToCurrentOwner(t *testing.T) {
+	core := NewCore(CoreOptions{Quantum: 1, MaxSteps: 10})
+	loadARM(t, core.Memory(), 0x1000, 0xe2800001, 0xef000001, 0xe2800001, 0xe12fff1e)
+	parent := NewThread(NewContext())
+	first, second := 0, 0
+	parent.SetYieldHook(func() { first++ })
+	result, err := core.Call(t.Context(), parent, 0x1000, 0x2000, nil,
+		func(context.Context, *Thread, SupervisorCall) error {
+			// A dialog parks this derived call across two owner turns.
+			parent.SetYieldHook(nil)
+			parent.SetYieldHook(func() { second++ })
+			return nil
+		})
+	if err != nil || first != 1 || second != 3 || result.Context.Registers[0] != 2 {
+		t.Fatalf("first=%d second=%d result=%v error=%v", first, second, result.Context.Registers[0], err)
+	}
+}
+
+func TestYieldKeepsTheLiveCallAndItsBudget(t *testing.T) {
+	for _, limit := range []uint64{5, 7} {
+		core := NewCore(CoreOptions{Quantum: 2, MaxSteps: limit})
+		loadARM(t, core.Memory(), 0x1000,
+			0xe2800001, 0xe2800001, // add twice
+			0xef000001, // ask the host for ten more
+			0xe2800001, 0xe2800001,
+			0xe12fff1e, // bx lr
+		)
+		parent := NewThread(NewContext())
+		var stops []uint32
+		parent.SetYieldHook(func() {
+			// Both locks must be free. The parent is still waiting for its
+			// one child, and the child has not been made callable again.
+			if !core.execute.TryLock() {
+				t.Fatal("yield under the execution lock")
+			}
+			core.execute.Unlock()
+			if err := core.Memory().Read(0x1000, make([]byte, 4)); err != nil {
+				t.Fatal(err)
+			}
+			live := parent.LiveContexts()
+			if len(live) != 2 {
+				t.Fatalf("live frames at yield = %d", len(live))
+			}
+			stops = append(stops, live[1].Registers[0])
+		})
+		calls := 0
+		run, err := core.Call(t.Context(), parent, 0x1000, 0x2000, []uint32{1}, func(_ context.Context, child *Thread, _ SupervisorCall) error {
+			calls++
+			saved := child.Context()
+			saved.Registers[0] += 10
+			return child.SetContext(saved)
+		})
+		if limit == 5 {
+			if !errors.Is(err, ErrStepLimit) {
+				t.Fatalf("yield renewed the budget: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if len(stops) != 3 || stops[0] != 3 || stops[1] != 13 || stops[2] != 15 || calls != 1 ||
+			run.Context.Registers[0] != 15 || run.Steps != min(limit, 6) || core.Steps() != run.Steps || len(parent.LiveContexts()) != 1 {
+			t.Fatalf("yields=%v calls=%d run=%+v", stops, calls, run)
+		}
+	}
+}
+
 func TestCoreExecutesARMGuestMemoryTransfers(t *testing.T) {
 	core := NewCore(CoreOptions{MaxSteps: 20})
 	loadARM(t, core.Memory(), 0x1000,

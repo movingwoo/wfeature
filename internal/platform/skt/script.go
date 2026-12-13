@@ -44,6 +44,7 @@ type ScriptSession struct {
 	sound         backend.AudioHandle
 	vm            *sgsvm.VM
 	wide          *sgsvm.WideVM
+	yield         func()
 	screen        *wideScreen
 	wideFiles     [15]wideFileHandle
 	wideHeld      int16
@@ -156,18 +157,21 @@ func (s *ScriptSession) Authentication() backend.AuthenticationStatus {
 	return s.authentication
 }
 
+// SetYieldHook scopes host turns to events on the session goroutine.
+func (s *ScriptSession) SetYieldHook(yield func()) { s.yield = yield }
+
 func (s *ScriptSession) event(ctx context.Context, entry int, value int16) error {
 	if s.wide != nil {
 		for i := 0; i < 4; i++ {
 			s.wide.Variables[i][0] = 0
 		}
 		s.wide.Variables[0][0] = int32(value)
-		return s.wide.Run(ctx, s.archive.Script.Wide.Entries[entry])
+		return s.wide.RunWithYield(ctx, s.archive.Script.Wide.Entries[entry], s.yield)
 	}
 	if len(s.vm.Variables) > 0 && len(s.vm.Variables[0].Values) > 0 {
 		s.vm.Set(0, 0, value)
 	}
-	err := s.vm.Run(ctx, s.vm.Program.Entries[entry])
+	err := s.vm.RunWithYield(ctx, s.vm.Program.Entries[entry], s.yield)
 	if err != nil && s.options.Logger != nil {
 		s.options.Logger.Debug("SGS event failed", "event", entry, "parameter", value, "error", err)
 	}

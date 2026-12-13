@@ -283,6 +283,7 @@ type VM struct {
 
 type execution struct {
 	steps        uint64
+	yield        func() // owned by one synchronous host invocation
 	frames       int
 	nativeDepth  int
 	threadRuns   int
@@ -480,6 +481,13 @@ func (vm *VM) InvokeStatic(class, name, descriptor string, arguments ...Value) (
 }
 
 func (vm *VM) InvokeVirtual(receiver *Object, name, descriptor string, arguments ...Value) (Value, error) {
+	return vm.InvokeVirtualWithYield(receiver, name, descriptor, nil, arguments...)
+}
+
+// InvokeVirtualWithYield lends the owner time at bytecode boundaries. The
+// hook stays with this execution, including nested bytecode calls. New
+// threads have their own executions and never retain the owner's hook.
+func (vm *VM) InvokeVirtualWithYield(receiver *Object, name, descriptor string, yield func(), arguments ...Value) (Value, error) {
 	if receiver == nil {
 		return VoidValue(), fmt.Errorf("invoke %s%s on null reference", name, descriptor)
 	}
@@ -491,6 +499,7 @@ func (vm *VM) InvokeVirtual(receiver *Object, name, descriptor string, arguments
 		return VoidValue(), fmt.Errorf("invoke %s.%s%s: %w", receiver.ClassName, name, descriptor, err)
 	}
 	state := vm.newExecution()
+	state.yield = yield
 	result, err := vm.invokeInstance(state, receiver.ClassName, receiver, name, descriptor, arguments)
 	if err != nil {
 		return VoidValue(), err

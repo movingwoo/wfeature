@@ -2,9 +2,39 @@ package sgsvm
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
+
+func TestYieldPreservesEventBudgetAndCancellation(t *testing.T) {
+	narrow := New(&Program{Data: []byte{0, 0x41, 0, 1}}, nil)
+	wide := NewWide(wideTestProgram(0x81, 0, 128), nil)
+	for name, run := range map[string]func(context.Context, func()) error{
+		"narrow": func(ctx context.Context, yield func()) error { return narrow.RunWithYield(ctx, 1, yield) },
+		"wide":   func(ctx context.Context, yield func()) error { return wide.RunWithYield(ctx, 128, yield) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			turns := 0
+			err := run(ctx, func() {
+				turns++
+				if turns == 3 {
+					cancel()
+				}
+			})
+			if !errors.Is(err, context.Canceled) || turns != 3 {
+				t.Fatalf("cancel: %v after %d turns", err, turns)
+			}
+			turns = 0
+			err = run(t.Context(), func() { turns++ })
+			if err == nil || !strings.Contains(err.Error(), "limit") || turns != (MaxSteps+255)/256 {
+				t.Fatalf("limit: %v after %d turns", err, turns)
+			}
+		})
+	}
+}
 
 func TestScalarExecutionAndBounds(t *testing.T) {
 	for _, tc := range []struct {

@@ -124,6 +124,8 @@ type Thread struct {
 	threadLocal *threadLocalState
 	stepBudget  uint64
 	limitHook   func(context.Context) error
+	yieldHook   func()
+	yieldOwner  *Thread // root of the call stack, independent of each grant
 	calls       []*Thread
 	checkpoint  callCheckpoint
 	// entryStack is the stack pointer this thread's run started from. A
@@ -153,6 +155,24 @@ func (thread *Thread) SetStepBudget(budget uint64) {
 // ErrStepLimit. It must be set before the thread runs.
 func (thread *Thread) SetLimitHook(hook func(context.Context) error) {
 	thread.limitHook = hook
+}
+
+// SetYieldHook lends the foreground thread's caller time between quanta
+// and after completed supervisor calls. The live call retains its stack,
+// registers and remaining budget. Returning continues the same call.
+// Install and remove it only between grants. A hook must not enter the guest
+// or take platform locks, which the caller can still hold.
+func (thread *Thread) SetYieldHook(hook func()) {
+	thread.ownerThread().yieldHook = hook
+}
+
+// A derived call can outlive an owner turn (a modal paint, for example).
+// It must look up the current hook even after resuming deep in guest code.
+func (thread *Thread) ownerThread() *Thread {
+	if thread.yieldOwner != nil {
+		return thread.yieldOwner
+	}
+	return thread
 }
 
 // EntryStackPointer reports the stack pointer a derived call started from, and
@@ -369,6 +389,7 @@ func (core *Core) Run(ctx context.Context, thread *Thread, end uint32, handler S
 		return RunSummary{Steps: executed, Context: local}, cause
 	}
 
+	owner := thread.ownerThread()
 	budget := core.maxSteps
 	if thread.stepBudget != 0 {
 		budget = thread.stepBudget
@@ -449,7 +470,11 @@ func (core *Core) Run(ctx context.Context, thread *Thread, end uint32, handler S
 			return RunSummary{Steps: executed, Context: local}, nil
 		case StopCountExhausted:
 			thread.saveRunning(local)
-			runtime.Gosched()
+			// A scheduled foreground thread gives other sessions a turn
+			// on its slice deadline. Standalone threads yield each quantum.
+			if owner.yieldHook == nil {
+				runtime.Gosched()
+			}
 		case StopSupervisorCall:
 			thread.suspendCall(local, window, executed, result.SupervisorCall)
 			if handler == nil {
@@ -465,6 +490,9 @@ func (core *Core) Run(ctx context.Context, thread *Thread, end uint32, handler S
 			}
 		default:
 			return fail(fmt.Errorf("unknown ARM stop reason %d", result.Reason))
+		}
+		if owner.yieldHook != nil {
+			owner.yieldHook()
 		}
 	}
 }
@@ -495,6 +523,7 @@ func (thread *Thread) contextForCall() (Context, *Thread, error) {
 		threadLocal: thread.threadLocal,
 		stepBudget:  thread.stepBudget,
 		limitHook:   thread.limitHook,
+		yieldOwner:  thread.ownerThread(),
 	}
 	return thread.context, derived, nil
 }

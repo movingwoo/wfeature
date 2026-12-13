@@ -320,6 +320,10 @@ func (session *Session) Tick(ctx context.Context) error {
 // TickFor needs that number: it is what the Host then waits on the wall clock,
 // and it is not the session's tick unless the guest had nothing sooner to do.
 func (session *Session) tickOnce(ctx context.Context) (time.Duration, error) {
+	return session.tickWithInput(ctx, nil)
+}
+
+func (session *Session) tickWithInput(ctx context.Context, queueKeys func(int)) (time.Duration, error) {
 	if session == nil || session.client == nil {
 		return 0, fmt.Errorf("LGT session is not started")
 	}
@@ -337,7 +341,7 @@ func (session *Session) tickOnce(ctx context.Context) (time.Duration, error) {
 	if err := client.serviceNetConnects(ctx); err != nil {
 		return span, err
 	}
-	if err := client.deliverEvents(ctx); err != nil {
+	if err := session.deliverInput(ctx, queueKeys); err != nil {
 		return span, err
 	}
 	if err := client.PaintClet(ctx); err != nil {
@@ -442,18 +446,36 @@ func (session *Session) tickSpan() time.Duration {
 // is capped at a single tick so that a long stall — a world load inside one
 // call — is not repaid by sprinting through the scene that follows it.
 func (session *Session) TickFor(ctx context.Context) (time.Duration, error) {
+	return session.TickForInput(ctx, nil, nil)
+}
+
+// TickForInput gives the host time between foreground ARM quanta and
+// a chance to queue keys between batches of native events. Worker threads
+// park across ticks and must never retain a previous caller's hook.
+func (session *Session) TickForInput(ctx context.Context, yield func(), queueKeys func(int)) (time.Duration, error) {
 	if session == nil || session.client == nil {
 		return 0, fmt.Errorf("LGT session is not started")
 	}
+	if yield != nil {
+		session.client.thread.SetYieldHook(yield)
+		defer session.client.thread.SetYieldHook(nil)
+	}
 	if session.nextDue.IsZero() {
 		session.nextDue = time.Now()
+	} else if queueKeys != nil && time.Now().Before(session.nextDue) &&
+		session.pendingNativeKeys() && session.tickSpan() > 0 {
+		// Input woke the host early. Leave the next frame and its timers
+		// at their original deadline. The work clock will account for
+		// these instructions when the next full tick advances it.
+		err := session.deliverInput(ctx, queueKeys)
+		return max(0, time.Until(session.nextDue)), err
 	}
 	// The tick reports the guest time it stood for, and that is what is owed on
 	// the wall clock. A tick that carried a timer already due stands for no
 	// time at all, so the next one is due immediately — which is how the guest
 	// gets a callback and its frame in the same instant rather than a tick
 	// apart.
-	span, err := session.tickOnce(ctx)
+	span, err := session.tickWithInput(ctx, queueKeys)
 	now := time.Now()
 	// The speed setting is applied here and nowhere else. The guest's clock is
 	// virtual, so running the game faster is not a matter of telling it a
@@ -469,6 +491,43 @@ func (session *Session) TickFor(ctx context.Context) (time.Duration, error) {
 		wait = 0
 	}
 	return wait, err
+}
+
+func (session *Session) pendingNativeKeys() bool {
+	c := session.client
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.clet.HandleEvent == 0 || len(c.events) == 0 {
+		return false
+	}
+	for _, event := range c.events {
+		if event.kind != EventKeyPressed && event.kind != EventKeyReleased {
+			return false
+		}
+	}
+	return true
+}
+
+func (session *Session) deliverInput(ctx context.Context, queueKeys func(int)) error {
+	c := session.client
+	if queueKeys == nil || c.clet.HandleEvent == 0 {
+		return c.deliverEvents(ctx)
+	}
+	// A timer can account for most of a frame. Admit waiting keys here,
+	// then once more after any slow event handler has returned. Even a
+	// continuous stream must leave room for the paint and the next tick.
+	for range 2 {
+		c.mu.Lock()
+		room := maxQueuedEvents - len(c.events)
+		c.mu.Unlock()
+		if room > 0 {
+			queueKeys(room)
+		}
+		if err := c.deliverEvents(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // realTime is what a stretch of guest time costs on the wall at the speed in

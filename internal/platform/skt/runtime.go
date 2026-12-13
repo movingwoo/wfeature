@@ -53,9 +53,12 @@ type Runtime struct {
 	uncaught uncaughtCallbacks
 	// natives counts what each registered native was called, which is what a
 	// diagnostic report is built from. See diagnostics.go.
-	nativeMu      sync.RWMutex
-	natives       map[string]*nativeCounter
-	dispatchMu    sync.Mutex
+	nativeMu   sync.RWMutex
+	natives    map[string]*nativeCounter
+	dispatchMu sync.Mutex
+	// Only synchronous event dispatch under dispatchMu reads this hook.
+	// Worker-initiated painting and lifecycle calls have no owner turn.
+	dispatchYield func()
 	resumeWorkers func() // Host suspension, guarded by dispatchMu
 	stateMu       sync.RWMutex
 	state         LifecycleState
@@ -663,8 +666,15 @@ func (runtime *Runtime) Destroy(unconditional bool) error {
 // on, which is what paces a frame loop written as a Runnable that re-queues
 // itself.
 func (runtime *Runtime) RunPending() error {
+	return runtime.RunPendingWithYield(nil)
+}
+
+// RunPendingWithYield schedules foreground bytecode for this pass only.
+func (runtime *Runtime) RunPendingWithYield(yield func()) error {
 	runtime.dispatchMu.Lock()
 	defer runtime.dispatchMu.Unlock()
+	runtime.dispatchYield = yield
+	defer func() { runtime.dispatchYield = nil }()
 	if runtime.wakeWorkers() {
 		defer runtime.suspendWorkers(0)
 	}
@@ -1241,7 +1251,7 @@ func (runtime *Runtime) postNextSerialRunnable() error {
 			runtime.runningSerial = false
 			runtime.displayMu.Unlock()
 		}()
-		_, err := runtime.VM.InvokeVirtual(runnable, "run", "()V")
+		_, err := runtime.VM.InvokeVirtualWithYield(runnable, "run", "()V", runtime.dispatchYield)
 		return runtime.absorbUncaughtCallback("serial Runnable "+runnable.ClassName, err)
 	})
 	if err != nil {

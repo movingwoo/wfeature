@@ -39,6 +39,31 @@ that pace threads by renewals see what an interpreted run would have shown.
 Derived calls inherit the budget and hook. Without a renewing hook, exhaustion
 returns `ErrStepLimit`.
 
+`Thread.SetYieldHook` lets the foreground caller service host work after
+a quantum or a completed supervisor call. Nested calls read the current
+hook from the root thread. A KTF dialog can park a paint across several
+host calls and resume with a different owner. Keeping the original hook
+on the derived thread would return to the previous caller. Without a
+hook the core yields to Go after each exhausted quantum. With one, the
+session decides when its time slice has elapsed.
+The interpreter has released its execution and memory locks at that point.
+The thread still owns the live call stack, register state and remaining
+step budget. The hook must avoid platform locks and guest calls. A fast
+supervisor call answered inside the interpreter stays inside the quantum.
+The [session host](session.md#native-input-during-execution) removes the
+hook on return, including cancellation and error exits.
+
+`GrantWorker` connects a KTF or LGT Java worker to its waiting owner
+for one grant. Each worker has a private thread and may remain parked
+inside a derived ARM call between grants. With a scheduled owner the
+worker checks in at the next ARM boundary after 1 ms of wall time. It
+blocks on a private channel while the owner checks its slice and pending
+input. Only the owner can suspend the foreground stack. The worker then
+continues with the same registers, monitor state and budget. A normal
+sleep, exit or step limit still completes the grant. The temporary hook
+is cleared before the caller takes another worker. An ordinary caller
+still sends one grant and waits directly for its event.
+
 `SetFastSupervisorCall` installs a handler for supervisor calls that can be
 answered inside the quantum, because a crossing costs more than a call that only
 reads a value the platform already holds. It runs with the memory and execute

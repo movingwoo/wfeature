@@ -1041,8 +1041,11 @@ func (client *Client) grantJavaSlice(
 		client.logger.Debug("LGT java slice granted", "worker", fmt.Sprintf("%p", worker),
 			"workers", len(client.javaRun.workers))
 	}
-	worker.grant <- ctx
-	event := <-worker.events
+	owner := client.thread
+	if previous != nil {
+		owner = previous.armThread
+	}
+	event := armcore.GrantWorker(owner, worker.armThread, worker.grant, ctx, worker.events)
 	if event.done {
 		worker.done = true
 	}

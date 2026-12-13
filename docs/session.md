@@ -52,7 +52,7 @@ the page can match it to its request:
 | `audioResume` | — | Ask, within the current epoch, for an `allOff` followed by the reconstructed current audio output. |
 | `cheat` | `op`, `type`, `filter`, `operand`, `address`, `all`, `table` | One cheat panel operation. The text console is the CLI's (`-cheat`); a line of it sent here is refused as an unknown operation. A refused search answers an `error` in the panel's words, such as an unknown-value search over more than 4,194,304 addresses. |
 | `report` | `label` | Write the session's diagnostics report. A debug build only, and within the rate `/api/debug-log` keeps (10 a minute, shared with it); a release answers with an error and writes nothing. |
-| `ping` | — | Check connection liveness; answered from the reader without waiting for guest execution. |
+| `ping` | — | The socket reader answers a decoded ping directly. A full queue can delay reading it. |
 
 | Server message | Carries | Meaning |
 | --- | --- | --- |
@@ -77,18 +77,79 @@ The `started` description carries `platform`, `game`, `aid`, `pid`, `name`,
 uses edit identifiers and stale-target checks. Detailed payloads and their
 compatibility history are in [the transport record](history/session.md).
 
-Up to 64 page commands queue while the emulator is inside a tick; past that the
-newest is dropped. Up to 64 finished text messages and one picture wait for the
+The emulator has 64 command slots. Keys and touches taken off the socket
+queue keep their slots until dispatch. When all slots are occupied, the
+reader holds one decoded command and waits for a slot, disconnect or server
+stop. This preserves releases and checkpoint order during a burst. Socket
+backpressure can delay reading subsequent messages, including pings.
+Up to 64 finished text messages and one picture wait for the
 socket, and audio, statistics and vibration are dropped rather than waited for
 when the connection is behind (`shed`). A write that does not finish within ten
-seconds ends the connection. Each pass of the session loop starts guest rounds
-for up to 32 ms (`tickBudget`) before it reads input again; a round already
-running is not cut short.
+seconds ends the connection. The session loop normally starts guest rounds
+for up to 32 ms (`tickBudget`) per pass. A single callback can take longer.
 
 The server inspects the selected archive once per start and uses that metadata
 to claim its save directory, start the runtime or restore its quick save. The
 prepared archive belongs to the current request. Restoration also checks the
 checkpoint identity against the archive bytes.
+
+## Native input during execution
+
+The web host calls `Session.NewInputContext` for one tick, key or touch.
+The session owner and the foreground interpreter take turns through
+`iter.Pull`. The interpreter returns control at the next execution boundary
+when input is waiting or a 2 ms slice has elapsed. At expiry the owner
+also yields to other runnable goroutines. Each session runs independently.
+Go schedules the runnable sessions, so there is no guarantee of equal CPU
+time or a 2 ms response. A single platform call can exceed the target.
+
+Resuming continues on the live stack with the remaining instruction budget.
+Only one side runs at a time. A turn grants no guest time and does not
+restart a timer, replay a key or renew a step limit. Platform locks can
+still be held. The owner must wait for completion before reading game
+state, changing the lifecycle or saving. A close requested during the
+call runs once it unwinds. Manual callers can still drive the same
+engines directly with an ordinary context.
+
+A single call admits at most 64 commands across all its checks. The outer
+loop also limits a batch to 64 commands so a continuous input stream
+leaves time for frames.
+
+Only cancelling a text edit and requesting an audio reset may pass waiting
+keys and touches. They still require the current login and timeline.
+Cancellation checks the edit ID and waits for ordinary dispatch if its
+reply cannot be queued immediately. Ping replies run on the socket reader.
+Other queued requests, including quick save, load, park and stop, hold
+later commands behind them. A checkpoint
+therefore sees the keys before it in the queue, in order. The hook and the
+connection's pending commands stay outside the save.
+
+- Both KTF packages, [SKT Clets](skt-native.md#running) and LGT offer turns
+  [between foreground ARM quanta](armcore.md#execution-and-threads) and
+  after completed supervisor calls. KTF and SKT Clets end a batch after
+  the current service round when input is waiting. Key and touch handlers
+  run to completion. A release arriving during a press waits for its return.
+- An [LGT Clet](lgt.md#display-and-input) accepts keys after timers and
+  network callbacks, then once more after the first event batch returns.
+  Both batches respect the space remaining in the platform event queue.
+  When keys alone wake an idle session before its next frame and no timer
+  is due, the session can deliver them without advancing the frame clock.
+  The next tick keeps its deadline and charges the guest work as usual.
+  Manual stepping and Java worker scheduling keep their existing order.
+- KTF and LGT Java workers can run while a foreground callback waits
+  for them. At ARM boundaries a worker can pause within its current
+  grant and let the waiting owner check for input. This also covers
+  [key callbacks waiting on workers](lgt.md#key-callbacks-waiting-on-workers).
+  These turns leave the worker's step limit, grant count and wake time
+  unchanged.
+- Both [SGS interpreters](sgs.md#execution-and-events) check at entry and
+  every 256 instructions. SKT [JVM](jvm.md) key callbacks, commands, queued
+  Canvas paints and serial runnables check at bytecode entry and every
+  4,096 instructions. Background workers retain their own scheduling
+  and never inherit a connection's foreground callback.
+
+The [measurements](history/emulator-performance.md#bounded-input-and-foreground-scheduling)
+separate control replies from the time to reach the game's event handler.
 
 ## Active session measurements
 

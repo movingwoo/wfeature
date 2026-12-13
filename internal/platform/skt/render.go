@@ -304,7 +304,7 @@ func (runtime *Runtime) postCanvasPaintLocked() error {
 		runtime.displayMu.Lock()
 		runtime.paintPosted = false
 		runtime.displayMu.Unlock()
-		return runtime.paintPendingCanvas()
+		return runtime.paintPendingCanvasWithYield(runtime.dispatchYield)
 	}); err != nil {
 		return err
 	}
@@ -313,6 +313,10 @@ func (runtime *Runtime) postCanvasPaintLocked() error {
 }
 
 func (runtime *Runtime) paintPendingCanvas() error {
+	return runtime.paintPendingCanvasWithYield(nil)
+}
+
+func (runtime *Runtime) paintPendingCanvasWithYield(yield func()) error {
 	runtime.displayMu.Lock()
 	if runtime.painting {
 		// A worker may already be painting when the Host consumes the posted
@@ -345,7 +349,7 @@ func (runtime *Runtime) paintPendingCanvas() error {
 	// each drawing call it makes — holding it across the call would be the
 	// paint deadlocking against itself. What the lock still covers is the
 	// copy: a frame is taken between drawing calls rather than through one.
-	_, paintErr := runtime.VM.InvokeVirtual(canvas, "paint", "(Ljavax/microedition/lcdui/Graphics;)V", jvm.ReferenceValue(graphics))
+	_, paintErr := runtime.VM.InvokeVirtualWithYield(canvas, "paint", "(Ljavax/microedition/lcdui/Graphics;)V", yield, jvm.ReferenceValue(graphics))
 
 	runtime.renderMu.Lock()
 	frame := backend.Frame{

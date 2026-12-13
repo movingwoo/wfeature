@@ -72,6 +72,9 @@ func (vm *VM) executeFrame(state *execution, frame *frame) (Value, error) {
 				return VoidValue(), err
 			}
 		}
+		if state.steps&4095 == 0 && state.yield != nil {
+			state.yield()
+		}
 		opcodePC := frame.pc
 		frame.opcodePC = opcodePC
 		opcode, _ := frame.byte()
