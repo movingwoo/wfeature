@@ -36,6 +36,9 @@ func startLGTLadderSession(t *testing.T, data []byte, saves string) lgtLadderSes
 		return &ezJavaLadderSession{Session: game, t: t}
 	}
 	game, err := lgt.StartSession(t.Context(), data, lgt.SessionOptions{SaveRoot: saves, TraceSVC: 16})
+	if errors.Is(err, lgt.ErrDataOnlyArchive) {
+		t.Skip(err)
+	}
 	if errors.Is(err, lgt.ErrJavaAppUnsupported) {
 		t.Skip("LGT Java app outside the ELF runtime")
 	}

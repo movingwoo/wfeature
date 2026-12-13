@@ -11,11 +11,22 @@ Detection reads entry names only: an `__adf__` entry marks the descriptor
 package, and a `.mif` beside exactly one `.mod` marks the earlier native
 package (`internal/platform/detect`).
 
-When the descriptor's AID-named JAR is missing, the loader can use a sole
-`00000000.jar` whose module contains the descriptor's exact main-class symbol.
+The descriptor's AID-named JAR wins. If missing, a single root JAR can
+qualify under the unassigned name `00000000.jar` or with a malformed last
+digit. For the latter the AID must be eight hexadecimal digits, the first
+seven must match, and the filename must end the ID with an ASCII letter
+outside hexadecimal. Both fallbacks require the exact NUL-delimited main
+class in the module. The original descriptor still owns the saves.
+
 A legacy Java packager stores flat assets under `../res/` and emits those same names
 in guest resource lookups. The loader maps each such leaf into the JAR's
 `res/` directory and applies its usual duplicate and path checks.
+
+A guest worker can exhaust a full slice polling its clock with no future
+deadline. A batch host with a manual clock then advances the stalled round
+at one millisecond per 100,000 instructions, with a one-millisecond minimum.
+A sleep, a slice with no time reads, a clock that already moved and a
+wall-clock session receive no adjustment.
 
 The descriptor package contains `__adf__`, an AID-selected JAR, and a
 `client.bin<decimal BSS size>` image. The loader validates descriptor fields,

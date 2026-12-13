@@ -329,6 +329,40 @@ never settles) and the rules for settling again and for a second launch live in
 `WFEATURE_<platform>_SUSTAIN_TICKS` and `WFEATURE_<platform>_HOLD_TICKS` widen
 the sustained and interactive windows for an investigation.
 
+**Opening and first-frame controls.** KTF initialization, load, construction
+and start use the session step allowance, subject to `WFEATURE_KTF_MAX_STEPS`.
+If none of the five keys moves a settled opening, the probe checks one
+press-length interval with nothing held and then retries fire once if the
+screen stayed quiet. Automatic movement restarts settling. The two idle
+windows together allow 65,536 ticks. Each idle observation has a separate
+billion-instruction ceiling checked between ticks. Exhaustion reports an
+error for that archive. The stage timeout still limits the whole Go test.
+
+An LGT title that only presented black after its normal boot window gets
+one fire press for up to 16 ticks. The probe releases it even on error and
+requires lit pixels. The interactive test then settles the screen and needs
+another key. A certificate and data export without an application is a
+reported skip in the platform folder. Automatic detection does not claim it.
+
+A cache-disabled check on eight KTF and four LGT archives covered the five
+earlier failures, three long input probes and four controls. The three
+lower KTF probes had rejected a launch at ten million instructions. All
+eight reached a first frame with the session allowance. Three workers had
+kept polling at 0, 16.667 or 33.334 ms. One now answered fire and two kept
+animating through the settle window. On a fourth title the initial press
+preceded the notice's input threshold. Both launches stayed on that notice
+for 65,536 idle ticks with the original sequence. Fire after 64 quiet ticks
+changed it within two ticks. Six KTF input probes passed, two were inconclusive.
+
+One LGT title remained black through 1,200 idle ticks on both visits.
+Pressing fire at tick 60 or 300 produced content two ticks later and a
+separate press changed the settled screen in 14 ticks. Five files in a
+second export also occur in the complete installation. That export was
+skipped on all three rungs, and the other three packages passed. All eleven
+executable packages completed separate release CLI runs on empty saves and
+again on their own writes. Both endpoint images were inspected for each.
+Reaching an introduction or notice alone does not establish gameplay.
+
 ```sh
 make acceptance                                  # all three platforms, compared with the newest record
 make acceptance ARGS="-platform ktf"

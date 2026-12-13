@@ -1,6 +1,7 @@
 package lgt
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
@@ -107,4 +108,30 @@ func TestDescriptorlessSyncExport(t *testing.T) {
 	open(map[string][]byte{"WEBSYNC1.jar": zipOf(t, map[string][]byte{"binary.mod": []byte("unrelated")})}, false)
 	open(map[string][]byte{"WEBSYNC1.jar": jar, "another.jar": jar}, false)
 	open(map[string][]byte{"outer/inner/WEBSYNC1.jar": jar}, false)
+}
+
+func TestDataOnlyExportRequiresCertificateAndRecordsWithoutProgram(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		extra    map[string][]byte
+		dataOnly bool
+	}{
+		{"records", map[string][]byte{"state.dat": {1}, "index.lst": {2}}, true},
+		{"certificate alone", nil, false},
+		{"unrecognized file", map[string][]byte{"state.dat": {1}, "extra": {2}}, false},
+		{"descriptor", map[string][]byte{"app_info": []byte("AID=fixture"), "state.dat": {1}}, false},
+		{"broken program", map[string][]byte{"bad.jar": {0}, "state.dat": {1}}, false},
+		{"empty record", map[string][]byte{"state.dat": {}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string][]byte{"cert.c2s": {1}}
+			for k, v := range tc.extra {
+				files[k] = v
+			}
+			_, err := Open(zipOf(t, files))
+			if err == nil || errors.Is(err, ErrDataOnlyArchive) != tc.dataOnly {
+				t.Fatalf("error=%v, want data only=%t", err, tc.dataOnly)
+			}
+		})
+	}
 }

@@ -152,23 +152,27 @@ func Open(data []byte) (*Archive, error) {
 	if !ok {
 		// Some installers write the payload under the unassigned AID. The
 		// descriptor still identifies the application and its save owner.
-		placeholder, found := findEntry(files, "00000000.jar")
-		if !found {
-			return nil, fmt.Errorf("KTF archive has no AID JAR %q", jarName)
-		}
+		var candidate string
 		for name := range files {
-			if strings.EqualFold(path.Ext(name), ".jar") && !strings.EqualFold(name, "00000000.jar") {
+			if !strings.EqualFold(path.Ext(name), ".jar") {
+				continue
+			}
+			if candidate != "" {
 				return nil, fmt.Errorf("KTF archive has no unambiguous AID JAR %q", jarName)
 			}
+			candidate = name
 		}
-		jarName, jarData = "00000000.jar", placeholder
+		if !strings.EqualFold(candidate, "00000000.jar") && !malformedAIDSuffix(descriptor.AID, candidate) {
+			return nil, fmt.Errorf("KTF archive has no AID JAR %q", jarName)
+		}
+		jarName, jarData = candidate, files[candidate]
 	}
 	jar, err := OpenJAR(jarData)
 	if err != nil {
 		return nil, fmt.Errorf("open KTF JAR %q: %w", jarName, err)
 	}
 	if !ok && !bytes.Contains(jar.Client.Data, []byte("\x00"+descriptor.MainClass+"\x00")) {
-		return nil, fmt.Errorf("KTF placeholder JAR does not name the descriptor's main class %q", descriptor.MainClass)
+		return nil, fmt.Errorf("KTF fallback JAR does not name the descriptor's main class %q", descriptor.MainClass)
 	}
 	return &Archive{
 		Descriptor: descriptor,
@@ -176,6 +180,19 @@ func Open(data []byte) (*Archive, error) {
 		Files:      files,
 		JAR:        jar,
 	}, nil
+}
+
+// One export has a letter outside the hexadecimal alphabet in the last
+// position. Never substitute a different valid AID, even for the same class.
+func malformedAIDSuffix(aid, name string) bool {
+	if len(aid) != 8 || len(name) != 12 || !strings.EqualFold(aid[:7], name[:7]) {
+		return false
+	}
+	if _, err := strconv.ParseUint(aid, 16, 32); err != nil {
+		return false
+	}
+	c := name[7]
+	return 'G' <= c && c <= 'Z' || 'g' <= c && c <= 'z'
 }
 
 func OpenJAR(data []byte) (*JAR, error) {

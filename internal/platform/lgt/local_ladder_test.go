@@ -141,7 +141,7 @@ func TestLocalLGTArchivesSustainAFrame(t *testing.T) {
 	eachLocalLGTArchive(t, func(t *testing.T, _ string, launch func(*testing.T) lgtLadderSession) {
 		for launched := 1; ; launched++ {
 			session := launch(t)
-			painted, ticks, why := tickToFirstFrame(session)
+			painted, ticks, why := tickToFirstFrame(t, session)
 			if !painted {
 				// The boot rung already reports this archive, and reporting it
 				// twice would count one defect as two.
@@ -183,7 +183,7 @@ func TestLocalLGTArchivesAnswerAKey(t *testing.T) {
 			// the repeat to read; see the relaunch below.
 			had := ladder.Footprint(saves)
 			session := launch(t)
-			painted, ticks, why := tickToFirstFrame(session)
+			painted, ticks, why := tickToFirstFrame(t, session)
 			if !painted {
 				t.Skipf("%s in %d ticks, which the boot rung below this one reports", why, ticks)
 			}
@@ -384,7 +384,7 @@ func eachLocalLGTArchive(t *testing.T, ask func(t *testing.T, saves string, laun
 // covers a title that ran out of ticks, one that ended itself, and one whose
 // first tick refused, and a rung that reported all three the same way would
 // send whoever read it to the wrong place.
-func tickToFirstFrame(session lgtLadderSession) (painted bool, ticks int, why string) {
+func tickToFirstFrame(t *testing.T, session lgtLadderSession) (painted bool, ticks int, why string) {
 	for ; ticks < localLadderBootTicks; ticks++ {
 		if session.Flushes() > 0 && framePainted(session) {
 			return true, ticks, ""
@@ -396,7 +396,41 @@ func tickToFirstFrame(session lgtLadderSession) (painted bool, ticks int, why st
 			return false, ticks, fmt.Sprintf("the title refused a tick before it painted: %v", err)
 		}
 	}
+	extra, err := wakeBlankFrame(t, session)
+	ticks += extra
+	if err != nil {
+		return false, ticks, fmt.Sprintf("first frame key: %v", err)
+	}
+	if session.Flushes() > 0 && framePainted(session) {
+		return true, ticks, ""
+	}
 	return false, ticks, "nothing was painted"
+}
+
+// A title may flush a blank frame and wait for a key before drawing.
+// The wake press is released before settling. Only a later, independent
+// press against a settled screen can qualify as an interactive response.
+func wakeBlankFrame(t *testing.T, session lgtLadderSession) (int, error) {
+	t.Helper()
+	if session.Flushes() == 0 || framePainted(session) {
+		return 0, nil
+	}
+	key, ok := ktf.KeyCodeByName("fire")
+	if !ok {
+		t.Fatal("missing fire key")
+	}
+	t.Log("blank frame after idle boot, trying one fire press")
+	session.SendKey(true, uint32(key))
+	defer session.SendKey(false, uint32(key))
+	for n := 1; n <= localLadderHoldTicks; n++ {
+		if err := session.Tick(t.Context()); err != nil {
+			return n, err
+		}
+		if framePainted(session) {
+			return n, nil
+		}
+	}
+	return localLadderHoldTicks, nil
 }
 
 // framePainted reports whether the presented frame has anything lit in it. An

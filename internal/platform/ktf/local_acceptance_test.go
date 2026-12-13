@@ -22,9 +22,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
 
-const localInitializationAcceptanceMaxSteps = 10_000_000
-
-// The startApp probe allows more work: real games run tens of millions of
+// Initialization and startApp share the session allowance: real games run tens of millions of
 // instructions of table decompression before first returning.
 //
 // **It is the session's own ceiling, taken rather than copied.** A probe with
@@ -170,7 +168,7 @@ func TestLocalKTFArchivesInitialize(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localInitializationAcceptanceMaxSteps})
+			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localAcceptanceMaxSteps(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +253,7 @@ func TestLocalKTFArchivesLoadMainClass(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localInitializationAcceptanceMaxSteps})
+			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localAcceptanceMaxSteps(t)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -314,7 +312,7 @@ func TestLocalKTFArchivesConstructMainClass(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localInitializationAcceptanceMaxSteps})
+			client, err := LoadClient(archive.JAR.Client, armcore.CoreOptions{MaxSteps: localAcceptanceMaxSteps(t)})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -50,9 +50,11 @@ func TestLocalLGTArchivesBootAndPaint(t *testing.T) {
 			ctx := t.Context()
 			session := startLGTLadderSession(t, data, t.TempDir())
 
+			exited := false
 			for tick := 0; tick < localAcceptanceTicks; tick++ {
 				if err := session.Tick(ctx); err != nil {
 					if errors.Is(err, lgt.ErrGuestExited) {
+						exited = true
 						break
 					}
 					t.Fatalf("tick %d: %v\n\n%s", tick, err, lgt.FormatSVCTrace(session.SVCTrace()))
@@ -60,6 +62,11 @@ func TestLocalLGTArchivesBootAndPaint(t *testing.T) {
 			}
 			if session.Flushes() == 0 {
 				t.Fatal("the title never asked to present a frame")
+			}
+			if !exited {
+				if _, err := wakeBlankFrame(t, session); err != nil {
+					t.Fatalf("first frame key: %v", err)
+				}
 			}
 			frame, width, height, _ := session.Frame()
 			if width == 0 || height == 0 {
