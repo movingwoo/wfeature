@@ -1,4 +1,5 @@
 // Opt-in browser checks for unchanged frames and explicit redraw boundaries.
+import { measureInputLatency } from "./input-latency.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -150,6 +151,13 @@ try {
   await page.waitForFunction(() => frameProbe.draws > 0);
   assert.equal((await snapshot()).hash, first.hash);
   check("new connection restores a static canvas through the page client");
+
+  result.latency = { keyboard: await measureInputLatency(page, false, 0x102030) };
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  result.latency.pointer = await measureInputLatency(page, true, 0x00ffff);
+  await page.setViewportSize(desktop);
+  check("keyboard and narrow-viewport keypad edges produce the expected canvas colors");
 
   before = await snapshot();
   await page.keyboard.down("Space");

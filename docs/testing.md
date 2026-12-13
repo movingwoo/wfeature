@@ -1063,6 +1063,19 @@ PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
   node web/acceptance/frame-delivery.mjs build/release/wfeature-server chromium
 ```
 
+Run with `webkit` as well. The report includes `latency.keyboard` at
+1280 × 1000 and `latency.pointer` at 390 × 844. Each records 20 presses
+and 20 releases with per-edge observations and nearest-rank p50, p95 and
+maximum milliseconds. The clock starts on the captured DOM event. The
+first animation callback that reads the expected opaque fixture pixel
+ends the interval. The fixture paints yellow for a press, cyan for a
+release and magenta for repeat. An unchanged or unrelated redraw cannot
+finish a sample. A missing event or expected color fails after three seconds.
+The page reads its canvas during this probe only. This includes browser
+scheduling and readback, and ends before the display panel presents the
+image. Narrow-window mouse input exercises the keypad in a desktop browser.
+Physical touch and display timing still require devices.
+
 `WFEATURE_FRAME_ARCHIVE` may name a local archive under `var/games` for an
 additional six-second original-scale probe. The runner uses isolated game and
 save directories and records results under `var/acceptance`. It exercises
