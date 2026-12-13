@@ -362,7 +362,7 @@ var wideDrawArgs = map[uint16]int{
 	0x1b: 0, 0x1c: 0, 0x1d: 0, 0x1e: 0, 0x1f: 0, 0x20: 1, 0x22: 4, 0x23: 0, 0x25: 1, 0x26: 1, 0x27: 3, 0x28: 4, 0x29: 1, 0x2a: 2, 0x2b: 1, 0x2c: 1, 0x2d: 2,
 	0x30: 1, 0x31: 1, 0x32: 1, 0x33: 1, 0x36: 1, 0x37: 5, 0x38: 3, 0x39: 7, 0x3a: 0, 0x3b: 0, 0x3c: 3, 0x3e: 5,
 	0x42: 4, 0x43: 3, 0x44: 3, 0x45: 4, 0x46: 4, 0x47: 5, 0x48: 5, 0x49: 5, 0x4a: 4, 0x4b: 4, 0x4c: 4,
-	0x51: 0, 0x52: 0, 0x55: 3, 0x56: 3, 0x57: 3, 0x58: 3, 0x59: 4, 0x5a: 4, 0x5b: 9, 0x5f: 0, 0x60: 4, 0x187: 5,
+	0x51: 0, 0x52: 0, 0x54: 4, 0x55: 3, 0x56: 3, 0x57: 3, 0x58: 3, 0x59: 4, 0x5a: 4, 0x5b: 9, 0x5f: 0, 0x60: 4, 0x187: 5,
 	0xf094: 3, 0xf095: 4, 0xf096: 4, 0xf097: 5, 0xf098: 7, 0xf099: 8,
 }
 
@@ -386,7 +386,7 @@ func (s *wideScreen) drawingWork(id uint16, a []int32) int {
 	switch id {
 	case 0x36, 0x38, 0x3a, 0x3b, 0x51, 0x52:
 		return full
-	case 0x5f, 0x60:
+	case 0x54, 0x5f, 0x60:
 		return 2 * full
 	case 0x37, 0x39, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c:
 		rect = wideRect(a).intersect(s.g.clip)
@@ -507,6 +507,11 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 		if err != nil {
 			return err
 		}
+		// A sprite with its own colors can pass an empty descriptor in
+		// slot zero. Leave the previously packed override intact.
+		if a[1] == 0 && kind[0] == 0 {
+			return nil
+		}
 		if kind[0] < 2 || kind[0] > 7 {
 			return fmt.Errorf("SGS v4 palette type %d", kind[0])
 		}
@@ -619,6 +624,15 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 		copy(s.back, s.g.pixels)
 	case 0x52:
 		copy(s.g.pixels, s.back)
+	case 0x54:
+		if a[0] < 0 || a[0] > 1 || a[3] < 0 || a[3] > 1 {
+			return nil
+		}
+		dst := s.g.pixels
+		if a[0] == 1 {
+			dst = s.back
+		}
+		scrollScriptPixels(dst, s.g.width, s.g.height, 4, int(a[1]), int(a[2]), a[3] == 1)
 	case 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b:
 		d, err := resource(a[2])
 		if err != nil {
@@ -714,12 +728,11 @@ func (s *wideScreen) override(img *wideBitmap, kind byte, vm *sgsvm.WideVM, addr
 		if kind < 5 {
 			c = c >> uint(4-4*(i%2)) & 15
 		}
-		if c == 4 {
+		// Overrides use the same reserved and unused selectors as an
+		// embedded palette. A short color list can have padding here.
+		if c == 4 || int(c) >= len(s.palette) {
 			img.colors[i] = wideTransparent
 			continue
-		}
-		if int(c) >= len(s.palette) {
-			return fmt.Errorf("SGS v4 palette selector %d", c)
 		}
 		img.colors[i] = s.palette[c]
 	}

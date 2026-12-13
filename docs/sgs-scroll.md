@@ -5,6 +5,19 @@ transform. The implementation follows analysis of the original runtime;
 this private SGS operation is not a WIPI API. No original code or assets are
 incorporated.
 
+## Version 4
+
+Word service `0x54` uses the same argument order and modes with four signed
+32-bit words. The renderer moves whole RGBA pixels. It bounds offsets before
+multiplying by the row stride and charges the work before copying. A blank
+scroll at or beyond a full dimension whites the selected buffer. The earlier
+runtime's oversized drawing-buffer clear remains specific to opcode `0xce`.
+
+The [observed script](history/test-corpus-2026-12-12.md#word-script-play)
+scrolls the backup, restores it with `0x52`, draws the newly exposed strip
+and saves the result with `0x51`. Wrap and oversized offsets have fixture
+coverage. The observed calls used blank mode.
+
 ## Arguments and selected buffer
 
 The callback handler at `0x41cd00` consumes four signed 16-bit arguments in

@@ -9,6 +9,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
@@ -359,6 +360,12 @@ func prepareSessionCheckpoint(archive *Archive, identity [32]byte, checkpoint ba
 	}
 	if client.runtime != nil {
 		client.runtime.LegacyGraphicsContext = saved.GraphicsContext != graphicsContextHandset
+		if client.revision.Has(compatibility.KTFDialCheckpoint) {
+			if err := client.runtime.restoreOfflineDial(); err != nil {
+				client.StopThreads()
+				return nil, err
+			}
+		}
 	}
 	if record.Version >= 5 {
 		if client.runtime == nil {
@@ -387,6 +394,41 @@ func prepareSessionCheckpoint(archive *Archive, identity [32]byte, checkpoint ba
 	client.WholeFrameFlush, client.TitleRepaint = saved.WholeFrameFlush, saved.TitleRepaint
 	prepared.session = &Session{Archive: archive, Client: client, options: options, archiveIdentity: identity}
 	return prepared, nil
+}
+
+// An older slot can already be past MC_netConnect. This revision leaves
+// request 1 set when the refused socket times out during operation 31.
+// The detached client owns these words. No code or save file is changed.
+func (rt *initializationRuntime) restoreOfflineDial() error {
+	const (
+		request   = 0x22487c
+		operation = 0x2129dc
+		mode      = 0x22481c
+		socket    = 0x223fbc
+		failed    = 0x22485c
+		busy      = 0x224884
+	)
+	for _, check := range [...]struct{ address, want uint32 }{
+		{request, 1}, {operation, 31}, {mode, 3}, {failed, 0}, {socket, 0xffffffff},
+	} {
+		value, err := rt.ReadWord(check.address)
+		if err != nil || value != check.want {
+			return err
+		}
+	}
+	active, err := rt.ReadWord(busy)
+	if err != nil {
+		return err
+	}
+	switch active {
+	case 1:
+		// Let the guest's next poll close the connection and show its notice.
+		return rt.WriteWord(failed, 1)
+	case 0:
+		// The timeout already closed it. Complete the missed request reset.
+		return rt.WriteWord(request, 0)
+	}
+	return nil
 }
 
 func (prepared *PreparedSession) Discard() {

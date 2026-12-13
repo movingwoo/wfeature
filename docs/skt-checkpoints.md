@@ -124,7 +124,10 @@ persistent file handles.
 
 Version 4 uses the same slot with a separate runtime record. It preserves
 32-bit variable banks and their address relationships, mutable media and its
-allocated capacity, keypad repeat timing and any open text editor. The game
+allocated capacity, keypad repeat timing and any open text editor. For a
+[polling script](history/test-corpus-2026-12-12.md#word-script-play), an
+optional flag records a press awaiting its first timer poll. Older records
+omit it and resume with no pending poll. The game
 resumes with the saved timer deadlines, random generator, audio and vibration.
 The drawing buffer, LCD backup and last presented frame are kept separately so
 a partially drawn frame stays off screen until the next presentation.

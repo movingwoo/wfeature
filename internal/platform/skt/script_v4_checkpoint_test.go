@@ -7,8 +7,72 @@ import (
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/sgsvm"
 )
+
+func TestWideTapReachesOneTimerPoll(t *testing.T) {
+	// Key events overwrite symbol 10. Timer zero samples it into symbol 11.
+	code := []byte{0xff, 0, 0x74, 0, 11, 0, 10, 0, 0xff, 0, 0x74, 0, 10, 0, 0, 0, 0xff, 0}
+	banks := make([][]int32, 12)
+	for i := range banks {
+		banks[i] = []int32{0}
+	}
+	p := &sgsvm.Program{Data: code, CodeEnd: len(code), Wide: &sgsvm.WideProgram{
+		Variables: banks, Entries: [11]int{2: 2, 3: 10},
+	}}
+	ctx := t.Context()
+	registered := compatibility.DigestsForFix(compatibility.SKTScriptPollKeys)
+	if len(registered) == 0 {
+		t.Fatal("missing polling script")
+	}
+	for _, digest := range append(registered, "") {
+		a := &Archive{Script: p, identity: backend.SaveIdentity(code), scriptDigest: digest}
+		fb, _ := backend.NewMemoryFramebuffer(2, 1)
+		store, _ := backend.NewMemorySaveStore(nil)
+		opts := ScriptOptions{Framebuffer: fb, SaveStore: store}
+		s, err := StartScript(ctx, a, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const period = 120 * time.Millisecond
+		s.timers[0] = scriptTimer{period: period, due: period, repeat: true, active: true}
+		for _, action := range []string{"press", "release"} {
+			if err := s.SendKey(ctx, action, '2'); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cp, err := s.CaptureCheckpointWithSession(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if digest == "" && bytes.Contains(cp.Runtime, []byte(`"KeyUnread"`)) {
+			t.Fatal("ordinary checkpoints must retain the existing key record")
+		}
+		prepared, err := prepareWideCheckpoint(a, cp.Runtime, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := prepared.Commit(ctx, s, store, fb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored.Resume()
+		first := int32(255)
+		if digest != "" {
+			first = 2
+		}
+		for _, want := range []int32{first, 255} {
+			if _, err := restored.Advance(ctx, period); err != nil {
+				t.Fatal(err)
+			}
+			if got := restored.wide.Variables[11][0]; got != want || restored.wide.Variables[10][0] != 255 {
+				t.Fatalf("poll = %d, want %d with release delivered", got, want)
+			}
+		}
+		restored.Close()
+	}
+}
 
 func TestWideCheckpointScreenBuffers(t *testing.T) {
 	fb, _ := backend.NewMemoryFramebuffer(3, 1)

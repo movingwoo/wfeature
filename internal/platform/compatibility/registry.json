@@ -2,6 +2,70 @@
   "version": 1,
   "entries": [
     {
+      "id": "ktf-drawn-text-box-keys-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "4903d2723f9dc04d717cabf708c2c80143b319404dc15153f18ff565dfb0de35"
+      },
+      "fixes": [
+        "ktf.drawn_text_box_keys"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-12.md#keypad-entry"
+    },
+    {
+      "id": "ktf-immediate-dial-error-001",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "9723dd2bc6cbbf3c3a57eb1c148255bcf58099cec612cd636b8e3fefdc00f5d3"
+      },
+      "fixes": [
+        "ktf.immediate_dial_error",
+        "ktf.dial_checkpoint"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-12.md#offline-dial"
+    },
+    {
+      "id": "ktf-brew-compact-display-008",
+      "platform": "ktf",
+      "match": {
+        "kind": "native_module",
+        "sha256": "cdc13294db88883ac996691241a6c573c3543b62925baf438e893477b82d3291"
+      },
+      "fixes": [
+        "ktf.brew_compact_display",
+        "ktf.brew_centered_checkpoint"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-12.md#fixed-displays"
+    },
+    {
+      "id": "skt-display-176x178-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "d9e45a45e3f82d56717333edd069dfe6b13fc532c9298579b1343c0ab4a68dea"
+      },
+      "fixes": [
+        "skt.display_176x178"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-12.md#fixed-displays"
+    },
+    {
+      "id": "skt-script-slot-sentinel-001",
+      "platform": "skt",
+      "match": {
+        "kind": "script_image",
+        "sha256": "89ad83ce9dc44f082a76c4126ddfc2433df329a0b87bd77d5ffeab66ecc95232"
+      },
+      "fixes": [
+        "skt.script_display_176x180",
+        "skt.script_poll_keys",
+        "skt.script_slot_sentinel"
+      ],
+      "evidence": "docs/history/test-corpus-2026-12-12.md#word-script-play"
+    },
+    {
       "id": "skt-map-yield-001",
       "platform": "skt",
       "match": {

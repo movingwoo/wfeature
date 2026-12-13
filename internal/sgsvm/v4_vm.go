@@ -152,7 +152,14 @@ func (v *WideVM) location(mode uint16) int {
 	case 0:
 		index = v.read(v.symbol(int(v.word()), int32(v.word())))
 	case 1:
-		index = v.read(v.symbol(int(v.word()), 0))
+		subscript := int(v.word())
+		index = v.read(v.symbol(subscript, 0))
+		if slot := v.program.Wide.SlotSentinel; index == -1 && slot != nil &&
+			subscript == slot.IndexSymbol && id >= slot.FirstBank && id <= slot.LastBank &&
+			id > 0 && id < len(v.Variables) && slot.Slots > 0 &&
+			len(v.Variables[id]) == slot.Slots && len(v.Variables[id-1]) == slot.Slots {
+			return v.symbol(id-1, int32(slot.Slots-1))
+		}
 	case 2:
 		index = int32(v.word())
 	}

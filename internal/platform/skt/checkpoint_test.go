@@ -8,12 +8,60 @@ import (
 	"testing"
 	"time"
 
+	"github.com/movingwoo/wfeature/internal/api/skvm"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
 )
 
 //go:embed testdata/checkpoint.jar
 var javaCheckpointJAR []byte
+
+func TestRestoreFixedCanvasRebindsGraphicsAndBuffers(t *testing.T) {
+	a, err := Open(javaCheckpointJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRuntime(a, Options{Framebuffer: newTestFramebuffer(t, 240, 320)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.VM.Close()
+	class := a.MainClass.Name
+	for name, value := range map[string]int32{"X": 32, "Y": 71, "cY": 222} {
+		if err := r.VM.SetStaticFieldValue(class, name, "I", jvm.IntValue(value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.screenGraphics(paintRect{maxX: 176, maxY: 222})
+	g := r.screenGraphicsContext
+	g.translateX, g.translateY = 32, 71
+	r.refreshFrame = make([]byte, len(r.frameRGBA))
+	r.checkpointSurface.rgba = make([]byte, len(r.frameRGBA))
+	start := (71*240 + 32) * 4
+	r.frameRGBA[start], r.refreshFrame[start], r.checkpointSurface.rgba[start] = 1, 2, 3
+	if err := r.restoreFixedCanvas(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		class, name string
+		want        int32
+	}{
+		{class, "X", 0}, {class, "Y", 0}, {class, "cY", 178},
+		{skvm.XDisplayClass, "width", 176}, {skvm.XDisplayClass, "height2", 178},
+	} {
+		if v, ok := r.VM.StaticFieldValue(tc.class, tc.name, "I"); !ok || v != jvm.IntValue(tc.want) {
+			t.Errorf("%s.%s = %v, want %d", tc.class, tc.name, v, tc.want)
+		}
+	}
+	if g.width != 176 || g.height != 178 || g.translateX != 0 || g.translateY != 0 || g.deviceClip != (paintRect{maxX: 176, maxY: 178}) || &g.pixels[0] != &r.frameRGBA[0] {
+		t.Fatal("screen graphics lost its handset or backing storage")
+	}
+	for i, b := range [][]byte{g.pixels, r.refreshFrame, r.checkpointSurface.rgba} {
+		if len(b) != 176*178*4 || b[0] != byte(i+1) {
+			t.Fatalf("screen plane %d was not preserved", i)
+		}
+	}
+}
 
 func checkpointJavaInt(t *testing.T, runtime *Runtime, field string) int32 {
 	t.Helper()

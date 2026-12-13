@@ -76,8 +76,14 @@ func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 	if w, h, ok := packagedScreenFromNames(archive.Entries); ok {
 		return w, h, true
 	}
-	if archive.MainClass != nil && compatibility.HasFix("skt", compatibility.JavaClassSet, archive.clipCodeDigest(), compatibility.SKTCompactDisplay) {
-		return 128, 160, true
+	if archive.MainClass != nil {
+		digest := archive.clipCodeDigest()
+		switch {
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTCompactDisplay):
+			return 128, 160, true
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x178):
+			return 176, 178, true
+		}
 	}
 	return 0, 0, false
 }

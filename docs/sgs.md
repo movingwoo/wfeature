@@ -60,13 +60,18 @@ addresses and exact descriptor data sizes within a 4 MiB image. Mutable
 media belongs to the session. The shared CLI and browser use the same bounded
 interpreter, timer clock, file store and audio timeline.
 
-The usual display is 240 × 320. One fixed-layout revision selects a
-176 × 201 drawable area on the automatic handset. A key press supplies its
-handset code and a release supplies 255. The renderer handles indexed images, palette overrides,
+The usual display is 240 × 320. Two fixed-layout revisions select
+176 × 201 and 176 × 180 on the automatic handset. A key press supplies its
+handset code and a release supplies 255. One [polling revision](history/test-corpus-2026-12-12.md#word-script-play)
+keeps a tap visible through its next main timer callback. Its parallel arrays
+also use a registered empty slot alias. Other direct indexes retain their
+declared bounds. The renderer handles indexed images, palette overrides,
 text, the drawing and backup buffers and presentation. A high bit in an
 indexed bitmap's type selects 16-bit dimensions and signed 16-bit anchors.
 Packed sounds pass
-through the shared SMAF decoder. Regular files and the 64-byte user NV area
+through the shared SMAF decoder. Service `0x8a` reads the volume on the
+0–10 scale used by `0x8b`. Service `0x54` [scrolls a buffer](sgs-scroll.md#version-4).
+Regular files and the 64-byte user NV area
 start with their archived contents when present. Changed data persists in
 the title's save directory. A quick load restores the last presented frame and
 resumes the saved timers and input state. Later ordinary saves remain current.

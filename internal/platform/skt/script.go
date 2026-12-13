@@ -48,6 +48,7 @@ type ScriptSession struct {
 	wideFiles     [15]wideFileHandle
 	wideHeld      int16
 	wideKeyDue    time.Duration
+	wideKeyUnread bool // timer zero has not yet sampled the last press
 	wideEditor    *wideEditor
 	graphics      *scriptGraphics
 	options       ScriptOptions
@@ -239,6 +240,14 @@ func (s *ScriptSession) Advance(ctx context.Context, elapsed time.Duration) (tim
 		}
 		if err := s.event(ctx, 2, int16(i)); err != nil {
 			return 0, err
+		}
+		if s.wideKeyUnread && (i == 0 || !s.timers[0].active) {
+			s.wideKeyUnread = false
+			if s.wideHeld == 0 && !s.Exited() {
+				if err := s.event(ctx, 3, 255); err != nil {
+					return 0, err
+				}
+			}
 		}
 		if s.wideEditor != nil {
 			return time.Duration(float64(16*time.Millisecond) / speed), nil

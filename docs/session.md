@@ -238,6 +238,12 @@ as `quickSave` does, and then replaces the running game. The restored game reads
 the saves on disk and writes on top of them. With nothing pending, a load writes
 nothing.
 
+For [four registered revisions](history/test-corpus-2026-12-12.md#restoring-earlier-checkpoints),
+quick load also recovers an earlier offline wait or keypad target, or applies
+the automatic handset to a playfield saved at 240×320. A manual size disables
+these two screen adjustments. The original slot remains available until the
+next quick save.
+
 SKT Java quick saves from before stroke styles restore graphics with a solid
 stroke. LGT Java quick saves from before widget bounds restore those bounds
 as zero and preserve the widget's text and focus. New slots record dotted

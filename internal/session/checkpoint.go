@@ -392,6 +392,11 @@ func restoreEngine(ctx context.Context, archive []byte, checkpoint backend.Check
 		if prepared.Speed() != backend.ClampSpeed(saved.Speed) {
 			return nil, fmt.Errorf("SKT checkpoint guest and repeat speeds disagree")
 		}
+		if options.Width == 0 && options.Height == 0 {
+			if err := prepared.ApplyAutomaticScreen(); err != nil {
+				return nil, err
+			}
+		}
 		surface, err := restoredSurface(prepared.Frame())
 		if err != nil {
 			return nil, err

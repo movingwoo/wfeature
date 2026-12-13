@@ -16,11 +16,51 @@ import (
 	"time"
 	"weak"
 
+	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/testfixture"
 )
+
+func TestRestoreOfflineDialOnlyRepairsPendingRefusal(t *testing.T) {
+	client, rt := newTestRuntime(t)
+	if err := client.Core().Memory().Map(0x210000, 0x15000, armcore.PermissionReadWrite); err != nil {
+		t.Fatal(err)
+	}
+	write := func(addr, value uint32) {
+		t.Helper()
+		if err := rt.WriteWord(addr, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(0x22481c, 3)
+	for _, tc := range []struct {
+		operation, socket, active, request, failure uint32
+	}{
+		{31, 0xffffffff, 1, 1, 1}, // the next poll must report the failure
+		{31, 0xffffffff, 0, 0, 0}, // the timeout has already reported it
+		{31, 0, 1, 1, 0},
+		{30, 0xffffffff, 1, 1, 0},
+		{31, 0xffffffff, 2, 1, 0},
+	} {
+		write(0x2129dc, tc.operation)
+		write(0x223fbc, tc.socket)
+		write(0x224884, tc.active)
+		write(0x22487c, 1)
+		write(0x22485c, 0)
+		for range 2 {
+			if err := rt.restoreOfflineDial(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for addr, want := range map[uint32]uint32{0x22487c: tc.request, 0x22485c: tc.failure, 0x224884: tc.active} {
+			if got, err := rt.ReadWord(addr); err != nil || got != want {
+				t.Fatalf("%+v: word %x = %d, want %d: %v", tc, addr, got, want, err)
+			}
+		}
+	}
+}
 
 func checkpointFixtureSession(t *testing.T, fixture continuationFixture, store backend.SaveStore) *Session {
 	t.Helper()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 )
 
 // Stock forms and the toolkit's explicitly positioned form traverse their
@@ -122,7 +123,14 @@ func (rt *initializationRuntime) dispatchTextFormKey(event, key int32) (bool, er
 	delete(rt.runtimeObjects, held)
 	form, ok := rt.textButtonForm()
 	if !ok {
-		return false, nil
+		if !rt.client.revision.Has(compatibility.KTFDrawnTextBoxKeys) {
+			return false, nil
+		}
+		taken, err := rt.pressDrawnTextBoxKey(key)
+		if taken {
+			rt.runtimeObjects[held] = rt.topCard()
+		}
+		return taken, err
 	}
 	rt.runtimeObjects[held] = form.shell
 	if rt.hostCarrierInFlight() {
@@ -186,6 +194,40 @@ func (rt *initializationRuntime) dispatchTextFormKey(event, key int32) (bool, er
 		return true, err
 	}
 	return true, nil
+}
+
+// One card draws a focused box without forwarding its keypad presses.
+// A later paint can drop the box without removing focus. Only the current
+// paint can claim a press, and the form dispatcher pairs it with its release.
+func (rt *initializationRuntime) pressDrawnTextBoxKey(key int32) (bool, error) {
+	if key != KeyClear && key != KeyStar && key != KeyHash && (key < KeyNum0 || key > KeyNum9) {
+		return false, nil
+	}
+	if rt.hostCarrierInFlight() {
+		return false, nil
+	}
+	// Older checkpoints omitted the last paint's field. If the first
+	// keypad edit beats the next paint, let the card identify the box
+	// before dispatching it. Focus alone can outlive the name screen.
+	if card := rt.restoredTextCard; card != nil && card == rt.topCard() {
+		rt.restoredTextCard = nil
+		rt.RepaintPending = true
+		if _, err := rt.paintTopCard(); err != nil {
+			return true, err
+		}
+	}
+	if rt.lastPaintedCard == nil || rt.lastPaintedCard != rt.topCard() {
+		return false, nil
+	}
+	field := rt.drawnTextComponent()
+	if box, _, _ := rt.client.lwcTextInputKind(field); !box || !rt.client.textInputComponentUsable(field, false, false) {
+		return false, nil
+	}
+	_, err := runtimeTextComponentKeyNotify(rt, rt.client.vm, []jvm.Value{jvm.ReferenceValue(field), jvm.IntValue(KeyPressed), jvm.IntValue(key)})
+	if err != nil {
+		return true, err
+	}
+	return true, rt.publishTextComponent(field)
 }
 
 func selectedChoice(choice *jvm.Object) (*jvm.Array, int) {

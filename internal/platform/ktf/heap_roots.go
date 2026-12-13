@@ -10,10 +10,15 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
 const maxHeapRootRecords = 1 << 18
+
+// A null binding means the completed paint had no keypad target. An absent
+// binding means an older checkpoint has yet to observe the restored card.
+const heapDrawnBoxRoot = "$wfeature.drawnBox.v1"
 
 // References are one-based positions in HeapState.Roots, with zero for null.
 // Caller roots keep their original order; platform roots follow them and are
@@ -184,11 +189,24 @@ func (runtime *initializationRuntime) capturePlatformRoots(callers []*jvm.Object
 		if name == heapMediaRoot {
 			return runtimeHeapRoots{}, nil, fmt.Errorf("KTF runtime object uses the reserved media root")
 		}
+		if name == heapDrawnBoxRoot {
+			return runtimeHeapRoots{}, nil, fmt.Errorf("KTF runtime object uses the reserved text box root")
+		}
 		cost += uint64(len(name))
 		if len(name) > 65535 || cost > maxHeapStorageBytes {
 			return runtimeHeapRoots{}, nil, fmt.Errorf("KTF runtime object name exceeds limit")
 		}
 		saved.Objects = append(saved.Objects, heapNamedRoot{Name: []byte(name), Root: roots.add(object)})
+	}
+	if runtime.client.revision.Has(compatibility.KTFDrawnTextBoxKeys) && runtime.restoredTextCard == nil {
+		var field *jvm.Object
+		if runtime.lastPaintedCard != nil && runtime.lastPaintedCard == runtime.topCard() {
+			candidate := runtime.drawnTextComponent()
+			if box, _, _ := runtime.client.lwcTextInputKind(candidate); box {
+				field = candidate
+			}
+		}
+		saved.Objects = append(saved.Objects, heapNamedRoot{Name: []byte(heapDrawnBoxRoot), Root: roots.add(field)})
 	}
 	media, err := runtime.captureMediaRoots()
 	if err != nil {
@@ -402,8 +420,22 @@ func (runtime *initializationRuntime) adoptPlatformRoots(saved runtimeHeapRoots,
 	runtime.pendingSerial, runtime.jletListeners = list(saved.PendingSerial), list(saved.JletListeners)
 	runtime.serialDueAt = saved.SerialDue.restore(now)
 	runtime.runtimeObjects = make(map[string]*jvm.Object, len(saved.Objects))
+	runtime.restoredTextCard = nil
+	if runtime.client.revision.Has(compatibility.KTFDrawnTextBoxKeys) {
+		runtime.restoredTextCard = runtime.topCard()
+	}
 	for _, binding := range saved.Objects {
 		if string(binding.Name) == heapMediaRoot {
+			continue
+		}
+		if string(binding.Name) == heapDrawnBoxRoot {
+			card, field := runtime.restoredTextCard, object(binding.Root)
+			if box, _, _ := runtime.client.lwcTextInputKind(field); box && card != nil {
+				runtime.lastPaintedCard = card
+				runtime.paintedText = []*jvm.Object{field}
+				runtime.lastPaintedText = runtime.paintedText
+			}
+			runtime.restoredTextCard = nil
 			continue
 		}
 		runtime.runtimeObjects[string(binding.Name)] = object(binding.Root)

@@ -115,6 +115,11 @@ func TestWideMediaAllocationAndSound(t *testing.T) {
 			t.Fatal(vm.Resources[0].Data)
 		}
 		testWideStorageCall(t, s, vm, 0x82, 1)
+		testWideStorageResult(t, s, vm, 10, 0x8a)
+		testWideStorageCall(t, s, vm, 0x8b, 6)
+		testWideStorageResult(t, s, vm, 6, 0x8a)
+		testWideStorageCall(t, s, vm, 0x8b, 12)
+		testWideStorageResult(t, s, vm, 10, 0x8a)
 		s.audio.Advance(25 * time.Millisecond)
 		if sink.on != 1 {
 			t.Fatalf("notes %d", sink.on)

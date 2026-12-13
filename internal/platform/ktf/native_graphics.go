@@ -59,6 +59,7 @@ var nativeDefaultGround = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 // nativeScreen is the frame the title draws into.
 type nativeScreen struct {
 	frame    *image.RGBA
+	viewport image.Rectangle // empty exposes the entire drawing surface
 	presents int
 	draws    int
 	blits    []NativeBlit
@@ -66,6 +67,13 @@ type nativeScreen struct {
 	// what says a screen is empty because a factory refused rather than
 	// because the title drew nothing.
 	missed int
+}
+
+func (screen *nativeScreen) visibleBounds() image.Rectangle {
+	if screen.viewport.Empty() {
+		return screen.frame.Bounds()
+	}
+	return screen.viewport
 }
 
 // installScreen registers the screen interface.
@@ -102,8 +110,12 @@ func (platform *NativePlatform) FrameDigest() uint64 {
 	// Client.FrameDigest answers with too — one route runner reads both.
 	const offset64, prime64 = uint64(14695981039346656037), uint64(1099511628211)
 	digest := offset64
-	for _, value := range platform.screen.frame.Pix {
-		digest = (digest ^ uint64(value)) * prime64
+	frame, visible := platform.screen.frame, platform.screen.visibleBounds()
+	for y := visible.Min.Y; y < visible.Max.Y; y++ {
+		start := frame.PixOffset(visible.Min.X, y)
+		for _, value := range frame.Pix[start : start+4*visible.Dx()] {
+			digest = (digest ^ uint64(value)) * prime64
+		}
 	}
 	return digest
 }

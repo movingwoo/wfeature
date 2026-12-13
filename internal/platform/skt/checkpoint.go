@@ -6,8 +6,10 @@ import (
 	"math"
 	"time"
 
+	"github.com/movingwoo/wfeature/internal/api/skvm"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 )
 
 type javaCheckpointState struct {
@@ -276,6 +278,69 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	}
 	success = true
 	return p, nil
+}
+
+// ApplyAutomaticScreen moves one older 240x320 checkpoint to its fixed
+// handset after validation, while the restored workers are still parked.
+// The Canvas cached its translation and clipping height in its initializer.
+// Cropping the old LCD alone would keep clipping every subsequent paint.
+func (p *PreparedJavaSession) ApplyAutomaticScreen() error {
+	r := p.runtime
+	if r.frameWidth != 240 || r.frameHeight != 320 || r.Archive.MainClass == nil ||
+		!compatibility.HasFix("skt", compatibility.JavaClassSet, r.Archive.clipCodeDigest(), compatibility.SKTDisplay176x178) {
+		return nil
+	}
+	return r.restoreFixedCanvas()
+}
+
+func (r *Runtime) restoreFixedCanvas() error {
+	const w, h = 176, 178
+	const x, y = (240 - w) / 2, (320 - h) / 2
+	type field struct {
+		name  string
+		value int32
+	}
+	for _, class := range r.VM.LoadedClasses() {
+		offsetX, _ := r.VM.StaticFieldValue(class, "X", "I")
+		offsetY, _ := r.VM.StaticFieldValue(class, "Y", "I")
+		height, _ := r.VM.StaticFieldValue(class, "cY", "I")
+		if offsetX != jvm.IntValue(x) || offsetY != jvm.IntValue(y) || height != jvm.IntValue(222) {
+			continue
+		}
+		for _, f := range []field{{"X", 0}, {"Y", 0}, {"cY", h}} {
+			if err := r.VM.SetStaticFieldValue(class, f.name, "I", jvm.IntValue(f.value)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range []field{{"width", w}, {"height", h}, {"height2", h}} {
+		if err := r.VM.SetStaticFieldValue(skvm.XDisplayClass, f.name, "I", jvm.IntValue(f.value)); err != nil {
+			return err
+		}
+	}
+	crop := func(pixels []byte) []byte {
+		if len(pixels) == 0 {
+			return nil
+		}
+		dst := make([]byte, w*h*4)
+		for row := 0; row < h; row++ {
+			start := ((row+y)*240 + x) * 4
+			copy(dst[row*w*4:], pixels[start:start+w*4])
+		}
+		return dst
+	}
+	r.frameWidth, r.frameHeight = w, h
+	r.frameRGBA, r.refreshFrame = crop(r.frameRGBA), crop(r.refreshFrame)
+	screen := r.checkpointSurface
+	screen.width, screen.height, screen.rgba = w, h, crop(screen.rgba)
+	bounds := paintRect{maxX: w, maxY: h}
+	if g := r.screenGraphicsContext; g != nil {
+		g.width, g.height, g.pixels = w, h, r.frameRGBA
+		g.clip, g.deviceClip = bounds, bounds
+		g.translateX, g.translateY = 0, 0
+	}
+	r.pendingPaint = r.pendingPaint.intersect(bounds)
+	return r.repaintNewCurrentCanvas(r.currentDisplayable)
 }
 
 // ValidateSaves rebuilds open storage objects while guest threads are detached.

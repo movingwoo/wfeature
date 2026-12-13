@@ -1,6 +1,10 @@
 package skt
 
-import "github.com/movingwoo/wfeature/internal/sgsvm"
+import (
+	"bytes"
+
+	"github.com/movingwoo/wfeature/internal/sgsvm"
+)
 
 func (g *scriptGraphics) scroll(vm *sgsvm.VM) error {
 	a := vm.Args(4)
@@ -23,20 +27,43 @@ func (g *scriptGraphics) scroll(vm *sgsvm.VM) error {
 	if buffer == 1 {
 		dst = g.backup
 	}
-	src := append([]byte(nil), dst...)
-	for y := 0; y < g.height; y++ {
-		for x := 0; x < g.width; x++ {
-			sx, sy := x-dx, y-dy
-			if mode == 1 {
-				sx = (sx%g.width + g.width) % g.width
-				sy = (sy%g.height + g.height) % g.height
-			}
-			value := byte(255)
-			if sx >= 0 && sx < g.width && sy >= 0 && sy < g.height {
-				value = src[sy*g.width+sx]
-			}
-			dst[y*g.width+x] = value
+	scrollScriptPixels(dst, g.width, g.height, 1, dx, dy, mode == 1)
+	return nil
+}
+
+// The indexed and RGBA buffers use the same displacement and white fill.
+// Reduce guest offsets before converting them to byte offsets.
+func scrollScriptPixels(dst []byte, width, height, pixelSize, dx, dy int, wrap bool) {
+	if wrap {
+		dx = (dx%width + width) % width
+		dy = (dy%height + height) % height
+	} else {
+		dx = max(-width, min(width, dx))
+		dy = max(-height, min(height, dy))
+	}
+	if dx == 0 && dy == 0 {
+		return
+	}
+	stride := width * pixelSize
+	src := bytes.Clone(dst)
+	if !wrap {
+		for i := range dst {
+			dst[i] = 255
 		}
 	}
-	return nil
+	left, right := max(0, dx)*pixelSize, min(width, width+dx)*pixelSize
+	for y := 0; y < height; y++ {
+		sy := y - dy
+		if wrap {
+			sy = (sy + height) % height
+		} else if sy < 0 || sy >= height {
+			continue
+		}
+		row := dst[y*stride : (y+1)*stride]
+		old := src[sy*stride : (sy+1)*stride]
+		copy(row[left:right], old[left-dx*pixelSize:])
+		if wrap {
+			copy(row[:left], old[stride-left:])
+		}
+	}
 }

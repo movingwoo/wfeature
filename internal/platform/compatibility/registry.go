@@ -26,6 +26,9 @@ const ScriptImage = "script_image"
 // KTFBREWCompactDisplay selects the fixed 120 by 160 layout of an early BREW applet.
 const KTFBREWCompactDisplay = "ktf.brew_compact_display"
 
+// KTFBREWCenteredCheckpoint retains an applet's cached drawing origin on load.
+const KTFBREWCenteredCheckpoint = "ktf.brew_centered_checkpoint"
+
 // KTFBREWDisplay176x220 selects the 176 by 220 handset of a BREW applet.
 const KTFBREWDisplay176x220 = "ktf.brew_display_176x220"
 
@@ -60,6 +63,12 @@ const KTFNullPageMemory = "ktf.null_page_memory"
 // drops the failure and waits without end.
 const KTFDialFailureNotice = "ktf.dial_failure_notice"
 
+// KTFImmediateDialError selects the client's working synchronous error path.
+const KTFImmediateDialError = "ktf.immediate_dial_error"
+
+// KTFDialCheckpoint identifies the request layout of the older offline wait.
+const KTFDialCheckpoint = "ktf.dial_checkpoint"
+
 // KTFWithheldPrivateFile keeps a named private file of a recognized capture
 // from the guest, for a capture whose file lists saves it does not carry.
 const KTFWithheldPrivateFile = "ktf.withheld_private_file"
@@ -69,6 +78,9 @@ const KTFCharacterPicker = "ktf.character_picker"
 
 // KTFCardCachedText binds a focused component to the string its card displays.
 const KTFCardCachedText = "ktf.card_cached_text"
+
+// KTFDrawnTextBoxKeys supplies keypad edits to a card that only reads its box.
+const KTFDrawnTextBoxKeys = "ktf.drawn_text_box_keys"
 
 // KTFSaveFileTime accepts a recognized client's comparison of the file time
 // its save records with the file's time now, for a save a capture carries.
@@ -81,6 +93,9 @@ const KTFSaveSubscriberKey = "ktf.save_subscriber_key"
 
 // SKTCompactDisplay selects the 128 by 160 handset for a fixed-layout class set.
 const SKTCompactDisplay = "skt.compact_display"
+
+// SKTDisplay176x178 selects a fixed Java canvas on the implicit handset.
+const SKTDisplay176x178 = "skt.display_176x178"
 
 // SKTInclusiveSetClip selects the SKT runtime's inclusive clip correction.
 const SKTInclusiveSetClip = "skt.inclusive_set_clip"
@@ -166,6 +181,15 @@ const SKTScriptInstallIdentity = "skt.script_install_identity"
 // SKTScriptCompactDisplay selects the drawable area of a fixed-layout word script.
 const SKTScriptCompactDisplay = "skt.script_compact_display"
 
+// SKTScriptDisplay176x180 selects a fixed word-script playfield.
+const SKTScriptDisplay176x180 = "skt.script_display_176x180"
+
+// SKTScriptSlotSentinel recognizes an empty slot in parallel symbol banks.
+const SKTScriptSlotSentinel = "skt.script_slot_sentinel"
+
+// SKTScriptPollKeys holds a short tap until the first timer samples it.
+const SKTScriptPollKeys = "skt.script_poll_keys"
+
 // SKTScriptMapProbe gives a missing map byte its empty tile value.
 const SKTScriptMapProbe = "skt.script_map_probe"
 
@@ -213,6 +237,7 @@ type fixScope struct {
 
 var fixScopes = map[string]fixScope{
 	KTFBREWCompactDisplay:       {"ktf", NativeModule},
+	KTFBREWCenteredCheckpoint:   {"ktf", NativeModule},
 	KTFBREWDisplay176x220:       {"ktf", NativeModule},
 	KTFBREWMapTileBounds:        {"ktf", NativeModule},
 	KTFCardViewport:             {"ktf", NativeModule},
@@ -220,8 +245,11 @@ var fixScopes = map[string]fixScope{
 	KTFBREWMissingAppletInfo:    {"ktf", NativeModule},
 	KTFBREWPackagedCertificate:  {"ktf", NativeModule},
 	KTFCardCachedText:           {"ktf", NativeModule},
+	KTFDrawnTextBoxKeys:         {"ktf", NativeModule},
 	KTFCharacterPicker:          {"ktf", NativeModule},
 	KTFDialFailureNotice:        {"ktf", NativeModule},
+	KTFImmediateDialError:       {"ktf", NativeModule},
+	KTFDialCheckpoint:           {"ktf", NativeModule},
 	KTFNullPageMemory:           {"ktf", NativeModule},
 	KTFSaveFileTime:             {"ktf", NativeModule},
 	KTFSaveOwnerHandset:         {"ktf", NativeModule},
@@ -247,6 +275,7 @@ var fixScopes = map[string]fixScope{
 	SKTSaveListYieldWait:        {"skt", JavaClassSet},
 	SKTInclusiveSetClip:         {"skt", JavaClassSet},
 	SKTCompactDisplay:           {"skt", JavaClassSet},
+	SKTDisplay176x178:           {"skt", JavaClassSet},
 	SKTResumeThroughStart:       {"skt", JavaClassSet},
 	SKTResumeWithoutStart:       {"skt", JavaClassSet},
 	SKTTutorialNameCache:        {"skt", JavaClassSet},
@@ -261,6 +290,9 @@ var fixScopes = map[string]fixScope{
 	SKTNativeServiceAllowance:   {"skt", NativeModule},
 	SKTScriptInstallIdentity:    {"skt", ScriptImage},
 	SKTScriptCompactDisplay:     {"skt", ScriptImage},
+	SKTScriptDisplay176x180:     {"skt", ScriptImage},
+	SKTScriptSlotSentinel:       {"skt", ScriptImage},
+	SKTScriptPollKeys:           {"skt", ScriptImage},
 	SKTScriptMapProbe:           {"skt", ScriptImage},
 	SKTScriptMapTimer:           {"skt", ScriptImage},
 }
