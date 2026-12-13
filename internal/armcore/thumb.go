@@ -39,6 +39,8 @@ const (
 	thumbLongBranchExchangeSuffix
 	thumbHint
 	thumbQuotient // four verified shift-and-subtract steps
+	thumbScale
+	thumbDivision
 )
 
 func classifyThumb(value uint32) thumbForm {
@@ -221,7 +223,15 @@ func executeThumbConditionalBranch(context *Context, pc, instruction uint32) (Su
 	if condition == 0xe {
 		return noSupervisorCall, ErrUndefinedInstruction
 	}
-	if conditionPassed(context.CPSR, condition) {
+	// EQ and NE only inspect Z. Comparisons followed by a conditional
+	// branch are common enough to avoid the full condition decoder here.
+	var taken bool
+	if condition < 2 {
+		taken = (context.CPSR&flagZero != 0) != (condition == 1)
+	} else {
+		taken = conditionPassed(context.CPSR, condition)
+	}
+	if taken {
 		offset := int32(int8(instruction&0xff)) * 2
 		context.setThumbPC(uint32(int64(pc+4) + int64(offset)))
 	}

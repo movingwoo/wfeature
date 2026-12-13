@@ -188,10 +188,22 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 				err = executeThumbPush(context, memory, value)
 			default:
 				// Keep promoted sequences off the common dispatch path.
-				if decoded.form == thumbQuotient {
+				if decoded.form == thumbQuotient || decoded.form == thumbDivision {
 					if count-steps >= thumbQuotientHalfwords && end-pc >= thumbQuotientHalfwords*2 && memory.watchCount == 0 && !memory.standInsRefused {
-						steps += runThumbQuotient(context, pc) - 1
+						if decoded.form == thumbDivision && end-pc >= thumbDivisionHalfwords*2 && count-steps >= thumbDivisionHalfwords {
+							steps += runThumbDivision(context, pc, count-steps) - 1
+						} else {
+							steps += runThumbQuotient(context, pc) - 1
+						}
 						continue
+					}
+					err = executeThumbALU(context, value)
+				} else if decoded.form == thumbScale {
+					if end-pc >= thumbScaleHalfwords*2 && memory.watchCount == 0 && !memory.standInsRefused {
+						if retired := runThumbScale(context, pc, count-steps); retired != 0 {
+							steps += retired - 1
+							continue
+						}
 					}
 					err = executeThumbALU(context, value)
 				} else {
@@ -239,12 +251,13 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 				executeARMBranchExchange(context, pc, instruction)
 			}
 		default:
-			if form == armQuotient {
-				if count-steps >= armQuotientWords && end-pc >= armQuotientWords*4 && memory.watchCount == 0 && !memory.standInsRefused {
-					runARMQuotient(context, pc)
-					memory.armSteps += armQuotientWords - 1
-					steps += armQuotientWords - 1
-					continue
+			if form == armQuotient || form == armSign || form == armSignedQuotient {
+				if memory.watchCount == 0 && !memory.standInsRefused {
+					if retired := runARMDivision(context, form, pc, end, count-steps); retired != 0 {
+						memory.armSteps += uint64(retired - 1)
+						steps += retired - 1
+						continue
+					}
 				}
 				err = executeARMDataProcessing(context, pc, instruction)
 			} else if form == armDepthSpan {
