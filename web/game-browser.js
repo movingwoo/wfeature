@@ -31,6 +31,30 @@ export const pickerFolders = select => [...(select?.children ?? [])]
 export const folderOf = (folders, value) =>
   Math.max(0, folders.findIndex(folder => folder.games.some(game => game.value === value)));
 
+// A syllable and its initial consonant each occupy one position. Match
+// initials only where the query uses one, including a mixed syllable query.
+// Compatibility jamo and leading jamo share a representation after NFKC.
+// Hangul orders syllables by initial, then by 21 vowels and 28 finals.
+const searchText = text => text.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
+const initialOf = letter => {
+  const code = letter.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3) return String.fromCharCode(0x1100 + Math.floor((code - 0xac00) / (21 * 28)));
+};
+
+const matches = (name, query) => {
+  if (name.includes(query)) return true;
+  for (let i = 0; i <= name.length - query.length; i++) {
+    let j = 0;
+    while (j < query.length && (name[i + j] === query[j] || initialOf(name[i + j]) === query[j])) j++;
+    if (j === query.length) return true;
+  }
+  return false;
+};
+
+const pathLabel = value => {
+  try { return decodeURIComponent(value); } catch { return value; }
+};
+
 // initGameBrowser wires the button that lies over the picker to the window.
 // A page without the window's parts keeps the select's own list.
 export const initGameBrowser = ({ document } = {}) => {
@@ -39,11 +63,14 @@ export const initGameBrowser = ({ document } = {}) => {
   const dialog = document?.getElementById("game-browser");
   const folderList = document?.getElementById("game-browser-folders");
   const gameList = document?.getElementById("game-browser-games");
+  const search = document?.getElementById("game-browser-search");
+  const empty = document?.getElementById("game-browser-empty");
   const closer = document?.getElementById("game-browser-close");
   if (!select || !opener || !dialog || !folderList || !gameList) return;
 
   let folders = [];
   let shown = 0;
+  let entries = [];
 
   const close = () => {
     if (dialog.open) dialog.close();
@@ -102,21 +129,48 @@ export const initGameBrowser = ({ document } = {}) => {
   const showGames = () => {
     gameList.replaceChildren();
     let current = null;
-    for (const game of folders[shown]?.games ?? []) {
+    const query = searchText(search?.value ?? "");
+    folderList.hidden = !!query;
+    const results = query ? entries.filter(entry => matches(entry.text, query)) : entries.filter(entry => entry.index === shown);
+    if (empty) empty.hidden = results.length > 0;
+    for (const { game, index, duplicate } of results) {
       const chosen = game.value === select.value;
       const button = entry(gameList, () => choose(game.value), chosen);
-      button.textContent = game.name;
+      const detail = duplicate ? pathLabel(game.value) : query ? folders[index].label : "";
+      button.textContent = detail ? game.name + " · " + detail : game.name;
       if (chosen) current = button;
     }
     gameList.scrollTop = 0;
     center(gameList, current);
   };
 
+  search?.addEventListener("input", showGames);
+  search?.addEventListener("keydown", event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      gameList.querySelector("button")?.focus();
+    }
+  });
+  gameList.addEventListener("keydown", event => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const item = event.target.closest("li");
+    if (event.key === "ArrowDown") item?.nextElementSibling?.firstElementChild.focus();
+    else (item?.previousElementSibling?.firstElementChild ?? search)?.focus();
+  });
+
   opener.addEventListener("click", () => {
     if (select.disabled) return;
     folders = pickerFolders(select);
     if (!folders.length) return;
     shown = folderOf(folders, select.value);
+    if (search) search.value = "";
+    entries = folders.flatMap(({ games }, index) => {
+      const counts = new Map();
+      for (const game of games) counts.set(game.name, (counts.get(game.name) ?? 0) + 1);
+      return games.map(game => ({ game, index, text: searchText(game.name), duplicate: counts.get(game.name) > 1 }));
+    });
     // Shown before it is filled: a list that is not on screen has nothing to
     // scroll to the chosen game.
     dialog.showModal();

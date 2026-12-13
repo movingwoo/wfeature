@@ -75,6 +75,9 @@ const (
 // asks for a bounded allocation rather than an unbounded one.
 const savePackLimit = 64 << 20
 
+// MaxSavePackSize includes the header so every exported backup fits on upload.
+const MaxSavePackSize = savePackLimit + savePackHeaderSize
+
 // The refusals a reader distinguishes. Every one of them is a fact about the
 // file rather than about this program, so each is worth its own sentence to
 // whoever is holding it.
@@ -348,6 +351,10 @@ func readSaveTree(root string, maxEntries int, maxPayload int64) ([]SaveEntry, e
 		return nil, err
 	}
 	defer unlock()
+	return readSaveTreeLocked(root, maxEntries, maxPayload)
+}
+
+func readSaveTreeLocked(root string, maxEntries int, maxPayload int64) ([]SaveEntry, error) {
 	store := NewDirectorySaveStore(root)
 	if err := store.recoverSaveReplacement(); err != nil {
 		return nil, err
@@ -606,30 +613,44 @@ func WriteSaveTree(root string, entries []SaveEntry) (written int, removed int, 
 	if root == "" {
 		return 0, 0, errors.New("backend: the save tree has no root")
 	}
-	normalized := make([]SaveEntry, 0, len(entries))
-	for _, entry := range entries {
-		key, err := NormalizeSaveKey(entry.Key)
-		if err != nil {
-			return 0, 0, err
-		}
-		normalized = append(normalized, SaveEntry{Key: key, Data: entry.Data})
-	}
-	normalized, err = keysOfAConvertedFolder(normalized)
+	ordered, err := restoreEntries(entries)
 	if err != nil {
-		return 0, 0, fmt.Errorf("backend: the save backup cannot be restored whole: %w", err)
-	}
-	if len(normalized) == 0 && len(entries) > 0 {
-		return 0, 0, ErrSaveBackupEmpty
-	}
-	ordered, err := validateSnapshotSaves(normalized)
-	if err != nil {
-		return 0, 0, fmt.Errorf("backend: the save backup cannot be restored whole: %w", err)
+		return 0, 0, err
 	}
 	unlock, err := lockSaveTree(root)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer unlock()
+	return writeSaveTreeLocked(root, ordered, nil)
+}
+
+func restoreEntries(entries []SaveEntry) ([]SaveEntry, error) {
+	normalized := make([]SaveEntry, 0, len(entries))
+	for _, entry := range entries {
+		key, err := NormalizeSaveKey(entry.Key)
+		if err != nil {
+			return nil, err
+		}
+		normalized = append(normalized, SaveEntry{Key: key, Data: entry.Data})
+	}
+	normalized, err := keysOfAConvertedFolder(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("backend: the save backup cannot be restored whole: %w", err)
+	}
+	if len(normalized) == 0 && len(entries) > 0 {
+		return nil, ErrSaveBackupEmpty
+	}
+	ordered, err := validateSnapshotSaves(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("backend: the save backup cannot be restored whole: %w", err)
+	}
+	return ordered, nil
+}
+
+// prepare runs after all preflight checks under the same lock as the first
+// write. A failed recovery copy must leave the live files untouched.
+func writeSaveTreeLocked(root string, ordered []SaveEntry, prepare func() error) (written, removed int, err error) {
 	keep := make(map[string]bool, len(ordered))
 	store := NewDirectorySaveStore(root)
 	if err := store.recoverSaveReplacement(); err != nil {
@@ -648,6 +669,11 @@ func WriteSaveTree(root string, entries []SaveEntry) (written int, removed int, 
 	}
 	if err := saveTreeHasRoomFor(root, judged); err != nil {
 		return 0, 0, err
+	}
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return 0, 0, err
+		}
 	}
 	for _, entry := range ordered {
 		if err := store.storeSave(entry.Key, entry.Data, &names); err != nil {

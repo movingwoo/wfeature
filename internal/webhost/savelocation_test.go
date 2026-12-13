@@ -102,7 +102,15 @@ func TestLinkedSaveDirectoryServesEveryRoadAndASession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imported := savePackRequest(t, server, http.MethodPost, "games/ktf/checkpoint.zip", container)
+	const game = "games/ktf/checkpoint.zip"
+	if got := savePackRequest(t, server, http.MethodPost, game, container); got.Code != http.StatusConflict || inTarget("db/slot") != "written" {
+		t.Fatal("unreviewed import changed a linked directory")
+	}
+	review := savePackReview(t, server, game, container)
+	imported := savePackCommit(server, game, container, review.Token)
+	if recovery := savePackRecovery(server, game); recovery.Code != http.StatusOK || !bytes.Equal(recovery.Body.Bytes(), exported.Body.Bytes()) {
+		t.Fatal("linked directory recovery differs from the original export")
+	}
 	var result savePackResult
 	if err := json.Unmarshal(imported.Body.Bytes(), &result); err != nil || imported.Code != http.StatusOK || result.Written != 1 || result.Removed != 1 {
 		t.Fatalf("import through a link = %d: %s", imported.Code, imported.Body.String())

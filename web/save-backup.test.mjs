@@ -14,6 +14,12 @@ import { phrase } from "./text.js";
 
 const GAME = "games/skt/%EA%B2%8C%EC%9E%84.jar";
 
+const review = {
+  token: "a".repeat(64), owner: "fixture", removed: 1, overwritten: 2,
+  remove_keys: ["other/record"], overwrite_keys: ["db/a", "db/b"],
+};
+const preview = url => url === `api/savepack/preview?game=${encodeURIComponent(GAME)}`;
+
 const ok = body => ({
   ok: true,
   status: 200,
@@ -99,7 +105,7 @@ const pageOf = () => {
     },
   });
   const elements = new Map(
-    ["save-export", "save-import", "save-import-file"].map(id => [id, element(id)]),
+    ["save-export", "save-import", "save-import-file", "save-recovery"].map(id => [id, element(id)]),
   );
   const created = [];
   return {
@@ -147,7 +153,8 @@ test("an import asks before it replaces what is there", async () => {
   let asked = 0;
   initSaveBackup({
     document: page.document,
-    fetcher: async () => {
+    fetcher: async url => {
+      if (preview(url)) return ok(review);
       posts += 1;
       return ok({ written: 1, removed: 0 });
     },
@@ -169,7 +176,7 @@ test("the file input is cleared so the same file can be picked twice", async () 
   const input = page.elements.get("save-import-file");
   initSaveBackup({
     document: page.document,
-    fetcher: async () => ok({ written: 1, removed: 0 }),
+    fetcher: async url => ok(preview(url) ? review : { written: 1, removed: 0 }),
     chosenGame: () => GAME,
     onStatus: () => {},
     confirm: () => true,
@@ -288,7 +295,9 @@ test("an import asks in the page's own dialog rather than through window.confirm
       const messages = [];
       initSaveBackup({
         document: page.document,
-        fetcher: async () => {
+        fetcher: async (url, init) => {
+          if (preview(url)) return ok(review);
+          assert.equal(init.headers["X-Save-Preview"], review.token);
           posts += 1;
           return ok({ written: 2, removed: 0 });
         },
@@ -299,7 +308,10 @@ test("an import asks in the page's own dialog rather than through window.confirm
       page.fire("save-import-file", "change");
       await settle();
       assert.ok(page.classes.has("visible"), "the page's own question is on screen");
-      assert.equal(page.text.textContent, phrase("savepack.import-question"));
+      assert.match(page.text.textContent, /fixture/);
+      assert.match(page.text.textContent, /other\/record/);
+      assert.match(page.text.textContent, /db\/a/);
+      assert.ok(page.text.textContent.includes(phrase("savepack.import-question")));
       assert.equal(page.accept.textContent, phrase("savepack.import-confirm"));
       assert.equal(posts, 0, "nothing is sent before the answer");
       page.listeners[accepted ? "accept:click" : "cancel:click"]();
@@ -318,7 +330,8 @@ test("an import with no way to ask sends nothing", async () => {
   let posts = 0;
   initSaveBackup({
     document: page.document,
-    fetcher: async () => {
+    fetcher: async url => {
+      if (preview(url)) return ok(review);
       posts += 1;
       return ok({ written: 1, removed: 0 });
     },
@@ -353,4 +366,39 @@ test("a server that cannot be reached is said in the page's words, not in the br
   await settle();
   assert.equal(messages.length, 1);
   assert.equal(messages[0], phrase("network.unreachable"));
+});
+
+test("the recovery button downloads the separate pre-import backup", async () => {
+  const page = pageOf();
+  const urls = [];
+  let posted;
+  initSaveBackup({
+    document: page.document,
+    window: { webkit: { messageHandlers: { wfeatureExport: { postMessage: data => { posted = data; } } } } },
+    chosenGame: () => GAME,
+    fetcher: async url => { urls.push(url); return ok(BLOB); },
+  });
+  await page.fire("save-recovery", "click");
+  await settle();
+  assert.match(urls[0], /^api\/savepack\/recovery\?game=/);
+  assert.match(posted.name, /previous\.wfs$/);
+});
+
+test("a changed selection or invalid preview cannot submit the backup", async () => {
+  for (const valid of [true, false]) {
+    const page = pageOf();
+    let selected = GAME;
+    const urls = [];
+    initSaveBackup({
+      document: page.document,
+      chosenGame: () => selected,
+      fetcher: async url => { urls.push(url); return ok(valid ? review : {}); },
+      confirm: () => { if (valid) selected = "games/other.jar"; return true; },
+    });
+    page.elements.get("save-import-file").files = [new Uint8Array([1])];
+    await page.fire("save-import-file", "change");
+    assert.equal(urls.length, 1);
+    assert.ok(preview(urls[0]));
+    assert.equal(page.elements.get("save-import").disabled, false);
+  }
 });

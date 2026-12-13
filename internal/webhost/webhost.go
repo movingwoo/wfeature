@@ -293,7 +293,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.serveGameArchive(writer, request)
 	case requestPath == "/api/games":
 		s.serveGames(writer, request)
-	case requestPath == "/api/savepack":
+	case requestPath == "/api/savepack", requestPath == "/api/savepack/preview", requestPath == "/api/savepack/recovery":
 		s.serveSavePack(writer, request, paths)
 	default:
 		writeError(writer, http.StatusNotFound, "Not Found")
@@ -433,12 +433,16 @@ func writeError(writer http.ResponseWriter, status int, reason string) {
 }
 
 func writeJSON(writer http.ResponseWriter, status int, body []byte) {
+	writeJSONHeaders(writer, status, len(body))
+	_, _ = writer.Write(body)
+}
+
+func writeJSONHeaders(writer http.ResponseWriter, status, length int) {
 	securityHeaders(writer.Header())
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Content-Type", contentTypes[".json"])
-	writer.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writer.Header().Set("Content-Length", strconv.Itoa(length))
 	writer.WriteHeader(status)
-	_, _ = writer.Write(body)
 }
 
 // pathComponents splits a request path and rejects anything that could steer

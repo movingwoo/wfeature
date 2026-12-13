@@ -653,7 +653,7 @@ func TestStartFromAQuickSaveIsRefusedBeforeTheRunningGameIsStopped(t *testing.T)
 			if err := os.Remove(host.slot(false)); err != nil {
 				t.Fatal(err)
 			}
-		}, "no quick save exists for this archive"},
+		}, pageSentence(t, "checkpoint.refused.missing")},
 		{"an earlier build's quick save", func(t *testing.T, host *saveHost, valid []byte) {
 			if err := os.Rename(host.slot(false), host.slot(true)); err != nil {
 				t.Fatal(err)
@@ -665,7 +665,7 @@ func TestStartFromAQuickSaveIsRefusedBeforeTheRunningGameIsStopped(t *testing.T)
 			if err := os.WriteFile(host.slot(false), damaged, 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, backend.ErrCheckpointDamaged.Error()},
+		}, pageSentence(t, "checkpoint.refused.damaged")},
 		{"another archive's quick save", func(t *testing.T, host *saveHost, valid []byte) {
 			checkpoint, err := backend.DecodeCheckpoint(valid, backend.SaveIdentity(host.archive))
 			if err != nil {
@@ -679,7 +679,7 @@ func TestStartFromAQuickSaveIsRefusedBeforeTheRunningGameIsStopped(t *testing.T)
 			if err := os.WriteFile(host.slot(false), foreign, 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, backend.ErrCheckpointIdentity.Error()},
+		}, pageSentence(t, "checkpoint.refused.identity")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			host := newSaveHost(t, title)
@@ -864,4 +864,34 @@ func TestQuickLoadLeavesSavesOverTheSocket(t *testing.T) {
 			expectMessage(t, connection, serverResult)
 		})
 	}
+}
+
+// A valid container can hold records for the wrong execution engine. A digest
+// and a good checksum alone cannot establish that it will restore.
+func TestQuickStartWithIncompatibleRecordsKeepsController(t *testing.T) {
+	host := newSaveHost(t, saveHostTitles[0])
+	host.mustStart()
+	host.mustQuickSave()
+	valid, err := os.ReadFile(host.slot(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := backend.DecodeCheckpoint(valid, backend.SaveIdentity(host.archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint.Variant = backend.CheckpointLGTClet
+	incompatible, err := backend.EncodeCheckpoint(checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(host.slot(false), incompatible, 0600); err != nil {
+		t.Fatal(err)
+	}
+	running, token := host.r.game, host.r.token
+	reply := host.start(true)
+	if reply.Kind != serverError || reply.Message != pageSentence(t, "checkpoint.refused.incompatible") || host.r.game != running || !running.Running() || host.r.token != token {
+		t.Fatal("incompatible records displaced the running game")
+	}
+	host.mustQuickSave()
 }

@@ -55,7 +55,12 @@ rules before serving the page or answering an account request.
   the wrong folder still runs. A tap on the picker opens the game browser
   (`game-browser.js`) instead of the select's own list: the folders on the
   left with their counts, the games of the chosen folder on the right, opened
-  on the chosen game. Picking one sets the select and fires its `change`, so
+  on the chosen game. Search covers every folder and accepts Hangul, initial
+  consonants or both, regardless of spacing. Results include the folder and
+  use the path to disambiguate duplicates in a folder. Arrow Down moves focus
+  from search to the results. Clearing the query returns to folder browsing.
+  A refreshed list preserves the selected path while it exists.
+  Picking one sets the select and fires its `change`, so
   the picker still shows the chosen game and everything that follows it is
   unchanged; the keyboard still reaches the select itself. Below the list, **＋ 게임 추가** uploads one or more
   `.zip`/`.jar` files (each reported separately) and **게임 삭제**, enabled only
@@ -64,8 +69,10 @@ rules before serving the page or answering an account request.
   groups below it. Under
   `게임 세이브 데이터 (.wfs)`, **내보내기** downloads the selected game's saves as
   `<game>.wfs`, or hands them to the phone app's own save picker, and
-  **가져오기** restores a `.wfs` over them after a confirmation
-  (`save-backup.js`). Under `에뮬레이터 설정 (.json)`, the same two buttons
+  **가져오기** previews the destination, overwrite and removal counts and
+  example keys. Other games may use that folder. **복구본 받기** downloads the
+  latest pre-replacement copy for that archive. Import it like any other
+  backup to undo a replacement (`save-backup.js`). Under `에뮬레이터 설정 (.json)`, the same two buttons
   write this browser's settings to one `.json` and read them back, then open
   the page again (`settings-file.js`). The server's refusals are shown as it words them; a
   request that never reaches the server says
@@ -150,8 +157,10 @@ rules before serving the page or answering an account request.
   the checkpoint status line rather than a popup. They send no handset key,
   never activate during a slide or while editing, and are disabled during
   another checkpoint operation. Without a slot (`has_checkpoint`), quick load is
-  disabled during play while its cell stays editable. The picker has no restore
-  button; after a server restart, start the game and use the quick-load key.
+  disabled during play while its cell stays editable. The picker also offers
+  **퀵세이브로 시작** after a server restart. It loads the selected archive's
+  saved screen and state directly. A missing or incompatible slot reports a
+  refusal. **실행** always requests ordinary startup.
   A successful load shows `퀵세이브 시점으로 돌아갔습니다.`: the game is back at the
   quick save, and its ordinary saves are left as they are (the load first
   stores what the running game had written and not yet stored). A refusal shows
@@ -566,9 +575,9 @@ quick slots are private. The game list and archive responses carry
 
 - `GET /games.json` — `[{ group, name, path, added? }]` read from `-games`
   (`var/games`) and `-ext` (`var/ext`) on every request, listing the `.zip` and
-  `.jar` files. Like the page's own files it carries a validator and is
-  revalidated rather than re-sent, and it is gzip-compressed where the browser
-  accepts that.
+  `.jar` files. Both modes offer gzip for lists of at least 1 KiB. Personal
+  hosts support revalidation. Shared hosts require login, omit validators
+  and keep `Cache-Control: no-store`.
 - `GET /games/<group>/<archive>`, `GET /ext/<archive>` — the archive itself,
   revalidated with an `ETag` rather than re-sent, since these are tens of
   megabytes. Page-added archives are served from `/ext/` and their `games.json`
@@ -578,7 +587,10 @@ quick slots are private. The game list and archive responses carry
   the page added. Nothing under `-games` can be removed this way. See
   [`../docs/running.md`](../docs/running.md#adding-a-game-from-the-page-and-taking-it-back-off).
 - `GET` / `POST /api/savepack?game=<path>` — export one game's saves as a `.wfs`
-  container, or import one over them (a body of at most 64 MiB).
+  container or import one (64 MiB of payload plus the 50-byte header).
+  `POST /api/savepack/preview?game=<path>` returns a comparison and the token
+  for `X-Save-Preview`. `GET /api/savepack/recovery?game=<path>` downloads the
+  last copy before a destructive import. [Protocol](../docs/session.md#backup-restore)
 - `GET /api/saves/<owner>` — `{ saves: { "<key>": "<base64>" } }` read from
   `-saves` (`var/savedata/<profile>/ktf` by default), in the layout the native
   CLI's `DirectorySaveStore` writes, so both Hosts boot from one set of saves.

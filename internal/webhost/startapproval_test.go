@@ -145,3 +145,25 @@ func TestConcurrentStartsCannotOverbookTheLastPlace(t *testing.T) {
 		t.Fatal("concurrent starts exceeded capacity")
 	}
 }
+
+func TestQuickStartRechecksSlotBeforeEvictingParkedGame(t *testing.T) {
+	server, url := resumeFixture(t)
+	contexts := seedRetained(t, server, maxRetainedSessions)
+	conn := dialSession(t, url)
+	expectMessage(t, conn, serverReady)
+	request := clientMessage{Kind: clientStart, Game: "games/skt/canvas.zip", Token: fmt.Sprintf("%032x", 99), QuickLoad: true}
+	send(t, conn, request)
+	request.Confirmation = expectMessage(t, conn, serverResult).Confirmation
+	if request.Confirmation == "" {
+		t.Fatal("missing capacity confirmation")
+	}
+	send(t, conn, request)
+	if reply := expectMessage(t, conn, serverError); reply.Message != pageSentence(t, "checkpoint.refused.missing") {
+		t.Fatalf("unexpected refusal: %s", reply.Message)
+	}
+	for _, ctx := range contexts {
+		if ctx.Err() != nil {
+			t.Fatal("refused quick start evicted a parked game")
+		}
+	}
+}

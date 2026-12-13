@@ -12,7 +12,7 @@
 // page already has. The file is self-describing — it says which game it belongs
 // to and whether it arrived whole — and the server checks both before anything
 // reaches the tree. What that container is and why it refuses what it refuses
-// is written in `internal/backend/savepack.go`; this file is the two buttons.
+// is written in `internal/backend/savepack.go`; this file wires export, import and recovery.
 //
 // The server's refusals are written for this screen and are shown as they
 // arrive, the way an upload's are: "this backup belongs to a different game"
@@ -28,7 +28,7 @@ import { phrase } from "./text.js";
 // unpacking it, editing it, and finding the checksum refuses it.
 export const SAVE_BACKUP_EXTENSION = ".wfs";
 
-const endpoint = game => `api/savepack?game=${encodeURIComponent(game)}`;
+const endpoint = (game, action = "") => `api/savepack${action}?game=${encodeURIComponent(game)}`;
 
 // said reads whatever the server put in the body, since those sentences are
 // written for this screen. Anything else gets one of our own, which names the
@@ -54,27 +54,61 @@ export const backupFileName = game => {
 
 // exportSave asks for one game's saves and answers the bytes, or throws with
 // what the server said.
-export const exportSave = async (game, fetcher = fetch) => {
-  const response = await reach(fetcher, endpoint(game), { cache: "no-store" });
+export const exportSave = async (game, fetcher = fetch, recovery = false) => {
+  const response = await reach(fetcher, endpoint(game, recovery ? "/recovery" : ""), { cache: "no-store" });
   if (!response.ok) throw new Error(await said(response, "savepack.export-failed"));
   return response.blob();
 };
 
 // importSave sends one container back and answers what the restore did, or
 // throws with what the server said.
-export const importSave = async (game, file, fetcher = fetch) => {
-  const response = await reach(fetcher, endpoint(game), { method: "POST", body: file });
+export const importSave = async (game, file, fetcher = fetch, token = "") => {
+  const response = await reach(fetcher, endpoint(game), {
+    method: "POST", body: file, headers: { "X-Save-Preview": token },
+  });
   if (!response.ok) throw new Error(await said(response, "savepack.import-failed"));
   return response.json();
+};
+
+const reviewSave = async (game, file, fetcher) => {
+  const url = endpoint(game, "/preview");
+  const response = await reach(fetcher, url, { method: "POST", body: file });
+  if (!response.ok) throw new Error(await said(response, "savepack.import-failed"));
+  const plan = await response.json();
+  if (!/^[a-f0-9]{64}$/.test(plan?.token ?? "")) throw new Error(phrase("savepack.changed"));
+  return plan;
+};
+
+// Save keys and owner names come from the archive. Keep each example on
+// one line and keep the counts visible even on a narrow phone.
+const restoreQuestion = (game, plan) => {
+  const name = value => String(value).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 72);
+  const lines = [
+    phrase("savepack.destination", { game: name(backupFileName(game)), owner: name(plan.owner) }),
+    phrase("savepack.changes", { overwritten: plan.overwritten, removed: plan.removed }),
+  ];
+  if (plan.overwritten || plan.removed) {
+    lines.push(phrase("savepack.shared"));
+    const list = (label, keys, count) => {
+      if (!keys?.length) return;
+      lines.push(phrase(label, { files: keys.map(name).join(", ") + (count > keys.length ? " …" : "") }));
+    };
+    list("savepack.overwrite-list", plan.overwrite_keys, plan.overwritten);
+    list("savepack.remove-list", plan.remove_keys, plan.removed);
+    lines.push(phrase("savepack.recovery-info"));
+  }
+  lines.push(phrase("savepack.import-question"));
+  return lines.join("\n");
 };
 
 // describeImport is the sentence afterwards. The counts are said rather than
 // hidden behind "완료": a restore that removed four entries did something a
 // restore that removed none did not, and only the person looking knows whether
 // that was what they meant.
-export const describeImport = ({ written = 0, removed = 0 } = {}) => {
+export const describeImport = ({ written = 0, removed = 0, recovery = false } = {}) => {
   const parts = [phrase("savepack.restored", { count: written })];
   if (removed > 0) parts.push(phrase("savepack.removed", { count: removed }));
+  if (recovery) parts.push(phrase("savepack.recovered"));
   parts.push(phrase("savepack.restart"));
   return parts.join(" ");
 };
@@ -145,7 +179,7 @@ const toBase64 = async blob => {
   return btoa(binary);
 };
 
-// initSaveBackup wires the two buttons.
+// initSaveBackup wires the backup controls.
 //
 // `chosenGame` is asked at the moment a button is pressed rather than read
 // once: the picker is what says which game these buttons act on, and a player
@@ -168,15 +202,18 @@ export const initSaveBackup = ({
 } = {}) => {
   const exportButton = doc.getElementById("save-export");
   const importButton = doc.getElementById("save-import");
+  const recoveryButton = doc.getElementById("save-recovery");
   const input = doc.getElementById("save-import-file");
   if (!exportButton || !importButton || !input) return;
 
-  // While one of these is in flight both are disabled, so a second press
+  // While one of these is in flight all three are disabled, so a second press
   // cannot start an import over an export of the same directory.
   const busy = async (button, label, work) => {
+    if (button.disabled) return;
     const previous = button.textContent;
     exportButton.disabled = true;
     importButton.disabled = true;
+    if (recoveryButton) recoveryButton.disabled = true;
     button.textContent = label;
     try {
       await work();
@@ -186,24 +223,28 @@ export const initSaveBackup = ({
       button.textContent = previous;
       exportButton.disabled = false;
       importButton.disabled = false;
+      if (recoveryButton) recoveryButton.disabled = false;
     }
   };
 
-  exportButton.addEventListener("click", () => {
+  const download = (button, recovery) => {
     const game = chosenGame?.();
     if (!game) {
       onStatus?.(phrase("savepack.choose-game"));
       return;
     }
-    busy(exportButton, phrase("savepack.exporting"), async () => {
-      const blob = await exportSave(game, fetcher);
+    return busy(button, phrase("savepack.exporting"), async () => {
+      const blob = await exportSave(game, fetcher, recovery);
       // The picker is the app's, and what happens at it — a place chosen, or
       // a cancel — is not something the page hears about. So it says what it
       // did rather than claiming the file was written.
-      const way = await deliverFile(blob, backupFileName(game), doc, win);
+      const name = backupFileName(game);
+      const way = await deliverFile(blob, recovery ? name.replace(/\.wfs$/, ".previous.wfs") : name, doc, win);
       onStatus?.(phrase(way === "picker" ? "savepack.choose-place" : "savepack.downloaded"));
     });
-  });
+  };
+  exportButton.addEventListener("click", () => download(exportButton, false));
+  recoveryButton?.addEventListener("click", () => download(recoveryButton, true));
 
   importButton.addEventListener("click", () => {
     if (!chosenGame?.()) {
@@ -226,9 +267,12 @@ export const initSaveBackup = ({
     }
     // Awaited, and only a yes goes on: a page that could not ask has not been
     // answered.
-    if (!(await ask?.(phrase("savepack.import-question")))) return;
-    busy(importButton, phrase("savepack.importing"), async () => {
-      onStatus?.(describeImport(await importSave(game, file, fetcher)));
+    await busy(importButton, phrase("savepack.reviewing"), async () => {
+      const plan = await reviewSave(game, file, fetcher);
+      if (chosenGame?.() !== game || !(await ask?.(restoreQuestion(game, plan)))) return;
+      if (chosenGame?.() !== game) return;
+      importButton.textContent = phrase("savepack.importing");
+      onStatus?.(describeImport(await importSave(game, file, fetcher, plan.token)));
     });
   });
 };

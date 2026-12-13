@@ -445,3 +445,29 @@ test("a reconnect that finds no game starts the next backoff from one second", a
   assert.equal(link.state(), "offline");
   assert.deepEqual(delays, [1000]);
 });
+
+test("an occupied shared picker keeps quick load through confirmation and never retries as a normal start", async () => {
+  const requests = [];
+  const socket = {
+    closed: false,
+    close() { this.closed = true; },
+    resume: async () => ({ occupied: true }),
+    start: async (...args) => {
+      requests.push(args);
+      if (!args[4]) return { confirmation: "instance", message: "Replace?" };
+      throw new Error("incompatible slot");
+    },
+  };
+  const link = createSessionLink({
+    shared: true, token: "picker", connect: async () => socket, confirmStart: async () => true,
+    schedule: () => 1, cancel: () => {},
+  });
+  await link.wake();
+  await assert.rejects(link.start("selected", 1, null, true), /incompatible slot/);
+  assert.deepEqual(requests, [
+    ["selected", 1, null, "picker", "", true],
+    ["selected", 1, null, "picker", "instance", true],
+  ]);
+  assert.equal(link.state(), "occupied");
+  link.leave();
+});

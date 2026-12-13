@@ -180,10 +180,32 @@ try {
   assert.equal(await load.isDisabled(), true);
   check("checkpoint keys assigned through the keypad editor and disabled without a session");
 
+  const quick = page.locator("#game-quick-start");
+  const refuseStart = async reason => {
+    const count = await page.evaluate(() => checkpointProbe.sent.length);
+    const before = received.length;
+    await quick.click({ timeout: 5000 });
+    await page.waitForFunction(at => {
+      const start = checkpointProbe.sent.slice(at).find(message => message.kind === "start");
+      return start?.quick_load && checkpointProbe.events.some(reply => reply.id === start.id && reply.kind === "error") &&
+        !document.querySelector("#game-quick-start").disabled && !document.querySelector("#game-start").disabled;
+    }, count);
+    assert.equal(received.slice(before).some(m => m.kind === "started" || m.kind === "restored"), false);
+    const sent = await page.evaluate(at => checkpointProbe.sent.slice(at).filter(m => m.kind === "start"), count);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].game, await page.locator("#game-select").inputValue());
+    assert.equal(await page.locator("#status-text").textContent(), phrase(reason));
+    await page.locator("#status-close").click();
+  };
+  await page.selectOption("#game-select", "games/library/java.zip");
+  await refuseStart("checkpoint.refused.missing");
+  check("missing quicksave leaves the picker usable without a normal launch");
+
   for (const [kind, initial, changed] of [["java", [18, 52, 86], [101, 67, 33]], ["sgs", [255, 255, 255], [0, 0, 0]]]) {
     await page.locator("#game-select").selectOption(`games/library/${kind}.zip`);
     await page.locator("#game-start").click();
     await color(initial);
+    assert.equal(await page.evaluate(() => checkpointProbe.sent.findLast(m => m.kind === "start").quick_load), undefined);
     await page.waitForFunction(() => !document.querySelector('[data-cell="r2c1"]').disabled);
     const started = (await events()).findLast(message => message.kind === "started");
     assert.equal(started.started.can_checkpoint, true);
@@ -207,6 +229,7 @@ try {
     const damaged = Buffer.from(slot);
     damaged[damaged.length - 1] ^= 1;
     writeFileSync(slots[0], damaged);
+    const beforeDamage = received.length;
     const errorCount = (await events()).filter(message => message.kind === "error").length;
     await load.click();
     await page.waitForFunction(() => document.querySelector("#checkpoint-status").classList.contains("error"));
@@ -214,7 +237,7 @@ try {
     assert.equal(await save.isDisabled(), false);
     assert.equal(await load.isDisabled(), false);
     assert.equal((await events()).filter(message => message.kind === "error").length, errorCount + 1);
-    assert.equal((await events()).filter(message => message.kind === "restored").length, kind === "java" ? 0 : 1);
+    assert.equal((await events()).slice(beforeDamage).some(message => message.kind === "restored"), false);
     check(`${kind}: damaged slot reports an inline error and keeps the live picture and controls`);
 
     writeFileSync(slots[0], slot);
@@ -288,9 +311,28 @@ try {
     await page.locator("#restart").click();
     await page.locator("#confirm-accept").click();
     await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
+
+    writeFileSync(slots[0], damaged);
+    await refuseStart("checkpoint.refused.damaged");
+    writeFileSync(slots[0], slot);
+    const ordinary = ordinarySaves();
+    const at = received.length;
+    await quick.click();
+    await waitForFrame(savedFrame);
+    const loaded = received.slice(at).find(m => m.started);
+    assert.equal(loaded?.started.restored, true);
+    assert.equal(loaded.started.game, path);
+    assert.deepEqual(ordinarySaves(), ordinary);
+    await page.keyboard.press("1");
+    await waitForFrame(changedFrame);
+    check(kind + " picker refuses a damaged slot and starts a valid one with working input");
+    await settings();
+    await page.locator("#restart").click();
+    await page.locator("#confirm-accept").click();
+    await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
   }
   assert.deepEqual(result.errors, []);
-  assert.equal((await events()).filter(message => message.kind === "error").length, 2);
+  assert.equal((await events()).filter(message => message.kind === "error").length, 5);
   console.log(`Results: ${output}`);
 } catch (error) {
   result.errors.push(error.message);

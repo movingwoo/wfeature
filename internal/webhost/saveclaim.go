@@ -172,6 +172,13 @@ func (s *Server) holdSaveDirectory(directory, label string, takeParked bool) (bo
 	return true, ""
 }
 
+func (s *Server) hasParkedSaveHolder(directory string) bool {
+	s.parkedMu.Lock()
+	defer s.parkedMu.Unlock()
+	held := s.claims[directory]
+	return held != nil && held.parked
+}
+
 // releaseSaveDirectory gives up a claim when its game is closed.
 func (s *Server) releaseSaveDirectory(directory string) {
 	if directory == "" {

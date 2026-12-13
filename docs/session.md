@@ -217,10 +217,11 @@ The page offers quick save and quick load as keypad assignments, placed in
 top-row columns 5 and 6 of the Type1–3 defaults and optional in Type4. Pressing
 an assigned key sends its request immediately and shows brief inline feedback
 without a confirmation or result popup. Every copy of the key is disabled while a
-request is pending, and editing a cell never sends a request. The picker offers
-ordinary startup only: to restore after a server restart, start the game and
-press its quick-load key. Explicit startup restoration remains available to
-protocol and CLI callers.
+request is pending, and editing a cell never sends a request. The picker has
+separate actions for normal startup and startup from the selected archive's
+slot. The second action sets `quick_load` on the original request and each
+confirmed retry. Refusal leaves the picker or the previous session available.
+There is no automatic retry as a fresh start.
 
 A checkpoint is execution state only, and the game's own saves come first:
 neither command replaces, reverts or removes an ordinary save. See
@@ -268,8 +269,13 @@ slot, an earlier format, a damaged slot, another archive's) leaves that game
 running. `has_checkpoint` is true for an earlier-format slot as well, so the
 load is offered and its refusal can say why.
 
-Slots are outside ordinary `.wfs` exports, and a `.wfs` import is unchanged: it
-writes the saves it carries over the ones on disk.
+A running controller must also be able to validate the enclosed session and
+engine records before giving up the game. A confirmed replacement of a parked
+game or shared controller validates and uses the same slot bytes. A valid
+envelope can still hold records for a different execution engine.
+
+Slots are outside ordinary `.wfs` exports. Importing a backup replaces the
+ordinary files after [review and recovery preparation](#backup-restore).
 
 A successful load sends `restored` with a new connection `epoch` and a `started`
 description before new output. Mutating input, text, cheat, speed, scale,
@@ -612,6 +618,40 @@ root, then commit under the store lock. A commit failure restores earlier entrie
 and removes newly created ones; if rollback also fails, the error names the
 retained recovery files. This is not crash-atomic across multiple renames. Save
 formats and canonical paths are the same in debug and release.
+
+<a id="backup-restore"></a>
+
+### Reviewing a save restore
+
+An archive identifies a backup by its SHA-256 digest. More than one archive
+can use the same save directory. The unit of replacement is that directory.
+Importing every backup as a merge would leave obsolete files in place.
+
+1. The page posts the file to `/api/savepack/preview?game=<path>`. The server
+   checks identity, format and limits and compares normalized logical keys.
+   It returns the owner folder, counts of removed and changed existing keys,
+   up to three examples of each, and a token. Matching keys with identical
+   bytes count as unchanged. A preview takes no session claim.
+2. On confirmation the page posts the same file to `/api/savepack?game=<path>`
+   with `X-Save-Preview`. If a parked game holds the directory, the server
+   checks the token before closing that game. Closing can flush more saves.
+   Under the save claim and directory lock the server always compares the
+   token with a digest of the archive identity, destination and
+   both complete key and byte sequences. A stale token or an unreviewed
+   destructive import gets HTTP 409. An older client can still import into an
+   empty tree or add keys without changing any existing entry.
+3. After preflight, a destructive restore first saves the complete previous
+   tree as `.wfeature-quicksave/owners/<owner>/<archive digest>.restore.wfs`.
+   This separate file is replaced on the next destructive import for that
+   archive. Preparation failure stops before the first guest file write.
+   File writes and pruning can still fail partway. Recover by downloading
+   `GET /api/savepack/recovery?game=<path>` and importing that file through
+   the same review. HTTP 404 means there is no copy for that archive.
+
+The token detects changes. The account and origin checks still control access.
+Preview, export and recovery use the same authenticated account as the import.
+A file is uploaded once for review and again after confirmation. The server
+does not keep pending uploads or require a new store.
 
 ### Save keys on disk
 

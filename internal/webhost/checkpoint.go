@@ -26,6 +26,8 @@ func checkpointExists(directory string, identity [32]byte) bool {
 	return exists && err == nil
 }
 
+var errNoQuickSave = errors.New("no quick save exists for this archive")
+
 func loadCheckpointSlot(directory string, identity [32]byte) ([]byte, error) {
 	if directory == "" {
 		return nil, fmt.Errorf("this game has no checkpoint directory")
@@ -35,7 +37,7 @@ func loadCheckpointSlot(directory string, identity [32]byte) ([]byte, error) {
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("no quick save exists for this archive")
+		return nil, errNoQuickSave
 	}
 	return data, nil
 }
@@ -55,8 +57,9 @@ func (step checkpointStep) String() string {
 }
 
 // checkpointRefusal is what the page shows for a refused quick save or quick
-// load. Three refusals are ones a person can act on, and they are said the way
-// the rest of the page speaks to them: a slot an earlier build wrote, writes
+// load. Several refusals are ones a person can act on, and they are said the way
+// the rest of the page speaks to them: a missing or incompatible slot, a slot
+// an earlier build wrote, writes
 // the running game had issued that the disk would not take, and saves a load
 // could not read. Every other refusal passes through as it is.
 //
@@ -65,6 +68,14 @@ func (step checkpointStep) String() string {
 func (r *sessionRunner) checkpointRefusal(step checkpointStep, game string, err error) string {
 	var key string
 	switch {
+	case errors.Is(err, errNoQuickSave):
+		key = "checkpoint.refused.missing"
+	case errors.Is(err, backend.ErrCheckpointDamaged), errors.Is(err, backend.ErrNotCheckpoint):
+		key = "checkpoint.refused.damaged"
+	case errors.Is(err, backend.ErrCheckpointIdentity):
+		key = "checkpoint.refused.identity"
+	case errors.Is(err, backend.ErrCheckpointVersion), errors.Is(err, session.ErrCheckpointUnsupported):
+		key = "checkpoint.refused.incompatible"
 	case errors.Is(err, backend.ErrCheckpointLegacy):
 		key = "checkpoint.refused.legacy"
 	case errors.Is(err, backend.ErrCheckpointSaveWrite) && step == checkpointSaving:
@@ -83,29 +94,30 @@ func (r *sessionRunner) checkpointRefusal(step checkpointStep, game string, err 
 // quickLoadRefusal reads the slot a start from the quick save would restore,
 // before the caller stops the game it is running. It answers the refusals that
 // are already certain: no slot, a slot an earlier build wrote, a damaged one,
-// one taken from a different archive. A start that cannot succeed then leaves
+// one taken from a different archive or records incompatible with the runtime.
+// A start that cannot succeed then leaves
 // the running game alone.
 //
 // It only reads. Everything else, an archive that cannot be read among them,
 // is left to the start itself, which words those as it always has; and the
 // start reads the slot again once it holds the save directory, because this
 // answer was taken without the claim.
-func (s *Server) quickLoadRefusal(game string, paths savePaths) error {
+func (s *Server) quickLoadRefusal(ctx context.Context, game string, paths savePaths) error {
 	archive, _, err := s.readGameArchive(game)
 	if err != nil {
 		return nil
 	}
-	summary, err := session.Inspect(archive)
+	prepared, err := session.PrepareArchive(archive)
 	if err != nil {
 		return nil
 	}
 	identity := backend.SaveIdentity(archive)
-	data, err := loadCheckpointSlot(startCheckpointDirectory(summary, paths), identity)
+	directory := startCheckpointDirectory(prepared.Summary(), paths)
+	data, err := loadCheckpointSlot(directory, identity)
 	if err != nil {
 		return err
 	}
-	_, err = backend.DecodeCheckpoint(data, identity)
-	return err
+	return prepared.ValidateCheckpoint(ctx, data, session.Options{Logger: s.logger, SaveStore: s.saveStoreIn(directory)})
 }
 
 func startCheckpointDirectory(summary session.Summary, paths savePaths) string {

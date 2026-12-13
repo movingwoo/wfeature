@@ -194,7 +194,10 @@ host. [Session control](session.md#retention-and-control)
 | `GET /api/account` | Returns `{"user":null}` when signed out, or a user with immutable `id` and chosen `login`. |
 | `POST /api/register`, `POST /api/login` | Accept a JSON object with `id` and `password`, then set a Secure, HttpOnly, SameSite=Lax login cookie. |
 | `POST /api/logout` | Revokes the current login and clears its cookie. |
-| `/games.json`, `/games/`, `/api/session`, `/api/saves/`, `/api/savepack`, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
+| `/games.json`, `/games/`, `/api/session`, `/api/saves/`, `/api/savepack` and its preview and recovery routes, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
+
+The authenticated game list remains `no-store`. Lists of at least 1 KiB
+vary by `Accept-Encoding` and use gzip when accepted.
 
 Account changes require HTTPS. The browser rejects redirects when submitting
 a password for login or registration. When a browser sends an origin, its
@@ -794,8 +797,15 @@ preflight up to 65,536 save keys and 64 MiB of encoded payload per game.
 Directory traversal is limited to 131,072 entries. Exceeding any limit
 returns HTTP 413. One game's saves leave and return as a `.wfs`
 container through `GET`/`POST /api/savepack?game=<picker path>`, which the
-page's save export and import use; an import writes the saves it carries over
-the ones on disk. An import is refused before it writes anything when the
+page uses for export and import. An archive can share its folder with another
+game. Review removals and overwrites with `POST /api/savepack/preview` before
+import. The most recent destructive import for that archive leaves a recovery
+copy outside guest storage. Download it via `GET /api/savepack/recovery` and
+import it to undo the change. Both routes take the same `game` query.
+[Restore protocol and failure handling](session.md#backup-restore)
+
+The 64 MiB payload limit excludes the 50-byte container header. An import
+is refused before it writes anything when the
 container holds no saves (no export writes one), more than 65,536 entries (the
 quick save's bound on a save tree), a name that is both a file and a folder, a
 name the folder on disk has the other shape for, or a name longer than a file

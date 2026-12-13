@@ -32,7 +32,7 @@ baseline may also be the seven-column grid build: its version-1 layout must
 migrate to paired columns in the candidate's fourteen-column grid while the old
 record stays byte-for-byte intact in its separate storage slot.
 
-The route's ten checks are made over six steps:
+The route covers six steps.
 
 1. Load the previous release, activate its service worker, change keypad type
    and a key assignment through the page, adjust size on a baseline that still
@@ -44,11 +44,13 @@ The route's ten checks are made over six steps:
    data paths, reopen the browser profile, update the worker, and reload.
    Compare archive and save hashes and retained browser settings. Check that
    the old shell cache is retired and that the manifest declares standalone
-   mode and icons.
+   mode and icons. Search duplicate fixture labels in both folders by
+   Hangul and initials. Refresh the picker and verify the selected path.
 4. Start a fresh guest and read the saved counter through the canvas. Advance
-   again, import the previous `.wfs` and accept the page's own **가져오기**
-   question, and start another fresh guest. Require the old counter and
-   identical exported backup bytes.
+   again and export the newer state. Cancel the preview of the previous
+   `.wfs` and check the save tree. Confirm the same import, download the recovery
+   file and compare it with the newer export. Start another fresh guest and
+   require the old counter and identical exported backup bytes.
 5. Check that touch release reaches the guest. Observe the AudioContext, suspend
    it, and require a game-key gesture to resume it; this does not prove audible
    output. Open text input over an unsupported canvas and over a supported
