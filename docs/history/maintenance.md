@@ -23,6 +23,10 @@ consolidation adds no execution or acceptance evidence.
 - [Earlier snapshot feasibility record](#snapshot-feasibility)
 - [Quick-save and quick-load review — 2026-10-07](#quicksave-review-2026-10-07)
 - [What the three carriers share — 2026-10-31](#maintenance-shared-core-2026-10-31)
+- [Save restoration, browser controls and input checks — 2026-12-13](#emulator-improvements-2026-12-13)
+- [Emulator CPU and network traffic — 2026-12-13](#emulator-performance-2026-12-13)
+- [Improvement priorities — 2026-12-13](#emulator-priorities-2026-12-13)
+- [Save protection, browser changes and CPU decision — 2026-12-13](#emulator-work-2026-12-13)
 
 <a id="implementation-maintenance-review-2026-09-10"></a>
 
@@ -1289,3 +1293,344 @@ The graphics primitives, the LCD flush, timers, the network refusal, archive
 limits and the Java differences the scope review listed (`showNotify`,
 `removeAllCards`, the BASELINE anchor, an unknown handset property,
 `URL.find`) change what a title sees by construction and were not touched.
+
+<a id="emulator-improvements-2026-12-13"></a>
+
+## Save restoration, browser controls and input checks — 2026-12-13
+
+These observations used the working tree based on `c49a82d`, including local
+edits, in release mode. Local evidence and archive IDs
+stay outside Git. The checks used separate test saves and the implicit handset.
+
+### A backup can replace files from another application
+
+Of 759 entries in the personal picker, 51 had a save owner shared by multiple
+application IDs across 12 KTF and 10 LGT groups. The [CLI scan](../cli.md#checkgames)
+reported two additional KTF groups where `session.Inspect` could not confirm
+two usable identities. A shared owner warrants review. Variants can share
+saves intentionally, so splitting every directory by archive hash would
+disconnect some variants from their existing progress.
+
+In each of two LGT pairs, launch A, export A, launch B, then import A's
+`.wfs` for A. Repeat in reverse order from another empty root. All four
+imports returned HTTP 200 and removed the one to three files B had added.
+With different owners both new files survived. Offering A's backup to B
+returned HTTP 409 without changes in every trial. These were startup writes.
+The experiment did not measure loss of progress from a playthrough.
+
+The archive digest check in `internal/webhost/savepack.go` validates the
+selected archive. The destination is the whole platform and owner directory.
+`backend.WriteSaveTree` removes keys absent from the backup even after the
+other session has closed and released its [claim](../session.md#save-integrity).
+A useful first change would show the shared destination and removal count
+before confirmation and preserve a recoverable copy before replacement.
+Recheck the destination under the claim if it changed after the preview.
+
+### Browser observations
+
+Chromium 153 and WebKit 26.6 showed 11 and 10 complete rows respectively
+in the largest folder of 405 entries at 390×844 CSS pixels. Of all 759
+labels, 754 contained Hangul. Search across folders by name and initial
+consonants can keep the current selection by path. Include the folder in
+results because only 747 labels were distinct.
+
+Screen choice and speed already follow the game path. The [other settings](../../web/README.md#page)
+include one shared keypad layout and shared keyboard and controller bindings.
+An optional per-game layout should inherit those defaults and travel through
+the settings export. A useful mapping to exercise is the LGT third soft key
+(`ez` in the [CLI](../cli.md#key-names)), which has no browser assignment.
+Some titles accept 5 instead. Verify the submenu action before changing any
+default or assigning the key to a different runtime.
+
+At 844×390 the ordinary layout left a 132×176 canvas with the keypad.
+Full screen provided 293×390 with the keypad hidden. A split keypad could
+use the side space without changing the guest display. The app manifests
+request portrait orientation. Physical rotation and touch remain untested.
+
+Both browsers used `sessionLink.start(path, 1, null, true)` to restore the
+authored SKT Java fixture after a server restart. The first sampled pixel
+matched the saved state. The [picker](../session.md#checkpoints) still
+requests ordinary startup. A separate restore action should handle an absent
+or incompatible slot without starting a new game or replacing a live session.
+
+### Input on animated screens
+
+The earlier SKT interactive run skipped 64 of 151 entries on moving screens.
+In a small follow-up, two idle runs and two runs with a held confirmation
+key used equal tick budgets, each followed by a relaunch on its own saves.
+For one [KTF case](https://github.com/movingwoo/wfeature/blob/de5c556bea567ef8ba7b7c7a0fd5b94b3b23449c/docs/history/test-corpus-2026-12-12.md#other-play-routes), the
+350-tick starting frame matched. Holding the key for one tick instead of
+waiting one tick led to a different scene at ticks 396 and 441 on both
+launches. Each branch repeated exactly. Two SKT samples had inconsistent
+frames across repeats or no visible response. Keep those inconclusive.
+Use paired replays to select scenes for review, without awarding a playability
+grade for a changed frame.
+
+<a id="emulator-performance-2026-12-13"></a>
+
+## Emulator CPU and network traffic — 2026-12-13
+
+The [improvement review](#emulator-improvements-2026-12-13) continued on the
+same working tree. The largest CPU opportunity tested was in ARM execution.
+The largest traffic reduction during play came from presenting fewer pictures,
+which costs motion detail. All candidates ran in private experiments. The
+release defaults and protocol stayed unchanged.
+
+### Session measurements
+
+The release server used its default PGO profile on an eight-core Apple M1,
+Go 1.27.4. The main comparison set `GOMAXPROCS=1` to expose contention.
+Each archive had its own empty save root, the implicit handset and a second
+launch using the first launch's saves. On a personal loopback WebSocket,
+wait 1.6 seconds after the first picture, send four taps per second for
+12 seconds, wait six seconds attached, then park and disconnect. Both
+launches reached the scenes below. The input window includes transitions.
+
+CPU is server process time divided by elapsed time. One core is 100%.
+Traffic includes server WebSocket headers, protocol 2 WebP, audio and text.
+It excludes client traffic, TCP, TLS and page loads. Each cell gives the
+first launch and relaunch in that order.
+
+| Scene at the end of input | Input CPU % | Input KiB/s | No input CPU % | No input KiB/s | Changed pictures in the last 6 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| KTF field | 14.1 / 14.2 | 12.93 / 12.94 | 25.1 / 26.0 | 11.24 / 11.25 | 74 / 74 |
+| LGT dungeon | 58.7 / 58.4 | 28.11 / 26.18 | 74.4 / 73.8 | 11.39 / 10.80 | 92 / 94 |
+| SKT scrolling field | 18.7 / 20.5 | 16.42 / 16.48 | 8.0 / 8.8 | 2.72 / 2.74 | 30 / 31 |
+| SKT map dialog | 79.3 / 73.7 | 5.38 / 5.22 | 0.8 / 1.0 | 1.12 / 1.12 | 0 / 0 |
+| KTF menu | 11.6 / 11.7 | 1.47 / 1.53 | 9.5 / 9.5 | 0.24 / 0.23 | 0 / 0 |
+
+All ten parked intervals were below the 0.01 CPU-second resolution over
+three seconds after 350 ms of settling. All ten reconnected. The dungeon
+continued to animate without input. The map still sent sound while its
+picture was unchanged. Keep guest timers and audio running on attached
+screens. [Worker waits](../jvm.md#worker-yield-waits) already cover the
+stationary map. These short runs cannot establish typical phone or
+multi-account costs.
+
+The slot limit is a test condition. On the SKT map route the 95th percentile
+round trip for 24 interleaved control requests was 2,680 and 2,033 ms on
+one slot. Two runs with eight slots measured 1.7 and 1.2 ms. The final
+picture matched but the eight-slot runs delivered 88 input-window pictures
+against 74 and 73. A lower count can mean slower guest progress. Avoid
+using a process-wide slot limit to save CPU. On one slot, the JVM accounted
+for 71.8% of sampled map-route CPU, including 18.8% in `tableswitch`.
+Use response times and guest progress alongside any dispatch benchmark.
+
+### Execution and picture encoding
+
+In a separate six-second dungeon profile, `armcore.Engine.Run` accounted
+for 93.4% of CPU samples, condition evaluation for 12.0% and the picture
+writer for 0.5%. A diagnostic build generated sixteen 16-bit masks from
+the existing [ARM condition function](../../internal/armcore/arm.go).
+The four current flag bits select a mask and the instruction selects a bit.
+The interpreter still tests the current flags on each execution.
+
+Four pairs alternated build order. Each included an empty start and a relaunch,
+giving eight matched comparisons per scene. After identical input, 160 dungeon
+ticks retired 399,879,818 instructions, presented 64 frames and advanced 3.722
+guest seconds in every run. Median paired CPU saving was **4.3%**. Two runs
+cost 0.6% more and the best saved 7.4%. A second ARM scene ending at a service
+notice saved a median 5.5%. The Java startup control varied around a 0.8%
+median saving. Initial, pre-measurement and final frame hashes matched per
+pair. The ARM package passed, including 2,048 condition checks. Repeat on
+other CPUs and instruction mixes before adopting the lookup.
+
+The [scroll search](../../internal/webhost/frame_patch.go) tried the same
+shifts in the same order in another experiment. Comparing contiguous row
+spans removes per-pixel boundary checks. Stop scoring a shift once even a
+perfect match on the remaining rows cannot beat the current winner.
+The result agreed on 12,000 generated cases and reproduced all 2,159
+recorded picture messages byte for byte. The web host package passed.
+Summing five-run median encoder CPU times for the ten input windows gave
+1,106.8 ms before and 854.7 ms after, a **22.8%** saving in encoding.
+Spread over 120.1 seconds that would free about 0.21 percentage points of
+one core. The replay excluded guest execution and socket writes.
+
+### Network choices
+
+Pictures accounted for 1,490,032 of 1,557,343 server WebSocket bytes during
+input (95.7%). Clock-only sound messages accounted for 12,000 bytes (0.8%).
+Preserve clock recovery. The [picture stream](../session.md#protocol-2-pictures)
+already skips unchanged frames and sends lossless differences.
+
+- **Optional data saver.** Replay the first picture in each 1/15-second
+  interval, retaining forced redraws and the last picture of each phase.
+  Re-encode against the last retained picture. Dropping an encoded delta
+  would corrupt later pictures. The input windows kept 885 of 1,612 pictures.
+  With the recorded audio and text, total traffic fell **23.8%**. The SKT
+  field saved 44–45%, the dungeon 25% and the KTF field 0–1%. Across the
+  six-second windows the saving was 5.4%. The sample uses arrival times.
+  Check short effects, input feedback and live audio sync before offering it.
+- **Full motion.** When at least 75% of an unshifted masked rectangle
+  changed, sending the complete rectangle with the existing replace operation
+  saved 27,354 bytes across the input windows (1.8% of picture bytes).
+  The threshold needs a wider sample. Chromium 153 and WebKit 26.6 reproduced
+  the expected pixels for all 2,159 original pictures, 2,159 replacement
+  trial pictures and 1,403 retained pictures each, including setup and redraws.
+- **Shared game picker.** An authenticated GET of [`/games.json`](../../internal/webhost/games.go)
+  returned 113,141 bytes for 759 entries with gzip accepted in account mode.
+  Using the existing compressor in this branch gave 17,673 bytes (84.4% less)
+  and decompressed to identical JSON. Both versions kept `no-store`, refused
+  anonymous access with HTTP 401 and returned plain JSON on `gzip;q=0` or
+  `identity`. Personal mode already compresses this response. This saving
+  applies when fetching the list.
+
+The local runs recorded the input schedule, counters, profiles and browser
+checks. The study did not measure cellular transport, device power or
+end-to-end input latency.
+
+<a id="emulator-priorities-2026-12-13"></a>
+
+## Improvement priorities — 2026-12-13
+
+This proposal combines the [save and browser review](#emulator-improvements-2026-12-13)
+with the [performance measurements](#emulator-performance-2026-12-13).
+The order reflects the cost of a failure, how often players encounter it,
+the evidence for a fix and the risk of changing working games.
+
+### P0 — Protect saves and restore existing checkpoints
+
+1. **Backups.** Start with a regression for two application IDs sharing a
+   save directory. All four LGT restores removed files written at startup
+   by the other application. Show affected files before confirmation, keep
+   a recoverable copy and check for intervening writes under the directory
+   claim. Cancellation and failed preparation must leave both sets intact.
+   Keep intentional sharing and the existing wrong-archive rejection.
+2. **Quick load.** The local restore controls
+   found a lost first key, a stalled offline request and stale automatic
+   display sizes. The runtime sources still match that review. Its combined
+   test tree passed with `de5c556`, which also passed a patch applicability
+   check here. Recheck the target build with earlier and current slots,
+   including explicit display choices and [ordinary saves](../architecture.md#quick-load-and-ordinary-saves).
+   A quick load restores execution state. Backup import replaces files.
+
+### P1 — Verify play, simplify the picker and reduce CPU
+
+3. Finish the outstanding SKT browser checks. On moving screens compare
+   the same route with and without input, then inspect the action and audio.
+   Record uncertain results separately. Reuse those routes to catch delayed
+   controls or lost guest progress in performance trials.
+4. Compress the shared picker response first. Its 84.4% reduction applies
+   to the library fetch. Add cross-folder Hangul and initial-consonant
+   search with folder labels and selection by path. Test duplicate names.
+5. Repeat the ARM condition lookup on another CPU and more instruction
+   mixes. Compare equal guest time, steps, pictures and control latency.
+   The dungeon saved a median 4.3% of CPU and two comparisons regressed.
+6. After the checkpoint cases pass, offer explicit startup restore in the
+   picker. An absent or incompatible slot must leave a live session intact.
+
+### P2 and P3 — Optional features and conditional work
+
+- **P2.** Verify the LGT third soft key on a real submenu, then allow
+  per-game bindings that inherit shared defaults. Test a split landscape
+  keypad on a phone. Offer a 15 Hz data saver only after checking brief
+  effects, sound sync and input feedback. Preserve full motion by default.
+- **P3.** Revisit JVM dispatch if queue delays recur under normal server
+  concurrency. A single execution slot exaggerated contention. Revisit
+  scroll scoring and rectangle selection when encoding or traffic dominates
+  a target workload. The measured savings were about 0.21 percentage points
+  of one core and 1.8% of picture bytes respectively. Keep automatic and
+  multiple quick saves pending a decision on slot retention and overwrite.
+
+<a id="emulator-work-2026-12-13"></a>
+
+## Save protection, browser changes and CPU decision — 2026-12-13
+
+The six [P0 and P1 priorities](#emulator-priorities-2026-12-13) used the
+same library and earlier checkpoints as the initial investigation. The
+local integration build included the runtime fixes in [PR #305](https://github.com/movingwoo/wfeature/pull/305)
+and other work in progress. The five earlier slots and the library check
+below refer to that build. The picker and save changes can be tested
+separately against the authored fixtures.
+
+1. **Backup restore.** Two pairs of LGT archives shared save directories.
+   In both directions each restore would overwrite one key and remove one
+   to three more. All four returned HTTP 409 without approval. Review,
+   confirmation and reimport of the previous copy restored every file hash.
+   An unrelated pair lost no keys and needed no recovery copy. Tests cover
+   stale bytes, account isolation, cancellation, a blocked recovery path and
+   refusal before closing a parked game. We kept whole-directory replacement
+   because a merge would keep files that the backup intentionally removed.
+   [Review and recovery](../session.md#backup-restore) retain one generation
+   per archive and require another reviewed import to undo the change.
+2. **Checkpoint compatibility.** The target still reproduced the missing
+   first key, stalled offline request and old automatic screen sizes.
+   Applying the local change from `de5c556` restored the [earlier checkpoint
+   cases](https://github.com/movingwoo/wfeature/blob/de5c556bea567ef8ba7b7c7a0fd5b94b3b23449c/docs/history/test-corpus-2026-12-12.md#restoring-earlier-checkpoints). Ten
+   captures across five old slots matched the corrected reference. The files
+   on disk stayed byte-identical. Explicit screen choices still take priority.
+3. **SKT.** [Thirteen browser checks](skt.md#skt-browser-2026-12-13) covered
+   the first and second launch, timed controls without further input, and
+   audio at the browser output. Twelve reached the documented play or menu
+   actions. One service-only archive returned to the title after refusal.
+4. **Picker.** A shared, authenticated `/games.json` request for 759 entries
+   used 17,673 bytes with gzip and 113,141 without it, an 84.4% reduction
+   in response body size. On the M1 the median CPU cost of encoding this
+   body was 7.30 ms on a cache miss and 0.077 ms on a hit. The experiment
+   excluded directory traversal, JSON generation and network I/O. The
+   stream during play is unchanged. A selection made during a list refresh
+   could start the first path instead. Keeping the latest list and
+   selecting by path fixed the observed mismatch. Search
+   spans folders and accepts Hangul syllables and initial consonants.
+   Chromium and WebKit exercised duplicate names, path preservation,
+   keyboard selection and four viewport sizes including landscape.
+5. **ARM conditions.** Keep the current evaluator. On one M1 the proposed
+   lookup reduced CPU time for a fixed ARM arithmetic loop by a median
+   4.16% on performance cores and 4.07% on efficiency cores. Thumb
+   arithmetic took 0.59% and 3.69% longer respectively. The Thumb loop
+   with conditional branches cost 1.28% more on performance cores and
+   saved 4.04% on efficiency cores. Ten alternating comparisons per loop
+   and core type all reached matching register states.
+
+   Across six LGT workloads including a Java control, all 96 paired visits
+   matched on guest time, retired instructions, presentations and three
+   picture hashes. The lookup used less CPU in 38 of 96 comparisons.
+   Requiring both runs to spend over 95% of CPU time on the same core type
+   left 65 comparisons and 28 wins. On efficiency cores the original
+   dungeon saved 3.11% at the median. Two other workloads took 3.44% and
+   7.00% longer. Clock frequency and concurrent jobs varied. These results
+   cover two core types on one machine. Another processor family remains
+   untested. All 384 loopback control requests returned. The candidate's
+   p95 round trip was higher in the first batch and lower when trial order
+   reversed and fewer other jobs were active. This measures queue delay
+   and transport. It does not establish a change in visible input latency.
+6. **Start from a quick save.** The picker sends a separate restore request
+   and keeps it through confirmation. An envelope with a valid checksum
+   could contain incompatible engine records. Validation now covers the
+   records before replacing a controller. Missing, damaged or incompatible
+   slots have no fresh-start fallback. Chromium and WebKit exercised the
+   [two startup actions](../session.md#checkpoints), working input after
+   restore and ordinary-save preservation. Both also opened the five
+   earlier slots through the picker.
+
+### Scope of the library check
+
+Each of 841 paths started with its own empty root and the implicit handset,
+then restarted on what it had written. The 1,682 runs matched the prior
+review on exit, guest termination, reaching the last scheduled capture and
+the presence of a picture. Of 1,646 available final images, 1,516 matched
+byte for byte. We inspected all 767 distinct images and compared the 130
+changed frames with their earlier counterparts. Longer controls on eight
+paths reproduced animation or timing differences without establishing a
+new failure. The same 18 paths produced no picture on either launch.
+Examples of remaining limits include locked packages, a missing JAR and
+an unsupported LGT path. An opening screen can still be a waiting state.
+
+The KTF interactive stage reached its one-hour limit after 186 cases,
+so the full KTF command exited unsuccessfully. The same test run separately
+for the remaining 219 archives used a 220-second limit per case. Including
+the three timeouts, all KTF and LGT stage outcomes matched the previous
+review with its individual probes included.
+
+| Input probe | Passed | Skipped | Failed | Timed out |
+| --- | ---: | ---: | ---: | ---: |
+| KTF | 303 | 98 | 1 | 3 |
+| LGT | 173 | 6 | 1 | 0 |
+| SKT | 89 | 62 | 0 | 0 |
+
+The three slow KTF routes stayed on two logos and a notice after held keys
+on both builds. Five SKT inputs changed from skip to pass and three changed
+from pass to skip. The latter three also skipped on the earlier runtime.
+Separate browser trials with and without keys showed a menu, a conversation
+and a playable stage respectively on both visits. We kept the automated
+skips in the table. No new failing stage was found.

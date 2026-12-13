@@ -190,7 +190,7 @@ func TestSharedQuickLoadChecksSlotBeforeReadingCheckpoint(t *testing.T) {
 	s.releaseAccountSlot(login.User.ID)
 	request.ID++
 	send(t, second, request)
-	if reply := sharedReply(t, second, 2); reply.Kind != serverError || reply.Message != "no quick save exists for this archive" {
+	if reply := sharedReply(t, second, 2); reply.Kind != serverError || reply.Message != pageSentence(t, "checkpoint.refused.missing") {
 		t.Fatalf("expected the checkpoint refusal after release: %+v", reply)
 	}
 }

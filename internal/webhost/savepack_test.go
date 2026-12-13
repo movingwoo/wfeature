@@ -1,12 +1,15 @@
 package webhost
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -257,7 +260,8 @@ func TestSavePackImportReplacesWhatIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recorder := savePackRequest(t, server, http.MethodPost, game, container)
+	review := savePackReview(t, server, game, container)
+	recorder := savePackCommit(server, game, container, review.Token)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %q", recorder.Code, recorder.Body.String())
 	}
@@ -326,6 +330,37 @@ func TestSavePackImportTakesOverAParkedHolder(t *testing.T) {
 	// directory — a second import in a row has to work as well.
 	if again := savePackRequest(t, server, http.MethodPost, game, container); again.Code != http.StatusOK {
 		t.Errorf("a second import gave %d %q", again.Code, again.Body.String())
+	}
+}
+
+func TestSavePackRefusedRestoreKeepsParkedHolder(t *testing.T) {
+	s, dir, _, game := savePackFixture(t)
+	writeSavePackSaves(t, dir)
+	pack := savePackRequest(t, s, "GET", game, nil).Body.Bytes()
+	if claimed, holder := s.claimSaveDirectory(dir, "parked game"); !claimed {
+		t.Fatalf("claim held by %q", holder)
+	}
+	defer s.releaseSaveDirectory(dir)
+	s.markSaveDirectoryParked(dir, true)
+	plan := savePackReview(t, s, game, pack)
+	store := backend.NewDirectorySaveStore(dir)
+	if err := store.StoreSave("rms/slot0", []byte("new progress")); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{plan.Token, ""} {
+		if got := savePackCommit(s, game, pack, token); got.Code != http.StatusConflict {
+			t.Fatalf("refusal status %d", got.Code)
+		}
+		if s.claimCount() != 1 {
+			t.Fatal("refused restore evicted the parked game")
+		}
+	}
+	if got, ok := store.LoadSave("rms/slot0"); !ok || string(got) != "new progress" {
+		t.Fatalf("changed parked save: %q, %v", got, ok)
+	}
+	plan = savePackReview(t, s, game, pack)
+	if got := savePackCommit(s, game, pack, plan.Token); got.Code != http.StatusOK || s.claimCount() != 0 {
+		t.Fatalf("confirmed restore status %d, claims %d", got.Code, s.claimCount())
 	}
 }
 
@@ -430,5 +465,230 @@ func TestSavePackImportRefusesABackupWithNothingInIt(t *testing.T) {
 		if data, ok := store.LoadSave(key); !ok || string(data) != value {
 			t.Fatalf("%s is %q/%v after the refusal, want the save that was there", key, data, ok)
 		}
+	}
+}
+
+// A second application can use the same owner directory after the first
+// releases its claim. Its writes must be visible before the import commits.
+func savePackRecovery(s *Server, game string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", "/api/savepack/recovery?game="+game, nil)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSavePackSharedOwnerRecovery(t *testing.T) {
+	s, dir, id, game := savePackFixture(t)
+	// A second archive with a distinct identity retains the declared save owner.
+	sibling, err := os.ReadFile(filepath.Join(s.gameRoot, "skt", "canvas.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(sibling, []byte{0, 0}) {
+		t.Fatal("expected a fixture without a ZIP comment")
+	}
+	sibling[len(sibling)-2] = 1
+	sibling = append(sibling, 'b')
+	if err := os.WriteFile(filepath.Join(s.gameRoot, "skt", "sibling.zip"), sibling, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const other = "games/skt/sibling.zip"
+	summary, err := session.Inspect(sibling)
+	if err != nil || backend.SaveIdentity(sibling) == id || s.saveDirectory(summary.Platform, summary.SaveOwner) != dir {
+		t.Fatalf("distinct archive must share the fixture's directory: %v", err)
+	}
+	store := backend.NewDirectorySaveStore(dir)
+	if err := store.StoreSaves(map[string][]byte{"one": []byte("old"), "same": []byte("keep")}); err != nil {
+		t.Fatal(err)
+	}
+	pack := savePackRequest(t, s, "GET", game, nil).Body.Bytes()
+	otherPack, err := backend.EncodeSavePack(backend.SavePack{Identity: backend.SaveIdentity(sibling), Entries: []backend.SaveEntry{
+		{Key: "one", Data: []byte("new")}, {Key: "same", Data: []byte("keep")}, {Key: "other/slot", Data: []byte("other")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := savePackCommit(s, other, otherPack, savePackReview(t, s, other, otherPack).Token); got.Code != 200 {
+		t.Fatalf("second application import: %d", got.Code)
+	}
+	if got := savePackRequest(t, s, "POST", other, pack); got.Code != 409 {
+		t.Fatal("wrong archive accepted")
+	}
+	prior := savePackRecovery(s, other)
+	if prior.Code != 200 {
+		t.Fatal("missing recovery for second application")
+	}
+	original := func() {
+		t.Helper()
+		for key, want := range map[string]string{"one": "new", "same": "keep", "other/slot": "other"} {
+			if b, ok := store.LoadSave(key); !ok || string(b) != want {
+				t.Fatalf("%s changed without consent", key)
+			}
+		}
+	}
+	if got := savePackRequest(t, s, "POST", game, pack); got.Code != 409 {
+		t.Fatalf("unreviewed replacement returned %d", got.Code)
+	}
+	original()
+	preview := savePackReview(t, s, game, pack)
+	if preview.Removed != 1 || preview.Overwritten != 1 || preview.Owner != filepath.Base(dir) || len(preview.Token) != 64 ||
+		!slices.Equal(preview.RemoveKeys, []string{"other/slot"}) || !slices.Equal(preview.OverwriteKeys, []string{"one"}) {
+		t.Fatalf("preview: %+v", preview)
+	}
+	original()
+	if got := savePackRecovery(s, game); got.Code != 404 {
+		t.Fatal("preview wrote a recovery file")
+	}
+	changed, err := backend.EncodeSavePack(backend.SavePack{Identity: id, Entries: []backend.SaveEntry{{Key: "one", Data: []byte("bad")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := savePackCommit(s, game, changed, preview.Token); got.Code != 409 {
+		t.Fatalf("changed import: %d", got.Code)
+	}
+	original()
+	if err := store.StoreSave("other/slot", []byte("later")); err != nil {
+		t.Fatal(err)
+	}
+	if got := savePackCommit(s, game, pack, preview.Token); got.Code != 409 {
+		t.Fatalf("stale preview: %d", got.Code)
+	}
+	if got, _ := store.LoadSave("other/slot"); string(got) != "later" {
+		t.Fatal("stale restore removed intervening save")
+	}
+	review := savePackReview(t, s, game, pack)
+	if got := savePackCommit(s, game, pack, review.Token); got.Code != 200 {
+		t.Fatalf("confirmed restore: %d %s", got.Code, got.Body)
+	}
+	if _, ok := store.LoadSave("other/slot"); ok {
+		t.Fatal("unexpected merged state")
+	}
+	if got, _ := store.LoadSave("one"); string(got) != "old" {
+		t.Fatal("restore did not apply")
+	}
+	if got := savePackRecovery(s, other); got.Code != 200 || !bytes.Equal(got.Body.Bytes(), prior.Body.Bytes()) {
+		t.Fatal("sibling recovery overwritten")
+	}
+	recovery := savePackRecovery(s, game)
+	if recovery.Code != 200 || recovery.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("recovery: %d", recovery.Code)
+	}
+	data := recovery.Body.Bytes()
+	p, err := backend.DecodeSavePack(data)
+	if err != nil || p.Identity != id || len(p.Entries) != 3 {
+		t.Fatalf("recovery pack: %v", err)
+	}
+	reapply := savePackReview(t, s, game, data)
+	if got := savePackCommit(s, game, data, reapply.Token); got.Code != 200 {
+		t.Fatalf("restore recovery: %d", got.Code)
+	}
+	if got, _ := store.LoadSave("other/slot"); string(got) != "later" {
+		t.Fatal("second application's latest save was lost")
+	}
+	if got, _ := store.LoadSave("one"); string(got) != "new" {
+		t.Fatal("overwritten file was lost")
+	}
+}
+
+type saveReview struct {
+	Token         string   `json:"token"`
+	Owner         string   `json:"owner"`
+	Removed       int      `json:"removed"`
+	Overwritten   int      `json:"overwritten"`
+	RemoveKeys    []string `json:"remove_keys"`
+	OverwriteKeys []string `json:"overwrite_keys"`
+}
+
+func savePackReview(t *testing.T, s *Server, game string, data []byte) saveReview {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/savepack/preview?game="+game, bytes.NewReader(data))
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	var p saveReview
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Token == "" {
+		t.Fatalf("review status %d: %s", rec.Code, rec.Body)
+	}
+	return p
+}
+
+func savePackCommit(s *Server, game string, data []byte, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/api/savepack?game="+game, bytes.NewReader(data))
+	req.Header.Set("X-Save-Preview", token)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSavePackRecoveryFailurePreservesTree(t *testing.T) {
+	s, dir, id, game := savePackFixture(t)
+	writeSavePackSaves(t, dir)
+	pack := savePackRequest(t, s, "GET", game, nil).Body.Bytes()
+	store := backend.NewDirectorySaveStore(dir)
+	if err := store.StoreSave("rms/slot0", []byte("last")); err != nil {
+		t.Fatal(err)
+	}
+	plan := savePackReview(t, s, game, pack)
+	obstacle := filepath.Join(filepath.Dir(dir), ".wfeature-quicksave", "owners", filepath.Base(dir), fmt.Sprintf("%x.restore.wfs", id))
+	if err := os.MkdirAll(obstacle, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := savePackCommit(s, game, pack, plan.Token); got.Code != 500 {
+		t.Fatalf("commit status = %d", got.Code)
+	}
+	if got, _ := store.LoadSave("rms/slot0"); string(got) != "last" {
+		t.Fatal("wrote before recovery was safe")
+	}
+}
+
+func TestSharedSavePackReviewAndRecoveryStayInTheirAccount(t *testing.T) {
+	s, _ := sharedHost(t)
+	const game = "?game=games/ktf/checkpoint.zip"
+	const restore = "/api/savepack" + game
+	const preview = "/api/savepack/preview" + game
+	const recovery = "/api/savepack/recovery" + game
+	if accountRequest(s, "POST", preview, nil, nil).Code != 401 || accountRequest(s, "GET", recovery, nil, nil).Code != 401 {
+		t.Fatal("anonymous backup access")
+	}
+	a, b := signIn(t, s, "register", "first"), signIn(t, s, "register", "second")
+	var pack []byte
+	for _, cookie := range []*http.Cookie{a, b} {
+		put := func(value string) {
+			if got := accountRequest(s, "PUT", "/api/saves/ktf/P0001/slot", []byte(value), cookie); got.Code != 204 {
+				t.Fatalf("write: %d", got.Code)
+			}
+		}
+		put("first")
+		got := accountRequest(s, "GET", restore, nil, cookie)
+		if got.Code != 200 {
+			t.Fatalf("export: %d", got.Code)
+		}
+		pack = got.Body.Bytes()
+		put("second")
+	}
+	current := accountRequest(s, "GET", restore, nil, a).Body.Bytes()
+	var plan saveReview
+	got := accountRequest(s, "POST", preview, pack, a)
+	if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &plan) != nil || plan.Overwritten != 1 || plan.Removed != 0 {
+		t.Fatal("expected one replacement")
+	}
+	apply := func(cookie *http.Cookie) int {
+		req := httptest.NewRequest("POST", "https://shared.example"+restore, bytes.NewReader(pack))
+		req.AddCookie(cookie)
+		req.Header.Set("X-Save-Preview", plan.Token)
+		response := httptest.NewRecorder()
+		s.ServeHTTP(response, req)
+		return response.Code
+	}
+	if apply(b) != 409 || apply(a) != 200 {
+		t.Fatal("preview was not bound to the account")
+	}
+	if got := accountRequest(s, "GET", recovery, nil, b); got.Code != 404 {
+		t.Fatal("another account can see the recovery copy")
+	}
+	if got := accountRequest(s, "GET", recovery, nil, a); got.Code != 200 || !bytes.Equal(current, got.Body.Bytes()) {
+		t.Fatal("account recovery differs from previous export")
+	}
+	if got := accountRequest(s, "GET", restore, nil, b); !bytes.Equal(current, got.Body.Bytes()) {
+		t.Fatal("second account was changed")
 	}
 }

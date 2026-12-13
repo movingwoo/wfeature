@@ -76,9 +76,12 @@
                 <select id="game-select" class="game-select" disabled>
                   <option value="">{{picker.loading}}</option>
                 </select>
-                <button id="game-browse" class="game-browse" type="button" tabindex="-1" aria-label="{{picker.browse}}"></button>
+                <button id="game-browse" class="game-browse" type="button" aria-haspopup="dialog" aria-label="{{picker.browse}}"></button>
               </span>
-              <button id="game-start" class="game-start" disabled>{{picker.start}}</button>
+              <div class="game-launch">
+                <button id="game-start" class="game-start" disabled>{{picker.start}}</button>
+                <button id="game-quick-start" class="game-add" disabled>{{picker.quick-start}}</button>
+              </div>
             </div>
             <!-- A title packaged for another phone shows it as a picture cut
                  off at an edge or a band of empty screen beside it, and
@@ -104,7 +107,7 @@
             <!-- 백업: a game's saves, which are on the server and travel one
                  game at a time as a .wfs file, and this browser's settings,
                  which a browser keeps apart per address and travel as one
-                 .json. They are the rare errands of this screen, four buttons,
+                 .json. They are the rare errands of this screen, five buttons,
                  so they fold under a divider that opens below it rather than
                  standing as two more rows; and they are here rather than in
                  the settings panel because an import replaces a save or opens
@@ -117,6 +120,7 @@
                   <input type="file" id="save-import-file" class="game-file" accept=".wfs" />
                   <button id="save-export" class="game-add save-backup">{{backup.export}}</button>
                   <button id="save-import" class="game-add save-backup">{{backup.import}}</button>
+                  <button id="save-recovery" class="game-add save-backup">{{savepack.recovery}}</button>
                 </div>
               </div>
               <div class="backup-section">
@@ -207,6 +211,9 @@
               <h2 id="game-browser-title">{{picker.browse.title}}</h2>
               <button id="game-browser-close" type="button" class="game-browser-close">{{picker.browse.close}}</button>
             </div>
+            <input id="game-browser-search" type="search" maxlength="80" autocomplete="off"
+                   placeholder="{{picker.browse.search}}" aria-label="{{picker.browse.search}}" aria-controls="game-browser-games" />
+            <p id="game-browser-empty" role="status" hidden>{{picker.browse.empty}}</p>
             <div class="game-browser-columns">
               <ul id="game-browser-folders" class="game-browser-folders" aria-label="{{picker.browse.folders}}"></ul>
               <ul id="game-browser-games" class="game-browser-games" aria-label="{{picker.browse.games}}"></ul>

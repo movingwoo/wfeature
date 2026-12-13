@@ -77,7 +77,11 @@ body {
 
 .prestart {
   position: absolute;
-  inset: 0;
+  /* In landscape the fitted canvas can be narrower than a single launch
+     button. Keep the picker as wide as the keypad without resizing play. */
+  inset: 0 auto 0 50%;
+  width: max(100%, var(--keypad-width));
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -313,7 +317,7 @@ body {
 
 /* 백업 is a divider with its name near the left end, as wide as the picker,
    and what it folds opens under it: a rule rather than a button, because it is
-   the way to four rare buttons and not a fifth thing to do. It sits closer to
+   the way to five rare buttons and not a sixth thing to do. It sits closer to
    the row above than the column's gap, being the end of the same list. */
 .backup {
   width: min(100%, 300px);
@@ -399,6 +403,18 @@ body {
   color: #e8e6e3;
 }
 
+.game-launch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.game-launch button {
+  padding: 12px 16px;
+}
+
 .game-start {
   background: #4a4a4a;
   color: #fff;
@@ -427,7 +443,29 @@ body {
 }
 
 .game-pick .game-select {
+  /* Native WebKit selects can ignore the minimum tap height. */
+  appearance: none;
   width: 100%;
+  min-height: 44px;
+  padding-right: 32px;
+  text-overflow: ellipsis;
+}
+
+.game-pick::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: calc(50% - 6px);
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.game-browse:focus-visible {
+  outline: 2px solid #8ab4f8;
 }
 
 .game-browse {
@@ -438,8 +476,8 @@ body {
   border: 0;
   background: transparent;
   cursor: pointer;
-  /* Not a keyboard stop (the select is), so the ring a browser draws when
-     the window hands the focus back would only frame the picker for nothing. */
+  /* Pointer focus can return when the window closes. Keep a visible ring
+     for keyboard navigation through the picker and its search dialog. */
   outline: none;
 }
 
@@ -473,6 +511,26 @@ body {
   height: 100%;
   padding: 12px;
   box-sizing: border-box;
+}
+
+#game-browser-search {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #22262a;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+}
+
+#game-browser-empty {
+  text-align: center;
+}
+
+.game-browser-folders[hidden] + .game-browser-games {
+  grid-column: 1 / -1;
 }
 
 .game-browser-head {
@@ -909,6 +967,9 @@ body {
 }
 
 .confirm-text {
+  white-space: pre-line;
+  min-width: 0;
+  max-width: 100%;
   line-height: 1.6;
   word-break: break-word;
 }

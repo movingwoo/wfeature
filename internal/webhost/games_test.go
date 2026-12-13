@@ -1,11 +1,16 @@
 package webhost
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -59,5 +64,63 @@ func TestPersonalArchiveOpensOnlyRegularFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSharedGameListCompression(t *testing.T) {
+	s, _ := sharedHost(t)
+	for i := 0; i < 48; i++ {
+		if err := os.WriteFile(filepath.Join(s.gameRoot, fmt.Sprintf("sample-%d.jar", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookie := signIn(t, s, "register", "sample")
+	list := func(method, encoding string, signedIn bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://shared.example/games.json", nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		if signedIn {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+	if w := list("GET", "gzip", false); w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous list status %d", w.Code)
+	}
+	plain := list("GET", "identity", true).Body.Bytes()
+	if len(plain) < minCompressed || bytes.Contains(plain, []byte("private.zip")) {
+		t.Fatalf("unexpected shared listing of %d bytes", len(plain))
+	}
+	for _, encoding := range []string{"br, gzip", "gzip;q=0", "identity", ""} {
+		get := list("GET", encoding, true)
+		head := list("HEAD", encoding, true)
+		for _, w := range []*httptest.ResponseRecorder{get, head} {
+			h := w.Header()
+			if w.Code != 200 || h.Get("Cache-Control") != "no-store" || h.Get("Vary") != "Accept-Encoding" || h.Get("ETag") != "" || h.Get("Content-Length") != strconv.Itoa(get.Body.Len()) || (h.Get("Content-Encoding") == "gzip") != (encoding == "br, gzip") {
+				t.Fatalf("encoding %q, status %d, headers %v", encoding, w.Code, h)
+			}
+		}
+		if head.Body.Len() != 0 {
+			t.Fatal("HEAD returned a body")
+		}
+		body := get.Body.Bytes()
+		if encoding == "br, gzip" {
+			if len(body) >= len(plain) {
+				t.Fatal("listing did not shrink")
+			}
+			r, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err = io.ReadAll(io.LimitReader(r, int64(len(plain)+1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+		}
+		if !bytes.Equal(body, plain) {
+			t.Fatalf("different games for %q", encoding)
+		}
 	}
 }

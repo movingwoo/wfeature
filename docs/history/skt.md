@@ -47,6 +47,7 @@ This consolidation adds no execution or acceptance evidence.
 - [A word-script installation's user ID (2026-11-20)](#sgs-install-identity-2026-11-20)
 - [A native timer at kernel slot 45 (2026-11-30)](#skt-native-timer-2026-11-30)
 - [Guest text fields and SGS result records (2026-11-30)](#skt-text-fields-2026-11-30)
+- [Browser input and audio for thirteen archives (2026-12-13)](#skt-browser-2026-12-13)
 
 <a id="implementation-skvm-and-the-skt-platform"></a>
 
@@ -4301,3 +4302,52 @@ redraw reset the guest's debounce timer and swallowed an immediate Down.
 Moving between the two names replaces the field
 and expires the earlier edit. The date selector ends name editing.
 `TestLocalCanvasNameForm` exercises both names on ordinary launches.
+
+<a id="skt-browser-2026-12-13"></a>
+
+## Browser input and audio for thirteen archives (2026-12-13)
+
+The [November group](#skt-new-archives-2026-11-18) ran in Chromium with
+the implicit handset. Each archive started in its own empty save root and
+ran again in a new process with the files it had written. All 26 starts
+matched the selected path in both directions on the socket. Each sent 19
+key presses and releases. We inspected the canvas on both visits. A trial
+that started a different path during a list refresh was discarded. The
+picker now preserves the selected path across that refresh.
+
+For each row a separate pair followed the same opening sequence. One
+continued with keys and one stopped sending keys at the branch. We sampled
+both canvases at scheduled offsets from the first picture. Across 152
+paired captures, including a second visit for S111, the median difference
+between capture times was 2 ms and the maximum was 58 ms. Guest progress
+and random boards can differ even at the same elapsed time. The evidence
+for input comes from the action on screen.
+
+| Local ID | With input | Without further input |
+| --- | --- | --- |
+| S002 | Selected a team, entered the stadium and swung the bat | Batter waited and the player panels appeared |
+| S020 | Chose an option and advanced the dialogue | Selector stayed on screen |
+| S021 | Continued from the menu into a running stage | Menu remained open |
+| S037 | Played the numbered lanes and paused | Notes kept scrolling |
+| S063 | Advanced the tutorial, reached the globe and paused | Tutorial waited for input |
+| S069 | Selected a shop item and received a warning | Shop stayed open |
+| S098 | Moved the tile cursor right and down | Cursor stayed at its initial position until timeout |
+| S109 | Enabled sound in settings and returned to the field | Settings remained open with sound off |
+| S110 | Acknowledged the offline refusal and returned to the title | Refusal stayed on screen |
+| S111 | Accepted the dungeon prompt and reached a group conversation on both visits | Party remained in the field |
+| S112 | Paused on the snowfield and opened inventory | Character fell and play ended |
+| S120 | Paused the slope and opened help | Track kept scrolling |
+| S151 | Turned in the corridor and triggered a message | View stayed facing down the corridor |
+
+The first 20 seconds of S111 were inconclusive. Extending both branches
+to 73.5 seconds exposed the prompt and its result. S110 requires a service.
+Its refusal and return are the expected offline behavior. The other twelve
+samples establish the listed actions only.
+
+We counted sound messages separately from clock packets and sampled the
+browser audio output at the gain node. Twelve archives produced a nonzero
+signal on both initial visits. S109 started muted on both. Enabling sound
+produced 43 sound messages and a peak of 0.0394 against zero for both
+measurements in its control. This checks synthesis and delivery through
+the page. Speaker playback, sound quality and complete playthroughs remain
+unverified. Input schedules, frame sequences and audio readings stay local.

@@ -22,6 +22,8 @@ const fixture = resolve("internal/platform/skt/testdata/persistence-skt.zip");
 mkdirSync(join(games, "library"));
 copyFileSync(fixture, join(games, "library", "persistence.zip"));
 copyFileSync("internal/platform/skt/testdata/text-input-skt.zip", join(games, "library", "text-input.zip"));
+mkdirSync(join(games, "other"));
+for (const group of ["library", "other"]) copyFileSync(fixture, join(games, group, "가나다.zip"));
 const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
 const tree = directory => Object.fromEntries(readdirSync(directory, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile()).map(entry => {
@@ -113,11 +115,11 @@ const color = expected => page.waitForFunction(rgb => {
 // Both Type2 layouts contain 5, which the fixture maps to FIRE.
 const fire = async () => { await page.locator('[data-key="5"]').first().tap(); };
 const storage = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => /keypad|keyBindings|frameScale/.test(key))));
-const download = async name => {
+const download = async (name, button = "#save-export") => {
   // The baseline shell has the save buttons on the picker; this one folds them under 백업.
   const pending = page.waitForEvent("download"); const backup = page.locator("#backup");
   if (await backup.count() && !(await backup.evaluate(fold => fold.open))) await page.locator("#backup-open").click();
-  await page.locator("#save-export").click();
+  await page.locator(button).click();
   const file = join(output, name); await (await pending).saveAs(file); await dismissStatus(); return file;
 };
 const updateWorker = async () => {
@@ -202,6 +204,27 @@ try {
   assert.ok(listed.some(value => value.endsWith("persistence.zip")));
   assert.ok(listed.some(value => value.startsWith("ext/") && value.endsWith("canvas-skt.zip")));
   check("server replacement preserves archive/save bytes, browser restart preserves settings, old shell retires");
+  for (const [query, width, height] of [["가나", 844, 390], ["ㄱㄴㄷ", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const picker = await page.locator("#game-browse").boundingBox();
+    const quick = await page.locator("#game-quick-start").boundingBox();
+    const menu = await page.locator("#prestart").boundingBox();
+    assert.ok(picker.width >= 240 && picker.height >= 40);
+    assert.ok(quick.y >= menu.y && quick.y + quick.height <= menu.y + menu.height + 1);
+    await page.locator("#game-browse").click();
+    await page.locator("#game-browser-search").fill(query);
+    const choices = page.locator("#game-browser-games button");
+    assert.equal(await choices.count(), 2);
+    await choices.filter({ hasText: "OTHER" }).click();
+    const selected = await page.locator("#game-select").inputValue();
+    assert.match(decodeURIComponent(selected).normalize(), /^games\/other\/가나다\.zip$/);
+    const refresh = page.waitForResponse(response => response.url().endsWith("/games.json"));
+    await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+    await refresh;
+    await ready();
+    assert.equal(await page.locator("#game-select").inputValue(), selected);
+  }
+  check("Hangul and initial search distinguish identical names and preserve the selected path across refresh");
   const manifest = await page.evaluate(async () => (await fetch("manifest.webmanifest")).json());
   assert.equal(manifest.display, "standalone"); assert.ok(manifest.icons.some(icon => icon.sizes === "192x192"));
   check("manifest and service worker prerequisites (not OS installation)");
@@ -221,10 +244,22 @@ try {
   assert.equal(await page.locator("#text-input-value").isVisible(), false);
   await page.screenshot({ path: join(output, "text-unavailable.png") });
   await page.locator("#text-input-cancel").click(); await closeSettings(); await stopGame();
+  const newer = await download("newer.wfs");
+  const currentFiles = tree(saves);
+  await page.locator("#save-import-file").setInputFiles(backup);
+  await page.locator("#confirm-cancel").waitFor();
+  assert.ok((await page.locator("#confirm-text").textContent()).includes(phrase("savepack.shared")));
+  await page.screenshot({ path: join(output, "restore-preview.png") });
+  await page.locator("#confirm-cancel").click();
+  assert.deepEqual(tree(saves), currentFiles);
   await page.locator("#save-import-file").setInputFiles(backup);
   // The page's own question, which the auto-accepted browser dialog no longer answers.
   await page.locator("#confirm-accept").click();
   await page.waitForFunction(text => document.querySelector("#status-text").textContent.endsWith(text), phrase("savepack.restart"));
+  await dismissStatus();
+  const recovery = await download("recovery.wfs", "#save-recovery");
+  assert.equal(hash(recovery), hash(newer));
+  check("review cancellation preserves both trees and confirmed import retains the previous backup");
   await startGame("persistence.zip"); await color([0, 255, 0]);
   await page.screenshot({ path: join(output, "restored-progress.png") });
   await stopGame();

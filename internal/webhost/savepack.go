@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -65,13 +66,23 @@ const savePackExtension = ".wfs"
 // maxSavePackUpload bounds an imported container. Saves of this era are
 // kilobytes; this is the same kind of generous ceiling maxGameUpload is, and it
 // is here so a phone cannot be asked to hold an arbitrary body in memory.
-const maxSavePackUpload = 64 << 20
+const maxSavePackUpload = backend.MaxSavePackSize
 
 // serveSavePack answers both directions:
 //
 //	GET  /api/savepack?game=<path>   -> the container for that game's saves
-//	POST /api/savepack?game=<path>   <- a container restores them
+//	GET  /api/savepack/recovery?game=<path>  last copy before replacement
+//	POST /api/savepack/preview?game=<path>   compare a backup without taking the claim
+//	POST /api/savepack?game=<path>   confirm with X-Save-Preview
 func (s *Server) serveSavePack(writer http.ResponseWriter, request *http.Request, paths savePaths) {
+	if request.URL.Path == "/api/savepack/recovery" && request.Method != http.MethodGet && request.Method != http.MethodHead {
+		writeError(writer, http.StatusMethodNotAllowed, "Method Not Allowed")
+		return
+	}
+	if request.URL.Path == "/api/savepack/preview" && request.Method != http.MethodPost {
+		writeError(writer, http.StatusMethodNotAllowed, "Method Not Allowed")
+		return
+	}
 	switch request.Method {
 	case http.MethodGet, http.MethodHead:
 		s.exportSavePack(writer, request, paths)
@@ -121,6 +132,19 @@ func (s *Server) exportSavePack(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, http.StatusBadRequest, s.explain(err))
 		return
 	}
+	if request.URL.Path == "/api/savepack/recovery" {
+		container, err := backend.NewDirectorySaveStore(directory).SaveRecovery(identity)
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, s.phrase("savepack.read-failed"))
+			return
+		}
+		if container == nil {
+			writeError(writer, http.StatusNotFound, s.phrase("savepack.no-recovery"))
+			return
+		}
+		s.sendSavePack(writer, request, label+".previous", container)
+		return
+	}
 	entries, err := backend.ReadSaveTree(directory)
 	// An export takes no claim, so a directory that cannot hold the file lock
 	// may be seen here first; see takeSaveClaimLocked.
@@ -148,12 +172,16 @@ func (s *Server) exportSavePack(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
+	s.logger.Info("a save was exported", "game", label, "entries", len(entries), "bytes", len(container))
+	s.sendSavePack(writer, request, label, container)
+}
+
+func (s *Server) sendSavePack(writer http.ResponseWriter, request *http.Request, label string, container []byte) {
 	securityHeaders(writer.Header())
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Content-Type", "application/octet-stream")
 	writer.Header().Set("Content-Disposition", savePackDisposition(label))
 	writer.Header().Set("Content-Length", fmt.Sprint(len(container)))
-	s.logger.Info("a save was exported", "game", label, "entries", len(entries), "bytes", len(container))
 	if request.Method == http.MethodHead {
 		writer.WriteHeader(http.StatusOK)
 		return
@@ -170,8 +198,9 @@ func (s *Server) exportSavePack(writer http.ResponseWriter, request *http.Reques
 // three and removed none, and only the person looking at it knows whether that
 // was what they wanted.
 type savePackResult struct {
-	Written int `json:"written"`
-	Removed int `json:"removed"`
+	Written  int  `json:"written"`
+	Removed  int  `json:"removed"`
+	Recovery bool `json:"recovery,omitempty"`
 }
 
 func (s *Server) importSavePack(writer http.ResponseWriter, request *http.Request, paths savePaths) {
@@ -227,11 +256,46 @@ func (s *Server) importSavePack(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
+	// A distinct preview endpoint is safe even when a cached page and the
+	// running server disagree about the version of the import protocol.
+	if request.URL.Path == "/api/savepack/preview" {
+		plan, err := backend.PreviewSaveRestore(directory, pack)
+		if err != nil {
+			s.saveRestoreError(writer, err)
+			return
+		}
+		result, err := json.Marshal(struct {
+			backend.SaveRestorePlan
+			Owner string `json:"owner"`
+		}{plan, filepath.Base(directory)})
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, s.phrase("savepack.read-failed"))
+			return
+		}
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
 	// An import writes the tree whole, so it takes the same claim one save API
 	// write takes, and for the same reason. Unlike that write it takes a parked
 	// holder over — a person chose this file and this game, and the parked game
 	// it would otherwise be refused by is this game.
-	held, holder := s.holdSaveDirectory(directory, s.phrase("savepack.holder"), true)
+	token := request.Header.Get("X-Save-Preview")
+	claim := s.phrase("savepack.holder")
+	held, holder := s.holdSaveDirectory(directory, claim, false)
+	if !held && s.hasParkedSaveHolder(directory) {
+		// Reject a stale confirmation before closing the parked game. Closing
+		// can flush more saves, so RestoreSavePack checks once more under lock.
+		plan, err := backend.PreviewSaveRestore(directory, pack)
+		if err != nil {
+			s.saveRestoreError(writer, err)
+			return
+		}
+		if !plan.ConfirmedBy(token) {
+			s.saveRestoreError(writer, backend.ErrSavePreviewChanged)
+			return
+		}
+		held, holder = s.holdSaveDirectory(directory, claim, true)
+	}
 	if !held {
 		s.logger.Warn("refused a save import into a directory a game holds",
 			"game", label, "holder", holder)
@@ -240,25 +304,36 @@ func (s *Server) importSavePack(writer http.ResponseWriter, request *http.Reques
 	}
 	defer s.releaseSaveDirectory(directory)
 
-	written, removed, err := backend.WriteSaveTree(directory, pack.Entries)
-	if errors.Is(err, backend.ErrSaveBackupEmpty) {
-		s.logger.Warn("refused an empty save import", "game", label)
-		writeError(writer, http.StatusUnprocessableEntity, s.phrase("savepack.backup-empty"))
-		return
-	}
+	written, removed, recovery, err := backend.RestoreSavePack(directory, pack, token)
 	if err != nil {
-		s.logger.Error("a save import failed partway", "game", label,
-			"written", written, "error", err)
-		writeError(writer, http.StatusInternalServerError, s.phrase("savepack.restore-failed"))
+		s.logger.Warn("save restore failed", "game", label, "written", written, "error", err)
+		if recovery {
+			writeError(writer, http.StatusInternalServerError, s.phrase("savepack.partial"))
+			return
+		}
+		s.saveRestoreError(writer, err)
 		return
 	}
 	s.logger.Info("a save was imported", "game", label, "written", written, "removed", removed)
-	body, err = json.Marshal(savePackResult{Written: written, Removed: removed})
+	body, err = json.Marshal(savePackResult{Written: written, Removed: removed, Recovery: recovery})
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
 	writeJSON(writer, http.StatusOK, body)
+}
+
+func (s *Server) saveRestoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, backend.ErrSavePreviewChanged):
+		writeError(w, http.StatusConflict, s.phrase("savepack.changed"))
+	case errors.Is(err, backend.ErrSaveBackupEmpty):
+		writeError(w, http.StatusUnprocessableEntity, s.phrase("savepack.backup-empty"))
+	case backend.SaveOverLimit(err):
+		writeError(w, http.StatusRequestEntityTooLarge, s.phrase("savepack.tree-too-large"))
+	default:
+		writeError(w, http.StatusInternalServerError, s.phrase("savepack.restore-failed"))
+	}
 }
 
 // shortIdentity is how an identity is shown to a person. The whole hash says

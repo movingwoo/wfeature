@@ -62,6 +62,8 @@ const page = ({ disabled = false, value = "games/lgt/b.zip", groups } = {}) => {
     "game-browser-folders": element("UL"),
     "game-browser-games": element("UL"),
     "game-browser-close": element("BUTTON"),
+    "game-browser-search": element("INPUT"),
+    "game-browser-empty": element("P"),
   };
   const document = {
     getElementById: id => elements[id] ?? null,
@@ -77,6 +79,12 @@ const page = ({ disabled = false, value = "games/lgt/b.zip", groups } = {}) => {
     lists: { folders: elements["game-browser-folders"], games: elements["game-browser-games"] },
     folders: () => buttons("game-browser-folders"),
     games: () => buttons("game-browser-games"),
+    search: value => {
+      const input = elements["game-browser-search"];
+      input.value = value;
+      input.dispatchEvent({ type: "input" });
+    },
+    empty: elements["game-browser-empty"],
     closeButton: elements["game-browser-close"],
   };
 };
@@ -169,4 +177,50 @@ test("the close button and the dimmed page close it; a click inside does not", (
   assert.equal(dialog.open, true);
   dialog.click();
   assert.equal(dialog.open, false);
+});
+
+test("search matches decomposed syllables, initials and mixed input across folders by path", () => {
+  const { open, search, games, changes, select, empty } = page({ value: "games/lgt/b.zip", groups: [
+    group("KTF", option("games/ktf/a.zip", "가 나무 2")),
+    group("LGT", option("games/lgt/b.zip", "가 나무 2"), option("games/lgt/c.zip", "까치 ABC")),
+    group("Other", option("ext/d.zip", "쌍둥이".normalize("NFD"))),
+  ] });
+  open();
+  for (const query of ["가나무".normalize("NFD"), "ㄱ ㄴㅁ", "가ㄴ무2", "ᄀᄂᄆ"]) {
+    search(query);
+    assert.deepEqual(games().map(button => button.textContent), ["가 나무 2 · KTF", "가 나무 2 · LGT"]);
+    assert.equal(games()[1].getAttribute("aria-current"), "true");
+    assert.equal(empty.hidden, true);
+  }
+  search("ㄲㅊabc");
+  assert.equal(games().length, 1);
+  search("쌍ㄷ");
+  assert.equal(games().length, 1);
+  search("missing");
+  assert.equal(games().length, 0);
+  assert.equal(empty.hidden, false);
+  search("");
+  assert.equal(games().length, 2);
+  assert.equal(select.value, "games/lgt/b.zip");
+  assert.deepEqual(changes, []);
+  search("나무");
+  games()[0].click();
+  assert.deepEqual(changes, ["games/ktf/a.zip"]);
+  open();
+  assert.deepEqual(games().map(button => button.textContent), ["가 나무 2"]);
+});
+
+test("same-name entries in one folder include their filenames and cannot select a removed path", () => {
+  const { open, games, search, changes, select } = page({groups: [
+    group("LGT", option("games/lgt/b.zip", "나"), option("games/lgt/b.jar", "나")),
+  ]});
+  open();
+  assert.notEqual(games()[0].textContent, games()[1].textContent);
+  search("ㄴ");
+  assert.notEqual(games()[0].textContent, games()[1].textContent);
+  const removed = games()[1];
+  select.children[0].children.pop();
+  removed.click();
+  assert.deepEqual(changes, []);
+  assert.equal(select.value, "games/lgt/b.zip");
 });

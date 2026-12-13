@@ -136,7 +136,11 @@ func (s *Server) serveGameList(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	if s.accounts != nil {
-		writeJSON(writer, http.StatusOK, body)
+		body = s.encodedBody(writer.Header(), request, contentTypes[".json"], "", body)
+		writeJSONHeaders(writer, http.StatusOK, len(body))
+		if request.Method != http.MethodHead {
+			_, _ = writer.Write(body)
+		}
 		return
 	}
 	// The list is read every time the picker opens and rarely changes.

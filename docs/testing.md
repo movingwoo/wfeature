@@ -1523,6 +1523,8 @@ load, restored pixels and input epochs, corrupt-slot feedback and unchanged
 ordinary save hashes in Chromium and WebKit. It also checks that the first
 restored picture follows the reset and that a later speed change survives page
 reload, including the resumed metadata, control and saved preference.
+Both engines also check the picker's explicit quick start with absent, damaged
+and valid slots, including first input and ordinary save hashes after restore.
 Real-archive probes stay opt-in through `TestLocalSKTCheckpoint`
 (`WFEATURE_SKT_CHECKPOINT_ACCEPTANCE`, with `WFEATURE_SKT_CHECKPOINT_VARIANT`
 selecting `java`, `script` or `native`; see the record for its other variables),

@@ -837,6 +837,11 @@ const openSession = async handlers => {
   return opening;
 };
 
+const setLaunchDisabled = disabled => {
+  document.getElementById("game-start").disabled = disabled;
+  document.getElementById("game-quick-start").disabled = disabled;
+};
+
 const sessionStateChanged = state => {
   checkpointControls?.refresh();
   recordEvent(`session state: ${state}`);
@@ -869,7 +874,7 @@ const sessionStateChanged = state => {
     setStatus("");
     void initGameSelect();
   } else {
-    document.getElementById("game-start").disabled = true;
+    setLaunchDisabled(true);
     if (state === "occupied" || state === "playing") hideGameSelect();
     if (state === "occupied") setStatus("");
     if (state === "connecting") setStatus(phrase("status.connecting"));
@@ -928,9 +933,9 @@ const recordSessionStats = stats => {
 // archive never reaches the page — it is already on the machine that will run
 // it, which is also why there is nothing to upload and nothing to preload:
 // saves are read and written on the same side as the emulator.
-const startServerGame = async (path, scale) => {
+const startServerGame = async (path, scale, quickLoad) => {
   pageAudio?.activate();
-  await sessionLink.start(path, scale, screenChoice.screen(path));
+  await sessionLink.start(path, scale, screenChoice.screen(path), quickLoad);
 };
 
 // A session is running from here on: reveal the panels that only mean
@@ -968,29 +973,31 @@ const sessionStarted = info => {
 // fails, put the picker back so another try is one press away. The screen
 // menu's restart comes through here too, so its start has the same wait and
 // the same errors as one a player makes.
-const startChosenGame = async path => {
+const startChosenGame = async (path, quickLoad = false) => {
   const select = document.getElementById("game-select");
-  const startButton = document.getElementById("game-start");
-  if (!path) return;
-
+  const startButton = document.getElementById(quickLoad ? "game-quick-start" : "game-start");
+  if (!path || !canChooseGame()) return;
+  const generation = accountGeneration;
   select.disabled = true;
-  startButton.disabled = true;
+  setLaunchDisabled(true);
   startButton.textContent = phrase("picker.starting");
 
   try {
-    rememberGame(path);
+    if (!quickLoad) rememberGame(path);
     // A restart whose list did not come back has no option to read the name
     // from, and the name the running game had is still the right one.
     const option = [...select.options].find(candidate => candidate.value === path);
-    if (option) currentGameLabel = option.textContent ?? "";
+    if (option && !quickLoad) currentGameLabel = option.textContent ?? "";
     recordEvent(`starting ${path} on the server`);
     setStatus(phrase("start.status"));
-    await startServerGame(path, Number(localStore.getItem(FRAME_SCALE_KEY) ?? "1"));
+    await startServerGame(path, Number(localStore.getItem(FRAME_SCALE_KEY) ?? "1"), quickLoad);
   } catch (error) {
+    if (generation !== accountGeneration || !signedIn()) return;
     reportEndingOrError(error);
     select.disabled = false;
-    startButton.disabled = !canChooseGame();
-    startButton.textContent = phrase("picker.start");
+    setLaunchDisabled(!canChooseGame() || !select.value);
+  } finally {
+    startButton.textContent = quickLoad ? phrase("picker.quick-start") : phrase("picker.start");
   }
 };
 
@@ -1050,7 +1057,9 @@ const initGameSelect = async () => {
 // listGames fills the picker from the server's list and selects the game a
 // restart is about, or else the last one played. A list that cannot be read
 // is reported here and leaves the picker saying so.
+let listRequest = 0;
 const listGames = async (select, startButton, restarting) => {
+  const request = ++listRequest;
   const generation = accountGeneration;
   try {
     // Always asked for, never trusted from a cache: an unchanged list costs a
@@ -1059,7 +1068,11 @@ const listGames = async (select, startButton, restarting) => {
     if (shared && response.status === 401) { await accountGate.check(); return; }
     if (!response.ok) throw new Error(phrase("picker.list-failed", { status: response.status }));
     const games = await response.json();
-    if (generation !== accountGeneration || !signedIn()) return;
+    if (request !== listRequest || generation !== accountGeneration || !signedIn()) return;
+    // Use the path selected while this request was in flight. A reconnect
+    // can refresh an already visible picker, including its search results.
+    const previous = restarting || select.value || lastGame();
+    setLaunchDisabled(true);
     select.replaceChildren();
 
     for (const label of [...new Set(games.map(groupLabel))]) {
@@ -1081,7 +1094,6 @@ const listGames = async (select, startButton, restarting) => {
       return;
     }
 
-    const previous = restarting || lastGame();
     if (previous && [...select.options].some(option => option.value === previous)) {
       select.value = previous;
     }
@@ -1091,16 +1103,18 @@ const listGames = async (select, startButton, restarting) => {
     select.dispatchEvent(new Event("change"));
 
     select.disabled = false;
-    startButton.disabled = !canChooseGame();
+    setLaunchDisabled(!canChooseGame());
     startButton.textContent = phrase("picker.start");
     syncRemoveButton(document);
     checkpointControls?.refresh();
     if (!startButton.dataset.started) {
       startButton.dataset.started = "yes";
       startButton.addEventListener("click", () => startChosenGame(select.value));
+      document.getElementById("game-quick-start").addEventListener("click", () => startChosenGame(select.value, true));
     }
   } catch (error) {
-    if (generation !== accountGeneration || !signedIn()) return;
+    if (request !== listRequest || generation !== accountGeneration || !signedIn()) return;
+    setLaunchDisabled(true);
     reportError(error);
     select.replaceChildren(new Option(phrase("picker.unavailable"), ""));
     syncRemoveButton(document);
@@ -2067,7 +2081,7 @@ const lockAccount = () => {
   magnifier.reset();
   canvasContext.clearRect(0, 0, canvas.width, canvas.height);
   document.getElementById("game-select").replaceChildren();
-  document.getElementById("game-start").disabled = true;
+  setLaunchDisabled(true);
 };
 
 const main = async () => {
@@ -2126,7 +2140,8 @@ const main = async () => {
     },
   });
   initResumeOnReturn();
-  await initGameSelect();
+  // The ready state requests the list. A simultaneous page-show wake can
+  // otherwise replace a player's selection with the first option.
   await sessionLink.wake();
 };
 

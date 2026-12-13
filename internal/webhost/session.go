@@ -786,8 +786,8 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 			return
 		}
 	} else {
-		if message.QuickLoad {
-			if err := r.server.quickLoadRefusal(message.Game, paths); err != nil {
+		if message.QuickLoad && r.game != nil {
+			if err := r.server.quickLoadRefusal(ctx, message.Game, paths); err != nil {
 				r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointStarting, message.Game, err)})
 				return
 			}
@@ -871,7 +871,9 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	}
 	r.server.migrateSaveOwner(summary, paths)
 	var checkpoint []byte
-	if shared && message.QuickLoad && message.Confirmation != "" {
+	// A confirmed start may evict a parked personal game or a shared
+	// controller. Validate the exact bytes to be used before admitting either.
+	if message.QuickLoad && message.Confirmation != "" {
 		// Read from the destination after any owner migration. The previous
 		// controller can still save while this slot is being validated.
 		checkpoint, err = loadCheckpointSlot(directory, backend.SaveIdentity(archive))

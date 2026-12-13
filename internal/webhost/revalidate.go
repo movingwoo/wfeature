@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The page's own files and the game list are answered the same way: a
+// The page's own files and the personal game list are answered the same way: a
 // validator the browser can ask about, and gzip where the browser takes it.
 //
 // They used to be sent whole on every load with `no-store` — a quarter of a
@@ -93,15 +93,25 @@ func (s *Server) serveRevalidated(writer http.ResponseWriter, request *http.Requ
 	header.Set("Content-Type", contentType)
 	header.Set("Cache-Control", "no-cache")
 	header.Set("ETag", tag)
-	payload := body
-	if compressedTypes[contentType] && len(body) >= minCompressed {
-		header.Add("Vary", "Accept-Encoding")
-		if acceptsGzip(request) {
-			payload = s.compressed.get(tag, body)
-			header.Set("Content-Encoding", "gzip")
-		}
-	}
+	payload := s.encodedBody(header, request, contentType, tag, body)
 	// ServeContent answers If-None-Match against the tag set above, and a
 	// 304 drops the body headers.
 	http.ServeContent(writer, request, "", time.Time{}, bytes.NewReader(payload))
+}
+
+// encodedBody negotiates the representation independently of the cache policy.
+// A shared library has no public validator but can reuse its compressed bytes.
+func (s *Server) encodedBody(header http.Header, request *http.Request, contentType, tag string, body []byte) []byte {
+	if !compressedTypes[contentType] || len(body) < minCompressed {
+		return body
+	}
+	header.Add("Vary", "Accept-Encoding")
+	if !acceptsGzip(request) {
+		return body
+	}
+	header.Set("Content-Encoding", "gzip")
+	if tag == "" {
+		tag = bodyTag(body)
+	}
+	return s.compressed.get(tag, body)
 }
