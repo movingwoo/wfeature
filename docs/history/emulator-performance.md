@@ -4,8 +4,10 @@ We investigated long input waits and the cost of delivering frames to
 multiple browsers. The [first trials](#conditional-performance-2026-12-13)
 explain which approaches failed. The [follow-up](#performance-changes-2026-12-13)
 covers the changes, their costs and the controls used to check them.
+The [input and interpreter follow-up](#input-and-interpreter-follow-up)
+compares two revisions of the performance branch on Apple silicon and Linux x86-64.
 
-The measurements and full archive survey below used a local integration
+The first two sections and their full archive survey used a local integration
 tree based on `c49a82d`, including other pending compatibility, save
 and browser changes. The results describe that tree and its controls.
 A checkout with only the performance changes can have different archive
@@ -424,5 +426,140 @@ loading or setup on the original run reached a scene or dialogue on the
 updated build. Two longer comparisons added eight visits and showed the
 dialogue or introduction advancing on both builds. All 28 return visits
 began with exactly the files left by their first visit. These checks found
-no reproducible new loss of progress. Existing platform failures and the
-three KTF timeouts remain open.
+no reproducible new loss of progress. The existing failures and three
+KTF timeouts were still open at the end of this survey.
+
+## Input and interpreter follow-up
+
+The control here is `4a981fe`, which already includes the five changes
+above. The updated interpreter is `bde77af`. Both target the same main
+revision. Compare each pair on its own host. The earlier percentages
+come from a different integration tree and cannot be added to these.
+This follow-up keeps the frame protocol, clock policy, guest scheduling
+and save format intact. A key handler still runs to completion.
+
+### Matching guest work
+
+The native comparisons used an Apple M1, Go 1.27.4, the server PGO profile
+and one Go execution slot. We alternated build order, started each pair
+with separate empty saves and repeated each route on its own writes.
+The handset was implicit. We checked the first, pre-measurement and final
+picture digests, presentation counts and guest time on each visit.
+We required at least 95% performance-core time on both sides. The table
+gives median process CPU time and the median of the paired reductions.
+These two statistics can differ when clock speed changes.
+
+| Work per visit, ten pairs | Control ms | Updated ms | CPU saved | Host instructions saved | Cycles saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SKT native fourth press | 575.3 | 402.5 | 22.9% | 19.3% | 22.7% |
+| LGT native 160 ticks | 2,269.2 | 2,132.0 | 6.0% | 7.1% | 6.0% |
+
+The SKT route sent ten presses at 250 ms guest intervals, holding each
+for 45 ms. Only the fourth press was timed for CPU. It cost less on
+all ten visits, but still occupied the session for hundreds of milliseconds.
+The LGT route issued 48 presses before the timed window, then a direction
+every 20 ticks. Every window retired 399,574,609 guest instructions
+and presented 64 frames. CPU time fell in eight of ten comparisons. In the
+first cold and return pair, CPU time rose 12–14% even though cycle
+counts fell.
+In the final four visits per build we also sampled CPU around each tick
+and matched all per-tick instruction counts. Median visit p95 was
+36.2 / 34.0 ms and the median maximum was 37.0 / 34.4 ms.
+
+[Division stages](../armcore.md) cover the signed ARM setup and return,
+Thumb scaling and repeated groups of four quotient bits. Tests compare
+each stage against ordinary execution for 3,000 inputs, including edge
+operands. They cover stops, short budgets, watches, code writes, partial
+pages and single-bit mutations. On the Linux x86-64 runner the median
+time for the full Thumb quotient loop fell from 1,103 to 85.9 ns when
+the decoder accepted the complete sequence. This isolated benchmark
+compares the same build with shortcuts disabled and enabled.
+
+### Conditional branches and other instruction mixes
+
+Testing the zero flag directly still left a loop check on fall-through.
+On [one Linux AMD runner](https://github.com/movingwoo/wfeature/actions/runs/49095347570)
+this first version took 8.738 ns per instruction in the Thumb conditional
+loop, up from 8.290. The updated version skips the check on untaken
+`EQ` and `NE`. The tests cover all 16 flag combinations, 14 valid
+conditions and four signed displacements, including both limits.
+
+On M1 each trial warmed up for one million guest instructions and
+measured another 15 million. We discarded two warm-up pairs, kept 12
+pairs per case with matching register digests and compared the core
+types separately. The [second Linux run](https://github.com/movingwoo/wfeature/actions/runs/49095908462)
+used an Intel Xeon 6975P-C, Go 1.27.5 and one Go slot. Both test
+binaries ran four times each in ABBA order twice, 30 million steps
+per case without the server profile. Each Linux comparison shares a
+runner with its control. The two runs used different processors, so the
+effect on the original AMD host is still unknown.
+
+| Loop | M1 performance core CPU ms, control / updated | Linux x86-64 ns per step, control / updated |
+| --- | ---: | ---: |
+| Thumb conditional | 72.55 / 63.17 | 5.595 / 4.878 |
+| ARM arithmetic | 103.64 / 106.97 | 8.215 / 8.223 |
+| Thumb arithmetic | 72.02 / 71.36 | 5.483 / 5.557 |
+| Thumb loads and stores | 99.73 / 100.05 | 7.412 / 7.362 |
+
+The conditional loop saved 13.0% paired CPU time on performance cores
+and 7.5% on efficiency cores. Against main it saved 10.8% and 2.8%
+respectively. The final Intel comparison saved 12.8%. Costs remain
+workload dependent. ARM arithmetic cost 3.2% more on the M1 performance
+core and Thumb arithmetic cost 1.4% more on Intel.
+
+### Instance field access
+
+The packaged MIDlet benchmark runs 4,096 updates through a switch,
+two objects and one inherited field. Both versions run the same JAR
+and check the result of every invocation. The [per-VM cache](../jvm.md)
+reuses the field key and descriptor kind. A caller change or slot collision
+forces a fresh resolution. Class definition and heap restore invalidate
+entries. No object field value or save data enters the cache.
+
+In ten alternating M1 pairs of 250 calls, median process CPU per call
+including amortized startup fell from 2.767 to 2.409 ms (12.8% paired).
+Timed benchmark work fell from 2.739 to 2.383 ms with 3,091 bytes and
+28 allocations per call on both sides. On the first Linux runner the
+same JVM change reduced median benchmark time from 4.789 to 4.380 ms
+across three samples with 29 allocations per call in both builds.
+
+In a separate single-slot release server run, an SKT Java session
+received 48 presses over 12 seconds on each visit. The control consumed
+64.59% / 65.51% of one core on the first / return visits and the updated
+server consumed 64.75% / 64.88%. The queued command p95 went from
+328 / 298 ms to 314 / 314 ms. An earlier pair under load went from
+264 / 294 ms to 322 / 313 ms. Both runs completed. This real-time route
+produced different frame counts and provides no evidence of a consistent
+session-wide CPU or latency reduction.
+
+### Input to visible canvas change
+
+The [browser check](../testing.md) starts the page clock on the DOM
+event, then reads the expected opaque pixel on the first matching
+animation callback. The repository MIDlet paints distinct colors on
+press, repeat and release. The test rejects a wrong initial color,
+ignores unrelated redraws and fails after three seconds. No sampling
+runs in the shipped client.
+
+Both headless browsers passed 12 checks per run on loopback. We reversed
+build order on the second run and pooled 40 events per edge and build.
+Each cell gives nearest-rank p50 / p95 milliseconds. Keyboard input used
+a 1280 × 1000 viewport and mouse presses on the keypad used 390 × 844.
+
+| Route | Control press | Updated press | Control release | Updated release |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium keyboard | 156.2 / 288.5 | 190.9 / 308.4 | 149.4 / 306.3 | 207.0 / 271.2 |
+| Chromium keypad | 188.5 / 323.6 | 195.0 / 292.0 | 179.1 / 323.0 | 193.0 / 291.1 |
+| WebKit keyboard | 31.0 / 34.0 | 29.0 / 32.0 | 31.0 / 33.0 | 30.0 / 33.0 |
+| WebKit keypad | 29.0 / 32.0 | 29.0 / 32.0 | 29.0 / 32.0 | 29.0 / 32.0 |
+
+The intervals include browser scheduling and canvas readback. Chromium
+varied substantially across runs. This probe detects missing responses
+and measures the fixture under test. It cannot establish an improvement
+in physical display latency. No Android device was attached and the
+paired iPhone was unavailable. Touch timing, power and thermal effects
+on both phones remain unmeasured.
+
+The earlier corpus failures and three KTF timeouts are covered separately
+in the [compatibility change](https://github.com/movingwoo/wfeature/pull/308).
+These targeted trials do not repeat the full corpus survey.

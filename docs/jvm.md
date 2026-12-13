@@ -22,6 +22,12 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
 - JAR-backed lazy class loading and class-name validation, through composite
   class sources that search the runtime class library before the JAR
 - field/method descriptors and category 1/2 local and operand stacks
+- Each VM caches 64 `getfield` and `putfield` operands. A hit requires
+  the same caller class and constant pool index. The entry holds the
+  resolved field key and descriptor kind. Each access still checks the
+  receiver and locks the object. Stores still validate the value and
+  notify observers. Class definition and heap restore clear the entries
+  under the VM lock. The cache holds no receiver or field value.
 - class initialization, `ConstantValue`, and static and instance fields. Field
   access resolves the declaring class; see "A field belongs to the class that
   declares it" below. `getstatic` and `putstatic` initialize that declaring
