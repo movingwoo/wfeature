@@ -14,6 +14,13 @@ func TestThumbConditionalBranchFlagsAndOffsets(t *testing.T) {
 				if conditionPassed(c.CPSR, cond) {
 					want.Registers[RegisterPC] = uint32(pc + 4 + int32(disp)*2)
 				}
+				if cond < 2 {
+					direct := c
+					taken := executeThumbZeroBranch(&direct, pc, 0xd000|cond<<8|uint32(uint8(disp)))
+					if direct != want || taken != conditionPassed(c.CPSR, cond) {
+						t.Fatalf("direct condition=%d flags=%x displacement=%d pc=%x", cond, flags, disp, direct.PC())
+					}
+				}
 				call, err := executeThumbConditionalBranch(&c, pc, 0xd000|cond<<8|uint32(uint8(disp)))
 				if err != nil || call.raised() || c != want {
 					t.Fatalf("flags=%x condition=%x displacement=%d pc=%x want %x call=%v error=%v", flags, cond, disp, c.PC(), want.PC(), call, err)

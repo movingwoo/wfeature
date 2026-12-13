@@ -223,19 +223,24 @@ func executeThumbConditionalBranch(context *Context, pc, instruction uint32) (Su
 	if condition == 0xe {
 		return noSupervisorCall, ErrUndefinedInstruction
 	}
-	// EQ and NE only inspect Z. Comparisons followed by a conditional
-	// branch are common enough to avoid the full condition decoder here.
-	var taken bool
-	if condition < 2 {
-		taken = (context.CPSR&flagZero != 0) != (condition == 1)
-	} else {
-		taken = conditionPassed(context.CPSR, condition)
-	}
-	if taken {
-		offset := int32(int8(instruction&0xff)) * 2
-		context.setThumbPC(uint32(int64(pc+4) + int64(offset)))
+	if conditionPassed(context.CPSR, condition) {
+		takeThumbConditionalBranch(context, pc, instruction)
 	}
 	return noSupervisorCall, nil
+}
+
+// EQ and NE use only Z. Bit 8 inverts the test for NE.
+func executeThumbZeroBranch(c *Context, pc, instruction uint32) bool {
+	if (c.CPSR&flagZero != 0) == (instruction&0x100 != 0) {
+		return false
+	}
+	takeThumbConditionalBranch(c, pc, instruction)
+	return true
+}
+
+func takeThumbConditionalBranch(c *Context, pc, instruction uint32) {
+	offset := int32(int8(instruction)) * 2
+	c.setThumbPC(pc + 4 + uint32(offset))
 }
 
 func executeThumbBranch(context *Context, pc, instruction uint32) error {

@@ -102,14 +102,15 @@ jobs:
           revision=4a981fec71393323aab9797de26ae81aa603bdda
           git fetch --no-tags --depth=1 origin "$revision"
           git worktree add --detach "$control" "$revision"
-          cp internal/platform/skt/jvm_contracts_test.go "$control/internal/platform/skt/"
-          cp internal/platform/skt/testdata/jvm-contracts.jar "$control/internal/platform/skt/testdata/"
-          for source in "$control" "$GITHUB_WORKSPACE"; do
-            cd "$source"
-            git rev-parse --short HEAD
-            go test -run '^$' -bench '^Benchmark(EngineGameShapedLoop|MIDletFields|DivisionStages|QuotientSteps)$' \
-              -benchtime=180ms -benchmem -count=3 ./internal/armcore ./internal/platform/skt
+          (cd "$control" && go test -c -o "$RUNNER_TEMP/control.test" ./internal/armcore)
+          go test -c -o "$RUNNER_TEMP/candidate.test" ./internal/armcore
+          for binary in control candidate candidate control control candidate candidate control; do
+            echo "trial $binary"
+            "$RUNNER_TEMP/$binary.test" -test.run '^$' \
+              -test.bench '^BenchmarkEngine(GameShapedLoop|ALULoop|ARMALULoop|LoadStoreLoop)$' \
+              -test.benchtime=30000000x
           done
+          "$RUNNER_TEMP/candidate.test" -test.run '^$' -test.bench '^BenchmarkDivisionStages$' -test.benchtime=160ms -test.count=3
 
       - name: Check gofmt
         if: matrix.suite == 'release'

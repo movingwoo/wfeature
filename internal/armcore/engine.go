@@ -140,7 +140,14 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 			case thumbALU:
 				err = executeThumbALU(context, value)
 			case thumbConditionalBranch:
-				supervisorCall, err = executeThumbConditionalBranch(context, pc, value)
+				if value&0xe00 == 0 {
+					// A fall-through compares no loop head and cannot issue SVC.
+					if !executeThumbZeroBranch(context, pc, value) {
+						continue
+					}
+				} else {
+					supervisorCall, err = executeThumbConditionalBranch(context, pc, value)
+				}
 				// A branch that was taken backwards by a few instructions has
 				// just closed a loop. That is the only moment worth asking
 				// whether it is one the engine can stand in for, so the cost
