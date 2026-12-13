@@ -74,6 +74,45 @@ func TestOpenPlaceholderJARRequiresMatchingMainClass(t *testing.T) {
 	}
 }
 
+func TestOpenMislabeledJARRequiresUniquePayloadAndMatchingMain(t *testing.T) {
+	jar := makeZIP(t, []zipEntry{{name: "client.bin0", data: append(syntheticClientCode(), []byte("\x00fixture/Main\x00")...)}})
+	for _, tc := range []struct {
+		name, aid, main string
+		jars            []string
+		want            string
+	}{
+		{"one nonhex suffix", "12AB34CD", "fixture.Main", []string{"12ab34cQ.JAR"}, "12ab34cQ.JAR"},
+		{"exact takes precedence", "12AB34CD", "fixture.Main", []string{"12AB34CQ.jar", "12AB34CD.jar"}, "12AB34CD.jar"},
+		{"different assigned id", "12AB34CD", "fixture.Main", []string{"12AB34CE.jar"}, ""},
+		{"unrelated id", "12AB34CD", "fixture.Main", []string{"12AB33CQ.jar"}, ""},
+		{"invalid descriptor", "12AB34CX", "fixture.Main", []string{"12AB34CQ.jar"}, ""},
+		{"wrong class", "12AB34CD", "fixture.Mai", []string{"12AB34CQ.jar"}, ""},
+		{"ambiguous", "12AB34CD", "fixture.Main", []string{"12AB34CQ.jar", "extra.jar"}, ""},
+		{"subdirectory", "12AB34CD", "fixture.Main", []string{"lib/12AB34CQ.jar"}, ""},
+		{"punctuation", "12AB34CD", "fixture.Main", []string{"12AB34C_.jar"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []zipEntry{{name: adfPath, data: []byte("AID:" + tc.aid + "\nMClass:" + tc.main + "\n")}}
+			for _, name := range tc.jars {
+				entries = append(entries, zipEntry{name: name, data: jar})
+			}
+			a, err := Open(makeZIP(t, entries))
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("unexpected match %q", a.JARName)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.JARName != tc.want || a.Descriptor.AID != tc.aid {
+				t.Fatalf("JAR=%q owner=%q", a.JARName, a.Descriptor.AID)
+			}
+		})
+	}
+}
+
 func TestSyntheticClientRunsFromArchiveThroughSVC(t *testing.T) {
 	archive, err := Open(makeSyntheticArchive(t, "16", syntheticClientCode()))
 	if err != nil {

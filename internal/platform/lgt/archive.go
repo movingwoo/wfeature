@@ -7,6 +7,7 @@ package lgt
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -199,6 +200,29 @@ func (load *moduleLoad) identify() compatibility.NativeRevision {
 	return *load.revision
 }
 
+// ErrDataOnlyArchive identifies a certificate and local records exported
+// separately from the installation. They carry no application or save owner.
+var ErrDataOnlyArchive = errors.New("LGT data export has no executable, open the complete application package")
+
+func dataOnlyExport(files map[string][]byte) bool {
+	var cert, records bool
+	for name, data := range files {
+		if path.Base(name) != name || len(data) == 0 {
+			return false
+		}
+		switch {
+		case strings.EqualFold(name, "cert.c2s"):
+			cert = true
+		case strings.EqualFold(path.Ext(name), ".dat"):
+			records = true
+		case strings.EqualFold(path.Ext(name), ".lst"):
+		default:
+			return false
+		}
+	}
+	return cert && records
+}
+
 // Open reads an LGT archive: a zip holding app_info and the game's JAR.
 func Open(data []byte) (*Archive, error) {
 	load, err := openModule(data)
@@ -237,6 +261,9 @@ func openModule(data []byte) (*moduleLoad, error) {
 		}
 		name := detect.LGTSyncJAR(names, "")
 		if name == "" {
+			if dataOnlyExport(files) {
+				return nil, ErrDataOnlyArchive
+			}
 			return nil, fmt.Errorf("LGT archive has no app_info")
 		}
 		jar = files[name]

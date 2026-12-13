@@ -8,6 +8,12 @@ are in [LGT history](history/lgt.md).
 
 ## Packages and loading
 
+The LGT loader reports `ErrDataOnlyArchive` for a flat export containing a
+nonempty `cert.c2s`, nonempty `.dat` records and optionally nonempty `.lst`
+files alone. This export lacks an executable and an owner. Open the complete
+application package. The loader never borrows another package's program
+or installs the records as saves.
+
 An installed ezJava MIDP suite has a `DESC.jad` beside a single numbered
 JAR such as `0.jar` or `1.jar`. Its CLDC and MIDP declarations and carrier
 download path identify the package. The session

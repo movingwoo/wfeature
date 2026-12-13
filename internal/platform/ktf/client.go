@@ -208,6 +208,7 @@ func (client *Client) ServiceThreads(ctx context.Context, limit int) (int, error
 			continue
 		}
 		before := client.Core().Steps()
+		reads := client.GuestClockReads
 		runtime.CurrentThread, runtime.CurrentContext = worker.armThread, ctx
 		client.activeWorker = worker
 		worker.grant <- struct{}{}
@@ -219,7 +220,9 @@ func (client *Client) ServiceThreads(ctx context.Context, limit int) (int, error
 		runtime.storeHeldGuestFiles()
 		client.activeWorker = nil
 		serviced++
-		spent += client.Core().Steps() - before
+		steps := client.Core().Steps() - before
+		spent += steps
+		client.advancePollingWorker(now, reads, steps, event.forced)
 		if !event.done {
 			slices++
 			client.workers = append(client.workers, worker)
@@ -244,6 +247,22 @@ func (client *Client) ServiceThreads(ctx context.Context, limit int) (int, error
 		}
 	}
 	return serviced, nil
+}
+
+// A worker that polls the clock for its entire slice can be due again
+// immediately. No future deadline exists for the batch host to skip to.
+// Charge at the same rate as a host service, once per stalled round.
+func (client *Client) advancePollingWorker(start time.Time, reads, steps uint64, forced bool) {
+	if !forced || client.GuestClockReads == reads || steps == 0 {
+		return
+	}
+	clock, ok := client.Clock.(interface{ Advance(time.Duration) })
+	if !ok || !client.Now().Equal(start) {
+		return
+	}
+	// Even a custom slice shorter than one millisecond must make progress.
+	ms := max(uint64(1), steps/wipicrt.BatchGuestStepsPerMillisecond)
+	clock.Advance(time.Duration(ms) * time.Millisecond)
 }
 
 // ServicePaint invokes paint on the top pushed display card with a Graphics

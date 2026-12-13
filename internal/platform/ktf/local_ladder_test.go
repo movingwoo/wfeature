@@ -124,6 +124,9 @@ const (
 	// nothing measurable, because only a screen that has already answered no
 	// key ever waits here and the wait ends the tick the screen moves.
 	localLadderOpeningTicks = 65536
+	// Thousands of cheap ticks can be legitimate. Bound expensive idle
+	// polling independently so one archive cannot consume the whole stage.
+	localLadderOpeningSteps = 10 * sessionDefaultMaxSteps
 	// How many launches an archive gets. Two, because the first one is what
 	// the platform's restart notice ends; a third would be a probe hoping.
 	localLadderLaunches = 2
@@ -260,7 +263,30 @@ func TestLocalKTFArchivesAnswerAKey(t *testing.T) {
 				// screen" is a claim about a title, made from a screen that
 				// might have been about to change by itself. Five archives
 				// were reported that way and none of them was stopped.
-				left, opening, err := tickUntilScreenMoves(session, screen, localLadderOpeningTicks)
+				// A still notice can enable fire only after several dozen
+				// presentations. Retry once after a quiet control of the same
+				// length as the press window. Spontaneous movement goes through
+				// the normal settle path and never counts as input.
+				quiet := min(hold+localLadderReleaseTicks, localLadderOpeningTicks)
+				left, opening, err := tickUntilScreenMoves(session, screen, quiet)
+				if err == nil && !left {
+					tried = append(tried, "fire")
+					changed, delay, pressErr := pressAndWatch(session, wipicrt.KeyFire, screen, hold, localLadderReleaseTicks)
+					if errors.Is(pressErr, ErrGuestExited) {
+						ended = "while retrying fire"
+						break
+					}
+					if pressErr != nil {
+						t.Fatalf("retrying fire: %v", pressErr)
+					}
+					if changed {
+						t.Logf("fire changed the screen after %d ticks on retry after %d idle ticks%s", delay, quiet, afterRestart(launched))
+						return
+					}
+					var extra int
+					left, extra, err = tickUntilScreenMoves(session, screen, localLadderOpeningTicks-quiet)
+					opening += extra
+				}
 				if errors.Is(err, ErrGuestExited) {
 					ended = fmt.Sprintf("%d ticks into waiting for its opening to move on", opening)
 					break
@@ -346,7 +372,11 @@ func pressEachKey(t *testing.T, session *Session, screen *ladder.Watcher, hold i
 // leaves the set it settled on. That is a title whose opening is still
 // running: what it moves to is a screen the rung has not asked yet.
 func tickUntilScreenMoves(session *Session, screen *ladder.Watcher, budget int) (moved bool, waited int, err error) {
+	start := session.Client.Core().Steps()
 	for ; waited < budget; waited++ {
+		if session.Client.Core().Steps()-start >= localLadderOpeningSteps {
+			return false, waited, fmt.Errorf("opening observation exhausted %d guest steps without a new frame", localLadderOpeningSteps)
+		}
 		if _, err := session.Tick(context.Background()); err != nil {
 			return false, waited, err
 		}

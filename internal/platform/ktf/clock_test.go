@@ -228,6 +228,36 @@ func TestGuestClockTracksTheSessionClock(t *testing.T) {
 	}
 }
 
+func TestWorkerPollingAdvancesOnlyStalledBatchTime(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		forced, poll  bool
+		steps         uint64
+		elapsed, want time.Duration
+	}{
+		{"poll", true, true, defaultThreadSliceSteps, 0, 20 * time.Millisecond},
+		{"clock already moved", true, true, defaultThreadSliceSteps, time.Second, time.Second},
+		{"voluntary yield", false, true, defaultThreadSliceSteps, 0, 0},
+		{"compute", true, false, defaultThreadSliceSteps, 0, 0},
+		{"short slice", true, true, 1, 0, time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := wipicrt.NewManualClock(time.Time{})
+			client, rt := newPacedTestRuntime(t, clock, 1)
+			start := clock.Now()
+			reads := client.GuestClockReads
+			if tc.poll {
+				rt.GuestMillis()
+			}
+			clock.Advance(tc.elapsed)
+			client.advancePollingWorker(start, reads, tc.steps, tc.forced)
+			if got := clock.Now().Sub(start); got != tc.want {
+				t.Fatalf("elapsed=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestSleepingWorkerIsNotGrantedASlice is the pacing rule for the other half
 // of these games, whose frame loop is a guest thread that sleeps. The worker
 // here has no goroutine behind it, so a Host that granted it a slice anyway
