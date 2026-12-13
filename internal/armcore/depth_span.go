@@ -74,28 +74,6 @@ func matchesDepthSpan(code []byte) bool {
 	return true
 }
 
-// depthDataPage only returns committed, uniformly permitted backing storage.
-// A fallback executes the original instructions, including sparse pages,
-// partial mappings and private words of the current guest thread.
-func (memory *Memory) depthDataPage(address uint32, permission Permission) *memoryPage {
-	pageStart := uint64(address &^ memoryPageMask)
-	if memory.activeThreadLocal != nil && len(memory.threadLocalDefaults) != 0 &&
-		pageStart <= uint64(memory.threadLocalHigh)+3 && pageStart+memoryPageSize > uint64(memory.threadLocalLow) {
-		return nil
-	}
-	page := memory.pageAt(address)
-	if page == nil || page.data == nil {
-		return nil
-	}
-	if page.permission&permission != permission {
-		memory.rememberPermission(page, address)
-		if page.permission&permission != permission {
-			return nil
-		}
-	}
-	return page
-}
-
 // runDepthSpan starts at a verified, cached instruction. A zero charge leaves
 // all guest state untouched, so the interpreter can expose the original fault,
 // precise instruction limit or breakpoint. Successful pixels commit in guest
@@ -115,7 +93,7 @@ func (memory *Memory) runDepthSpan(context *Context, head, end, remaining uint32
 	}
 	code := codePage.data[offset : offset+bodyBytes]
 	sp := context.Registers[RegisterSP]
-	frame := memory.depthDataPage(sp+depthSlot(code, 0), PermissionReadWrite)
+	frame := memory.committedDataPage(sp+depthSlot(code, 0), PermissionReadWrite)
 	if frame == nil || frame == codePage || sp&3 != 0 {
 		return 0
 	}
@@ -137,8 +115,8 @@ func (memory *Memory) runDepthSpan(context *Context, head, end, remaining uint32
 	if (depth|colour)&1 != 0 {
 		return 0
 	}
-	depthPage := memory.depthDataPage(depth, PermissionReadWrite)
-	colourPage := memory.depthDataPage(colour, PermissionWrite)
+	depthPage := memory.committedDataPage(depth, PermissionReadWrite)
+	colourPage := memory.committedDataPage(colour, PermissionWrite)
 	if depthPage == nil || colourPage == nil || depthPage == frame || colourPage == frame || depthPage == codePage || colourPage == codePage {
 		return 0
 	}

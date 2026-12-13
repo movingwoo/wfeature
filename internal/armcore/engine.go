@@ -205,6 +205,19 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 						continue
 					}
 					err = executeThumbALU(context, value)
+				} else if decoded.form == thumbBitRead {
+					if memory.runBitRead(context, pc, end, count-steps) {
+						steps += bitReadSteps - 1
+						continue
+					}
+					err = executeThumbPush(context, memory, value)
+				} else if decoded.form == thumbSignedDivision {
+					if count-steps >= thumbSignedBudget && end-pc >= thumbSignedLength*2 &&
+						memory.watchCount == 0 && !memory.standInsRefused && context.Registers[1] != 0 {
+						steps += runThumbSignedDivision(context, pc) - 1
+						continue
+					}
+					err = executeThumbAddSubtract(context, value)
 				} else if decoded.form == thumbScale {
 					if end-pc >= thumbScaleHalfwords*2 && memory.watchCount == 0 && !memory.standInsRefused {
 						if retired := runThumbScale(context, pc, count-steps); retired != 0 {
@@ -258,13 +271,20 @@ func (Engine) Run(context *Context, memory *Memory, end uint32, count uint32) (R
 				executeARMBranchExchange(context, pc, instruction)
 			}
 		default:
-			if form == armQuotient || form == armSign || form == armSignedQuotient {
+			if form == armQuotient || form == armSign || form == armSignedQuotient || form == armShortDivision {
 				if memory.watchCount == 0 && !memory.standInsRefused {
 					if retired := runARMDivision(context, form, pc, end, count-steps); retired != 0 {
 						memory.armSteps += uint64(retired - 1)
 						steps += retired - 1
 						continue
 					}
+				}
+				err = executeARMDataProcessing(context, pc, instruction)
+			} else if form == armHalfwordFill {
+				if retired := memory.runHalfwordFill(context, pc, end, count-steps); retired != 0 {
+					memory.armSteps += uint64(retired - 1)
+					steps += retired - 1
+					continue
 				}
 				err = executeARMDataProcessing(context, pc, instruction)
 			} else if form == armDepthSpan {
