@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -201,6 +202,57 @@ func TestStreamWebPMatchesPNGForTranslucentFrames(t *testing.T) {
 	}
 }
 
+// A solid fill interrupted by unchanged columns compresses better with
+// the columns filled in. A patch with a detailed unchanged corner can
+// still compress better masked, even when masking breaks more runs.
+func TestStreamWebPChoosesSmallerRectangle(t *testing.T) {
+	const w, h = 128, 160
+	bounds := image.Rect(11, 13, 59, 21)
+	for _, detail := range []bool{false, true} {
+		first := pendingFrame{Width: w, Height: h, Scale: 1, RGBA: bytes.Repeat([]byte{10, 30, 50, 255}, w*h)}
+		next := first
+		next.RGBA = bytes.Clone(first.RGBA)
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				i := (y*w + x) * 4
+				if detail && x >= bounds.Max.X-8 && x < bounds.Max.X-1 {
+					first.RGBA[i], first.RGBA[i+1] = byte(x), byte(y)
+					copy(next.RGBA[i:i+4], first.RGBA[i:i+4])
+				} else if x%2 == 1 || x == bounds.Max.X-1 {
+					first.RGBA[i] = 100
+				}
+			}
+		}
+		e := newPictureEncoder(protocolStream, true)
+		start, err := e.encode(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.accept()
+		packet, err := e.encode(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := func(prediction []uint32) int {
+			e.buffer.Reset()
+			if err := e.encodeRectangle(e.next, w, bounds, prediction); err != nil {
+				t.Fatal(err)
+			}
+			return pictureHeaderSize + e.buffer.Len()
+		}
+		mask, replace := size(e.base), size(nil)
+		if mask == replace || (mask < replace) != detail {
+			t.Fatalf("fixture detail=%t sizes masked=%d replace=%d", detail, mask, replace)
+		}
+		canvas, _ := applyStreamMessage(t, nil, start)
+		canvas, header := applyStreamMessage(t, canvas, packet)
+		if len(packet) != min(mask, replace) || header.origin != bounds.Min || (header.operation == pictureMasked) != detail {
+			t.Fatalf("detail=%t header=%+v size=%d, masked=%d replace=%d", detail, header, len(packet), mask, replace)
+		}
+		samePixels(t, canvas, next)
+	}
+}
+
 func TestStreamUpdatesReconstructLosslessly(t *testing.T) {
 	forEachPictureFormat(t, func(t *testing.T, webp bool) {
 		for _, scale := range []int{1, 2, 3, 4} {
@@ -286,6 +338,61 @@ func scrolledField(offsets ...int) []pendingFrame {
 		frames[i] = pendingFrame{RGBA: pixels, Width: width, Height: height, Scale: 1}
 	}
 	return frames
+}
+
+// Score the actual shifted pictures as a control for clipped rows, uncovered
+// strips, repeated shifts and ties. A tie must preserve the earlier candidate.
+func TestScrollSearchMatchesShiftedPictures(t *testing.T) {
+	rng := rand.New(rand.NewPCG(37, 21))
+	for trial := 0; trial < 500; trial++ {
+		w, h := 1+rng.IntN(43), 1+rng.IntN(41)
+		base, current := make([]uint32, w*h), make([]uint32, w*h)
+		for i := range base {
+			base[i], current[i] = rng.Uint32N(4), rng.Uint32N(4)
+		}
+		hint := image.Pt(rng.IntN(w*2-1)-w+1, 0)
+		if trial%2 == 0 {
+			hint.X, hint.Y = 0, hint.X
+		}
+		if trial%3 == 0 {
+			current = shiftedPixels(current, base, w, h, hint.X, hint.Y)
+		}
+		x, y := rng.IntN(w), rng.IntN(h)
+		bounds := image.Rect(x, y, x+1+rng.IntN(w-x), y+1+rng.IntN(h-y))
+		var scratch []uint32
+		score := func(shift image.Point) int {
+			scratch = shiftedPixels(scratch, base, w, h, shift.X, shift.Y)
+			n := 0
+			for row := y; row < bounds.Max.Y; row += 4 {
+				for col := x; col < bounds.Max.X; col++ {
+					i := row*w + col
+					if scratch[i] == current[i] {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		want, best := image.Point{}, score(image.Point{})
+		if n := score(hint); n > best && n*8 >= 7*((bounds.Dy()+3)/4)*bounds.Dx() {
+			want = hint
+		} else {
+			for d := 1; d <= maxScrollSearch; d++ {
+				for _, p := range []image.Point{{X: d}, {X: -d}, {Y: d}, {Y: -d}} {
+					if p.X <= -w || p.X >= w || p.Y <= -h || p.Y >= h {
+						continue
+					}
+					if n := score(p); n > best {
+						want, best = p, n
+					}
+				}
+			}
+		}
+		dx, dy, found := findScroll(current, base, w, h, bounds, hint)
+		if image.Pt(dx, dy) != want || found != (want != image.Point{}) {
+			t.Fatalf("trial %d bounds %v hint %v: got (%d,%d) found=%v, want %v", trial, bounds, hint, dx, dy, found, want)
+		}
+	}
 }
 
 func TestStreamFollowsAScrollingPicture(t *testing.T) {

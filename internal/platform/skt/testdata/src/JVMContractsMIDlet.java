@@ -79,6 +79,51 @@ public final class JVMContractsMIDlet extends MIDlet {
         return failure;
     }
 
+    static class Counter {
+        int value;
+    }
+
+    static final class Child extends Counter {
+        int next(int delta) {
+            value += delta;
+            return value;
+        }
+    }
+
+    // The child writes an inherited field while the parent reads it. Keep
+    // both instances live to catch accidental caching of the field value.
+    public static int fieldLoop() {
+        Child left = new Child();
+        Child right = new Child();
+        Counter a = left;
+        Counter b = right;
+        for (int i = 0; i < 4096; i++) {
+            switch (i & 3) {
+                case 0: left.next(1); break;
+                case 1: right.next(2); break;
+                case 2: left.next(3); break;
+                default: right.next(4); break;
+            }
+        }
+        return a.value * 10 + b.value;
+    }
+
+    // A burst of guest collection requests can occur inside one input event.
+    public static int collectionRequests() {
+        Runtime runtime = Runtime.getRuntime();
+        int result = 0;
+        for (int key = -2; key <= 8; key++) {
+            switch (key) {
+                case -1: runtime.gc(); result += 2; break;
+                case 0: System.gc(); result += 3; break;
+                case 1: runtime.gc(); result += 5; break;
+                case 2: System.gc(); result += 7; break;
+                default: System.gc(); result++;
+            }
+        }
+        return result;
+    }
+
     private static void check(int bit, boolean ok, String name) {
         if (ok) {
             flags |= 1 << bit;

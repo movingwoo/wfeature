@@ -244,6 +244,7 @@ type VM struct {
 	// chain actually declares the field it names. It is cleared whenever a
 	// class is defined, because a class that arrives later can be the answer.
 	declaringFields   map[fieldKey]fieldResolution
+	fieldOperands     [64]instanceFieldOperand
 	instanceAnswers   map[instanceKey]bool // see isInstance; guarded by mu
 	classMonitors     map[string]*monitor
 	nextExecution     atomic.Uint64
@@ -1003,7 +1004,7 @@ func (vm *VM) allocateObject(state *execution, className string, refuse bool) (*
 // the object holds the state its class declared, including the fields a
 // subclass in the game can see.
 func (vm *VM) Field(object *Object, className, name, descriptor string) (Value, error) {
-	return vm.instanceValue(object, classfile.Reference{
+	return vm.instanceValue(object, nil, 0, classfile.Reference{
 		Kind:       classfile.FieldReference,
 		Class:      className,
 		Name:       name,
@@ -1013,7 +1014,7 @@ func (vm *VM) Field(object *Object, className, name, descriptor string) (Value, 
 
 // SetField writes one instance field, the putfield to Field's getfield.
 func (vm *VM) SetField(object *Object, className, name, descriptor string, value Value) error {
-	return vm.setInstanceValue(object, classfile.Reference{
+	return vm.setInstanceValue(object, nil, 0, classfile.Reference{
 		Kind:       classfile.FieldReference,
 		Class:      className,
 		Name:       name,
@@ -1021,37 +1022,72 @@ func (vm *VM) SetField(object *Object, className, name, descriptor string, value
 	}, value)
 }
 
-func (vm *VM) instanceValue(object *Object, reference classfile.Reference) (Value, error) {
+// Each getfield or putfield points into the caller's immutable pool.
+// Cache only the type and resolved key. Values, receiver checks, object
+// locking and store notifications still belong to each access.
+type instanceFieldOperand struct {
+	owner *classfile.Class
+	key   string
+	index uint16
+	kind  TypeKind
+}
+
+func (vm *VM) instanceField(owner *classfile.Class, index uint16, ref classfile.Reference) (instanceFieldOperand, error) {
+	slot := int(index) % len(vm.fieldOperands)
+	if owner != nil {
+		vm.mu.RLock()
+		cached := vm.fieldOperands[slot]
+		vm.mu.RUnlock()
+		if cached.owner == owner && cached.index == index {
+			return cached, nil
+		}
+	}
+	typ, err := ParseFieldDescriptor(ref.Descriptor)
+	if err != nil {
+		return instanceFieldOperand{}, err
+	}
+	resolved := vm.resolveField(ref.Class, ref.Name, ref.Descriptor)
+	field := instanceFieldOperand{owner: owner, index: index, kind: typ.Kind, key: resolved.key}
+	if owner != nil {
+		vm.mu.Lock()
+		// A class definition or restore can clear the resolution in between.
+		if vm.declaringFields[fieldKey{class: ref.Class, name: ref.Name, descriptor: ref.Descriptor}] == resolved {
+			vm.fieldOperands[slot] = field
+		}
+		vm.mu.Unlock()
+	}
+	return field, nil
+}
+
+func (vm *VM) instanceValue(object *Object, owner *classfile.Class, index uint16, reference classfile.Reference) (Value, error) {
 	if object == nil {
 		return VoidValue(), guestException("java/lang/NullPointerException", "get field "+reference.Class+"."+reference.Name)
 	}
-	typeInfo, err := ParseFieldDescriptor(reference.Descriptor)
+	field, err := vm.instanceField(owner, index, reference)
 	if err != nil {
 		return VoidValue(), err
 	}
-	key := vm.resolveField(reference.Class, reference.Name, reference.Descriptor).key
 	object.fieldMu.RLock()
-	value, ok := object.Fields[key]
+	value, ok := object.Fields[field.key]
 	object.fieldMu.RUnlock()
 	if !ok {
-		value = zeroValue(typeInfo)
+		value = zeroValue(Type{Kind: field.kind})
 	}
 	return value, nil
 }
 
-func (vm *VM) setInstanceValue(object *Object, reference classfile.Reference, value Value) error {
+func (vm *VM) setInstanceValue(object *Object, owner *classfile.Class, index uint16, reference classfile.Reference, value Value) error {
 	if object == nil {
 		return guestException("java/lang/NullPointerException", "put field "+reference.Class+"."+reference.Name)
 	}
-	typeInfo, err := ParseFieldDescriptor(reference.Descriptor)
+	field, err := vm.instanceField(owner, index, reference)
 	if err != nil {
 		return err
 	}
-	if err := validateValue(value, typeInfo); err != nil {
+	if err := validateValue(value, Type{Kind: field.kind}); err != nil {
 		return err
 	}
-	key := vm.resolveField(reference.Class, reference.Name, reference.Descriptor).key
-	object.SetFieldValue(key, value)
+	object.SetFieldValue(field.key, value)
 	return nil
 }
 

@@ -265,6 +265,18 @@ func (budget *guestHeap) cycleFinished() bool {
 	return budget.gcCycles[0].Value.Kind() == metrics.KindUint64 && budget.gcCycles[0].Value.Uint64() != budget.cycles
 }
 
+// A guest can request collection many times inside one key handler. Forcing
+// a process-wide GC on each request held up that key and every key behind it.
+// Apply completed cycles to this VM's samples at most once per cycle. An
+// allocation that actually needs room still goes through collect above.
+func (budget *guestHeap) collectionHint() {
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	if len(budget.samples) != 0 && budget.cycleFinished() {
+		budget.compact()
+	}
+}
+
 func (budget *guestHeap) record(sample heapSample) {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()

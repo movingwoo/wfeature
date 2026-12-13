@@ -143,7 +143,30 @@ partial mapping or a page alias that could change the code or stack inputs
 takes the ordinary interpreter path. A later invalid texture read resumes at
 the next uncommitted pixel so the fault names its guest instruction.
 
-The Thumb recognizers run at a backward branch. A loop that returns from
+The decoder also recognizes register-only stages of integer division.
+Each match requires the entire stage on one executable page. Writing that
+page invalidates the match. The engine preserves scratch registers, flags
+and the guest instruction count. A watch disables these shortcuts. A stop
+or a short instruction budget can still allow a complete prefix, with
+ordinary dispatch resuming at the next instruction.
+
+- ARM can convert signed operands to magnitudes and test the size of the
+  quotient in six instructions. A separate nine-instruction sequence
+  appends three quotient bits. When the next five words also match and
+  carry is clear, the engine applies the signs and returns through
+  `BX LR`. With carry set it leaves the guest at the `BCS`.
+- Thumb can scale a nonzero divisor by four bits at a time when the upper
+  bound is at most 2^28. This takes at most seven shifts without wrapping.
+  The separate quotient stage tests four bits in 12 to 23 instructions,
+  including for a zero divisor. Matching five more halfwords allows the
+  engine to repeat that stage while budget permits. Each continuation
+  shifts the mask right by four bits, limiting the loop to eight trips.
+
+Thumb `EQ` and `NE` test the zero flag directly. A branch that falls
+through skips the backward-loop check. Taken branches retain the usual
+signed displacement and loop checks.
+
+The Thumb loop recognizers run at a backward branch. A loop that returns from
 inside the body remains outside those shapes. An investigation on 2026-10-19
 found one LGT Clet spending 88% of its guest
 instructions in two such ARM loops of its own library, a byte fill that counts

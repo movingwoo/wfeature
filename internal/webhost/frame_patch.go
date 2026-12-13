@@ -215,7 +215,7 @@ func (e *pictureEncoder) encodeStream(frame pendingFrame) ([]byte, error) {
 			}
 		}
 	}
-	if !opaqueWhereChanged(e.next, prediction, width, bounds) {
+	if !e.nextOpaque && !opaqueWhereChanged(e.next, prediction, width, bounds) {
 		// A changed pixel that is not opaque would blend where it has to
 		// replace, so this update replaces its rectangle instead.
 		operation, prediction, dx, dy = pictureReplace, nil, 0, 0
@@ -232,8 +232,48 @@ func (e *pictureEncoder) encodeStream(frame pendingFrame) ([]byte, error) {
 		if err := e.encodeRectangle(e.next, width, bounds, prediction); err != nil {
 			return nil, err
 		}
+		// Transparent holes can break up solid runs. Only try filling
+		// them on an opaque, unshifted WebP update. A replacement has
+		// no shift and must be able to reproduce every pixel itself.
+		if e.webp && operation == pictureMasked && e.nextOpaque && dx == 0 && dy == 0 && changed < bounds.Dx()*bounds.Dy() &&
+			maskBreaksRuns(e.next, prediction, width, bounds) {
+			end := e.buffer.Len()
+			if err := e.encodeWebP(e.next, width, bounds, nil); err != nil {
+				return nil, err
+			}
+			data := e.buffer.Bytes()
+			if len(data)-end < end-pictureHeaderSize {
+				data[4] = pictureReplace
+				end = pictureHeaderSize + copy(data[pictureHeaderSize:], data[end:])
+			}
+			e.buffer.Truncate(end)
+		}
 	}
 	return bytes.Clone(e.buffer.Bytes()), nil
+}
+
+// maskBreaksRuns estimates the change in the number of colour runs on
+// every fourth row. The actual encoded lengths decide which message to send.
+func maskBreaksRuns(current, base []uint32, width int, bounds image.Rectangle) bool {
+	full, masked := 0, 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y += 4 {
+		var last, lastMasked uint32
+		for i, end := y*width+bounds.Min.X, y*width+bounds.Max.X; i < end; i++ {
+			pixel := current[i]
+			if pixel != last {
+				full++
+			}
+			last = pixel
+			if pixel == base[i] {
+				pixel = 0
+			}
+			if pixel != lastMasked {
+				masked++
+			}
+			lastMasked = pixel
+		}
+	}
+	return full < masked
 }
 
 // encodeRectangle appends one rectangle of pixels as a PNG, or as lossless
@@ -397,30 +437,42 @@ func opaqueWhereChanged(current, prediction []uint32, width int, bounds image.Re
 // on every pixel before using it.
 func findScroll(current, base []uint32, width, height int, bounds image.Rectangle, hint image.Point) (int, int, bool) {
 	samples := (bounds.Dy() + 3) / 4 * bounds.Dx()
-	score := func(dx, dy int) int {
-		matches := 0
+	left, right := bounds.Min.X, bounds.Max.X
+	score := func(dx, dy, best int) int {
+		// The shifted picture covers [lo, hi). Its exposed edges keep
+		// their old pixels, just as in shiftedPixels.
+		lo := min(right, max(left, dx))
+		hi := max(lo, min(right, width+dx))
+		matches, remaining := 0, samples
 		for y := bounds.Min.Y; y < bounds.Max.Y; y += 4 {
 			sourceY := y - dy
 			row := y * width
-			for x := bounds.Min.X; x < bounds.Max.X; x++ {
-				sourceX := x - dx
-				predicted := base[row+x]
-				if sourceX >= 0 && sourceX < width && sourceY >= 0 && sourceY < height {
-					predicted = base[sourceY*width+sourceX]
+			if sourceY < 0 || sourceY >= height || lo == hi {
+				matches += countMatchingPixels(current[row+left:row+right], base[row+left:row+right])
+			} else {
+				if lo > left {
+					matches += countMatchingPixels(current[row+left:row+lo], base[row+left:row+lo])
 				}
-				if current[row+x] == predicted {
-					matches++
+				from := sourceY*width - dx
+				matches += countMatchingPixels(current[row+lo:row+hi], base[from+lo:from+hi])
+				if hi < right {
+					matches += countMatchingPixels(current[row+hi:row+right], base[row+hi:row+right])
 				}
+			}
+			// A tie keeps the earlier shift.
+			remaining -= right - left
+			if matches+remaining <= best {
+				return matches
 			}
 		}
 		return matches
 	}
-	unshifted := score(0, 0)
+	unshifted := score(0, 0, -1)
 	// The last scroll, when it still predicts nearly every sampled pixel, is
 	// taken without looking further: a field scrolls by the same amount frame
 	// after frame, and the search is most of what a scrolling frame costs.
 	if hint != (image.Point{}) && max(hint.X, -hint.X) < width && max(hint.Y, -hint.Y) < height {
-		if matches := score(hint.X, hint.Y); matches > unshifted && matches*8 >= samples*7 {
+		if matches := score(hint.X, hint.Y, unshifted); matches > unshifted && matches*8 >= samples*7 {
 			return hint.X, hint.Y, true
 		}
 	}
@@ -430,12 +482,23 @@ func findScroll(current, base []uint32, width, height int, bounds image.Rectangl
 			if shift[0] >= width || -shift[0] >= width || shift[1] >= height || -shift[1] >= height {
 				continue
 			}
-			if matches := score(shift[0], shift[1]); matches > best {
+			if matches := score(shift[0], shift[1], best); matches > best {
 				best, bestX, bestY = matches, shift[0], shift[1]
 			}
 		}
 	}
 	return bestX, bestY, best > unshifted
+}
+
+func countMatchingPixels(a, b []uint32) int {
+	b = b[:len(a)]
+	total := 0
+	for i, pixel := range a {
+		if pixel == b[i] {
+			total++
+		}
+	}
+	return total
 }
 
 // shiftedPixels is the picture the page has after drawing its held picture at

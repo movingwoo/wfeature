@@ -38,6 +38,9 @@ const (
 	thumbLongBranchSuffix
 	thumbLongBranchExchangeSuffix
 	thumbHint
+	thumbQuotient // four verified shift-and-subtract steps
+	thumbScale
+	thumbDivision
 )
 
 func classifyThumb(value uint32) thumbForm {
@@ -221,10 +224,23 @@ func executeThumbConditionalBranch(context *Context, pc, instruction uint32) (Su
 		return noSupervisorCall, ErrUndefinedInstruction
 	}
 	if conditionPassed(context.CPSR, condition) {
-		offset := int32(int8(instruction&0xff)) * 2
-		context.setThumbPC(uint32(int64(pc+4) + int64(offset)))
+		takeThumbConditionalBranch(context, pc, instruction)
 	}
 	return noSupervisorCall, nil
+}
+
+// EQ and NE use only Z. Bit 8 inverts the test for NE.
+func executeThumbZeroBranch(c *Context, pc, instruction uint32) bool {
+	if (c.CPSR&flagZero != 0) == (instruction&0x100 != 0) {
+		return false
+	}
+	takeThumbConditionalBranch(c, pc, instruction)
+	return true
+}
+
+func takeThumbConditionalBranch(c *Context, pc, instruction uint32) {
+	offset := int32(int8(instruction)) * 2
+	c.setThumbPC(pc + 4 + uint32(offset))
 }
 
 func executeThumbBranch(context *Context, pc, instruction uint32) error {

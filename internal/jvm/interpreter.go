@@ -1,6 +1,7 @@
 package jvm
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -454,7 +455,7 @@ func (vm *VM) step(state *execution, frame *frame, opcodePC int, opcode byte) (s
 			if err != nil {
 				return stepResult{}, err
 			}
-			value, err := vm.instanceValue(object, reference)
+			value, err := vm.instanceValue(object, frame.class, index, reference)
 			if err != nil {
 				return stepResult{}, err
 			}
@@ -468,7 +469,7 @@ func (vm *VM) step(state *execution, frame *frame, opcodePC int, opcode byte) (s
 		if err != nil {
 			return stepResult{}, err
 		}
-		if err := vm.setInstanceValue(object, reference, value); err != nil {
+		if err := vm.setInstanceValue(object, frame.class, index, reference, value); err != nil {
 			return stepResult{}, err
 		}
 		// Reported after the store and only when it happened: an observer is
@@ -1196,19 +1197,18 @@ func tableSwitch(frame *frame, opcodePC int) error {
 	if high < low || count*4 > int64(len(frame.code.Bytecode)-frame.pc) {
 		return fmt.Errorf("invalid tableswitch range %d..%d", low, high)
 	}
-	offsets := make([]int32, count)
-	for index := range offsets {
-		if offsets[index], err = frame.i4(); err != nil {
-			return err
-		}
-	}
+	// The range check covers the whole table, including unused entries.
+	// Consume it before popping the key so errors retain the same PC.
+	start := frame.pc
+	frame.pc += int(count * 4)
 	key, err := popInt(frame)
 	if err != nil {
 		return err
 	}
 	selected := defaultOffset
 	if key >= low && key <= high {
-		selected = offsets[int64(key)-int64(low)]
+		at := start + int((int64(key)-int64(low))*4)
+		selected = int32(binary.BigEndian.Uint32(frame.code.Bytecode[at:]))
 	}
 	return frame.branch(opcodePC, selected)
 }

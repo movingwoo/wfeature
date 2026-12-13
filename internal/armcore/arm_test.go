@@ -236,3 +236,15 @@ func TestARMLoadToPCStaysInARMForAnAlignedAddress(t *testing.T) {
 		t.Fatalf("r0 = %d, want 42 from the ARM code the load branched to", got)
 	}
 }
+
+func TestARMDispatchConditionsMatchFlagTest(t *testing.T) {
+	for flags := uint32(0); flags < 16; flags++ {
+		for cond := uint32(0); cond < 16; cond++ {
+			cpsr := flags<<28 | flagSaturation | modeUser
+			op := cond<<28 | 0x02800001 // add r0, r0, #1
+			if armConditionPassed(cpsr, op) != conditionPassed(cpsr, cond) {
+				t.Fatalf("condition=%x flags=%x", cond, flags)
+			}
+		}
+	}
+}

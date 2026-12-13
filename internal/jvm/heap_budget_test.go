@@ -99,6 +99,46 @@ func TestHeapBudgetCollectsGarbageBeforeRefusing(t *testing.T) {
 	}
 }
 
+// Repeated requests in a single key callback used to wait for as many
+// process-wide collections. A completed host cycle can still release charges.
+func TestHeapBudgetCoalescesGuestCollectionRequests(t *testing.T) {
+	vm := newBudgetVM(heapBudgetSource(), testHeapBudget)
+	defer vm.Close()
+	value, err := vm.InvokeStatic("java/lang/Runtime", "getRuntime", "()Ljava/lang/Runtime;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := value.Reference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vm.NewArray(Type{Kind: TypeInt}, 16384); err != nil {
+		t.Fatal(err)
+	}
+	charged := vm.heap.charged
+	if charged == 0 {
+		t.Fatal("missing sample for the discarded array")
+	}
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range 11 {
+		if _, err := vm.InvokeStatic("java/lang/System", "gc", "()V"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := vm.InvokeVirtual(receiver, "gc", "()V"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if forced := after.NumForcedGC - before.NumForcedGC; forced != 0 {
+		t.Errorf("guest hints forced %d host collections", forced)
+	}
+	if got := vm.heap.charged; got >= charged {
+		t.Errorf("charges after collection = %d, want less than %d", got, charged)
+	}
+}
+
 // An array larger than the whole budget is refused before it is made, so the
 // host never commits it.
 func TestHeapBudgetRefusesAnArrayBeforeMakingIt(t *testing.T) {

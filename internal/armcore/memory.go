@@ -793,6 +793,14 @@ func (memory *Memory) decodeThumb(address uint32) (decodedThumb, error) {
 			// rather than cached as a form.
 			return decodedThumb{form: thumbUndefined, instruction: instruction}, nil
 		}
+		if instruction == 0x4288 && !memory.standInsRefused && matchesThumbQuotient(page.data[address&memoryPageMask:]) {
+			form = thumbQuotient
+			if matchesThumbDivision(page.data[address&memoryPageMask:]) {
+				form = thumbDivision
+			}
+		} else if instruction == 0x42a1 && !memory.standInsRefused && matchesThumbScale(page.data[address&memoryPageMask:]) {
+			form = thumbScale
+		}
 		*slot = decodedThumb{form: form, instruction: instruction}
 	}
 	return *slot, nil
@@ -855,6 +863,13 @@ func (memory *Memory) decodeARM(address uint32) (armForm, uint32, error) {
 		}
 		if instruction&0xfffff000 == 0xe59d1000 && !memory.standInsRefused && matchesDepthSpan(page.data[offset:]) {
 			form = armDepthSpan
+		} else if instruction == 0xe070c121 && !memory.standInsRefused && matchesARMQuotient(page.data[offset:]) {
+			form = armQuotient
+			if matchesARMSignedQuotient(page.data[offset:]) {
+				form = armSignedQuotient
+			}
+		} else if instruction == 0xe2102480 && !memory.standInsRefused && matchesARMSign(page.data[offset:]) {
+			form = armSign
 		}
 		*slot = form
 	}
