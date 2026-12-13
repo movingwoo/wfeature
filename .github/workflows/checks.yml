@@ -91,6 +91,26 @@ jobs:
           # job that does not need one.
           package-manager-cache: false
 
+      - name: Measure the interpreter changes on the same Linux runner
+        if: matrix.suite == 'release' && github.head_ref == 'perf/guest-execution-and-frame-encoding'
+        env:
+          GOMAXPROCS: 1
+        run: |
+          go version
+          uname -m
+          control="$RUNNER_TEMP/previous"
+          revision=4a981fec71393323aab9797de26ae81aa603bdda
+          git fetch --no-tags --depth=1 origin "$revision"
+          git worktree add --detach "$control" "$revision"
+          cp internal/platform/skt/jvm_contracts_test.go "$control/internal/platform/skt/"
+          cp internal/platform/skt/testdata/jvm-contracts.jar "$control/internal/platform/skt/testdata/"
+          for source in "$control" "$GITHUB_WORKSPACE"; do
+            cd "$source"
+            git rev-parse --short HEAD
+            go test -run '^$' -bench '^Benchmark(EngineGameShapedLoop|MIDletFields|DivisionStages|QuotientSteps)$' \
+              -benchtime=180ms -benchmem -count=3 ./internal/armcore ./internal/platform/skt
+          done
+
       - name: Check gofmt
         if: matrix.suite == 'release'
         run: |
