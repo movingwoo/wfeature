@@ -2,6 +2,7 @@ package skt
 
 import (
 	_ "embed"
+	"runtime"
 	"testing"
 	"time"
 
@@ -14,6 +15,25 @@ var jvmContractsJAR []byte
 // jvmContractsChecks is every bit JVMContractsMIDlet.run sets when each
 // contract holds.
 const jvmContractsChecks = int32(1)<<11 - 1
+
+func TestMIDletCollectionHintsKeepDispatchResponsive(t *testing.T) {
+	archive, err := Open(jvmContractsJAR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game, err := Start(archive, testRuntimeOptions(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(game.VM.Close)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := invokeFixtureInt(t, game, "JVMContractsMIDlet", "collectionRequests")
+	runtime.ReadMemStats(&after)
+	if got != 24 || after.NumForcedGC != before.NumForcedGC {
+		t.Fatalf("switch result = %d, forced collections = %d, want 24 and 0", got, after.NumForcedGC-before.NumForcedGC)
+	}
+}
 
 // The interpreter and core-library contracts the source review corrected,
 // reached through a MIDlet JAR the way a title reaches them: an interface's

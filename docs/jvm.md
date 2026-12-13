@@ -51,7 +51,10 @@ leaves out is listed under [Deliberately incomplete](#deliberately-incomplete).
 - integer/long/float/double arithmetic, conversions, comparisons, branches and
   both switch formats. `tableswitch` and `lookupswitch` consume up to three
   alignment bytes of any value before reading the bounded table and branch
-  offsets. [JVM instruction set](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.tableswitch)
+  offsets. `tableswitch` checks the full range and byte length before it
+  reads the selected signed offset directly. An out-of-range key uses the
+  default offset. Both destinations pass through the usual branch check.
+  [JVM instruction set](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.tableswitch)
 - legacy `jsr`/`ret` and wide local instructions
 - superclass traversal with depth limits and cycle detection. The loader does
   not check a chain, so method resolution, the native lookup behind it and a
@@ -761,6 +764,13 @@ objects have died are dropped; if that is not enough, the budget may run
 samples, so a guest can pass the limit by about 256 KiB before it is told. The
 seed is fixed, so the same allocations reach the limit at the same one.
 `VM.HeapUsage` reports the current estimate and the limit.
+
+Guest calls to `System.gc()` and `Runtime.gc()` are hints. Once Go completes
+a cycle, the next hint can drop dead samples from that VM's account. Further
+hints share that result until another cycle completes. This keeps a burst
+of calls in one key handler from forcing repeated collections across every
+session. Automatic host collection and the allocation check above still
+apply, even if the guest never requests collection.
 
 **A refusal keeps the sampling point, and a collection is rationed.** Each
 admitted sample stands for the bytes allocated since the one before, so the

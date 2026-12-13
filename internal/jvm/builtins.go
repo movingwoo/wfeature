@@ -3,7 +3,6 @@ package jvm
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -820,14 +819,12 @@ func (vm *VM) registerUtilityBuiltins() {
 	vm.builtin("java/lang/Runtime", "getRuntime", "()Ljava/lang/Runtime;", func(_ *VM, _ []Value) (Value, error) {
 		return vm.libraryObject("java/lang/Runtime", nil)
 	})
-	vm.builtin("java/lang/Runtime", "gc", "()V", func(_ *VM, _ []Value) (Value, error) {
-		runtime.GC()
+	collectionHint := func(vm *VM, _ []Value) (Value, error) {
+		vm.heap.collectionHint()
 		return VoidValue(), nil
-	})
-	vm.builtin("java/lang/System", "gc", "()V", func(_ *VM, _ []Value) (Value, error) {
-		runtime.GC()
-		return VoidValue(), nil
-	})
+	}
+	vm.builtin("java/lang/Runtime", "gc", "()V", collectionHint)
+	vm.builtin("java/lang/System", "gc", "()V", collectionHint)
 }
 
 func parseInteger(radix int) NativeMethod {
