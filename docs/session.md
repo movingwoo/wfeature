@@ -361,18 +361,24 @@ a sixteen-byte big-endian header:
 
 - **Complete** replaces the held picture and its size. The first picture, an
   explicit redraw, and a change of size or scale are complete.
-- **Masked** draws its rectangle over the held picture. A pixel equal to the one
-  held is written transparent and keeps it; every other pixel in the rectangle is
-  opaque. Every other update is masked. Runs of identical transparent pixels
-  compress well, so a change spread across the screen costs little more than the
-  pixels that changed.
-- **Replace** replaces its rectangle, transparency included. It is used only when
-  a changed pixel is not opaque, which a masked update cannot express.
+- **Masked** draws its rectangle over the held picture. A transparent pixel
+  keeps the held pixel. Every other pixel in the rectangle is opaque.
+  The encoder normally masks unchanged pixels because long transparent runs
+  compress well.
+- **Replace** replaces its rectangle, transparency included. A change to a
+  translucent or transparent pixel needs this operation. On opaque WebP
+  pictures the encoder can also try a replacement when masking unchanged
+  pixels breaks up runs of the same colour on every fourth row sampled.
+  It tries this only on unshifted updates and keeps the masked encoding
+  unless the replacement is smaller.
 - **Shift.** When at least a thirty-second of the pixels changed and the held
   picture is opaque, the encoder looks for the held picture moved by up to 16
   pixels along either axis, scoring candidates on every fourth row of the changed
-  area. It tries the last shift it sent first and keeps it when it still matches
-  seven eighths of the sampled pixels. If the best shift leaves at least a fifth
+  area. Contiguous spans of each row are compared together. A candidate
+  stops early if matching every remaining pixel could at best tie the leader.
+  The encoder tries the last shift it sent first and keeps it when it beats
+  the unshifted picture and matches at least seven eighths of the samples.
+  If the best shift leaves at least a fifth
   fewer changed pixels, a masked update names it: the page first draws its held
   picture at that offset over itself, and the strip it uncovers keeps what it
   had. Scrolling fields change almost every pixel a frame and move by one or two.
