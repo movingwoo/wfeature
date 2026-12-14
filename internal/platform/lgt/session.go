@@ -463,11 +463,14 @@ func (session *Session) TickForInput(ctx context.Context, yield func(), queueKey
 	if session.nextDue.IsZero() {
 		session.nextDue = time.Now()
 	} else if queueKeys != nil && time.Now().Before(session.nextDue) &&
-		session.pendingNativeKeys() && session.tickSpan() > 0 {
+		session.canDeliverIdleKeys() && session.tickSpan() > 0 {
 		// Input woke the host early. Leave the next frame and its timers
 		// at their original deadline. The work clock will account for
 		// these instructions when the next full tick advances it.
 		err := session.deliverInput(ctx, queueKeys)
+		if err == nil {
+			err = session.serviceCheat()
+		}
 		return max(0, time.Until(session.nextDue)), err
 	}
 	// The tick reports the guest time it stood for, and that is what is owed on
@@ -493,7 +496,7 @@ func (session *Session) TickForInput(ctx context.Context, yield func(), queueKey
 	return wait, err
 }
 
-func (session *Session) pendingNativeKeys() bool {
+func (session *Session) canDeliverIdleKeys() bool {
 	c := session.client
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -505,7 +508,9 @@ func (session *Session) pendingNativeKeys() bool {
 			return false
 		}
 	}
-	return true
+	// Network results precede keys in a full tick but do not set the
+	// frame period. Guest work since the last tick can make one due.
+	return !c.networkDue()
 }
 
 func (session *Session) deliverInput(ctx context.Context, queueKeys func(int)) error {

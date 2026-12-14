@@ -143,6 +143,47 @@ func TestNativeInputSharesOneBoundedQueue(t *testing.T) {
 	}
 }
 
+// A cancelled reader left Ready true for every quantum of a long key
+// callback. The game context stays live until the callback returns.
+func TestNativeInputStopsEarlyYieldsOnShutdown(t *testing.T) {
+	for _, end := range []string{"connected", "cancel", "stop"} {
+		t.Run(end, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := inputRunner(t)
+				r.stop = make(chan struct{})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r.enqueueCommand(ctx, clientMessage{Kind: clientKey, Action: session.KeyRelease, Code: '1'})
+				input := r.inputContext(ctx).(*session.InputContext)
+				poll := input.Yield
+				turns := 0
+				input.Yield = func() {
+					turns++
+					poll()
+				}
+				wantQueued := 1
+				switch end {
+				case "connected":
+					wantQueued = 0
+				case "cancel":
+					cancel()
+				case "stop":
+					close(r.stop)
+				}
+				if err := r.game.SendKey(input, session.KeyPress, '1'); err != nil {
+					t.Fatal(err)
+				}
+				if turns != 1 || input.Ready() || lastNativeKey(t, r) != '1' {
+					t.Fatalf("turns=%d ready=%v key=%d", turns, input.Ready(), lastNativeKey(t, r))
+				}
+				if len(r.commands) != wantQueued || len(r.deferred) != 1-wantQueued || len(r.slots) != 1 {
+					t.Fatalf("queued=%d deferred=%d slots=%d", len(r.commands), len(r.deferred), len(r.slots))
+				}
+			})
+		})
+	}
+}
+
 func TestFullQueuePreservesPointerOrderAndAllowsShutdown(t *testing.T) {
 	for _, end := range []string{"drain", "cancel", "stop"} {
 		t.Run(end, func(t *testing.T) {

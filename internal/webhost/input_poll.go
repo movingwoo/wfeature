@@ -118,6 +118,9 @@ func (r *sessionRunner) inputContext(ctx context.Context) context.Context {
 		}
 		for n := min(remaining, len(r.commands)); n > 0; n-- {
 			if ctx.Err() != nil || r.stopRequested() {
+				// The game can outlive this connection. Stop offering
+				// early turns for commands we can no longer dispatch.
+				remaining = 0
 				return
 			}
 			remaining--

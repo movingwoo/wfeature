@@ -113,7 +113,11 @@ engines directly with an ordinary context.
 
 A single call admits at most 64 commands across all its checks. The outer
 loop also limits a batch to 64 commands so a continuous input stream
-leaves time for frames.
+leaves time for frames. A command that wakes an idle host gets a turn
+of its own. The host ticks before dispatching another key so a timer
+that fell due during the first callback can read that key. Once a poll
+observes disconnect or server stop, queued commands no longer trigger
+early yields for that call. The regular 2 ms slice still applies.
 
 Only cancelling a text edit and requesting an audio reset may pass waiting
 keys and touches. They still require the current login and timeline.
@@ -136,7 +140,8 @@ connection's pending commands stay outside the save.
   stack. Before slice expiry the owner can skip an empty queue window.
   This check includes keys deferred earlier in the same call.
   When keys alone wake an idle session before its next frame and no timer
-  is due, the session can deliver them without advancing the frame clock.
+  or network work is due, the session can deliver them without advancing
+  the frame clock. It reapplies frozen values before returning.
   The next tick keeps its deadline and charges the guest work as usual.
   Manual stepping and Java worker scheduling keep their existing order.
 - KTF and LGT Java workers can run while a foreground callback waits
@@ -148,7 +153,8 @@ connection's pending commands stay outside the save.
 - Both [SGS interpreters](sgs.md#execution-and-events) check at entry and
   every 256 instructions. SKT [JVM](jvm.md) key callbacks, commands, queued
   Canvas paints and serial runnables check at bytecode entry and every
-  4,096 instructions. Background workers retain their own scheduling
+  4,096 instructions. This includes Form item changes and commands
+  triggered by keys. Background workers retain their own scheduling
   and never inherit a connection's foreground callback.
 
 The [measurements](history/emulator-performance.md#bounded-input-and-foreground-scheduling)

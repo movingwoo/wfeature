@@ -942,6 +942,23 @@ there is inconclusive.
 
 ### Scheduler cost
 
+The idle-wake regression uses a native SKT fixture with one pending key
+slot. Dispatching the next press before the timer ran left only `3` in
+the field. Returning to the tick after the wake-up press preserved `13`.
+With the clock held fixed, a long press offered five turns after a
+disconnect or server stop because the queued release stayed unread.
+Ending early polling at the first such turn matched the connected
+control's one turn. This test excludes ordinary slice expiry.
+
+An LGT key also passed an already due dial result and a ready socket
+callback. The idle check now defers to the usual service order for
+both. A future dial still lets a key through without moving the frame
+deadline. Reapplying freezes after idle input kept a fixture word at
+9,999 after key `5` wrote 53 and surfaced errors on an unmapped word.
+In the SKT UI fixture, both Form listeners ran without an owner turn.
+The state change and item command now yield once each, like the List
+command. A guest call to `Item.notifyStateChanged` takes no key turn.
+
 An LGT key only appends to the event queue. Creating a fresh suspension
 for this operation and handing control back twice each tick with an
 empty queue both cost time. The session now skips an early queue window

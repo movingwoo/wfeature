@@ -98,6 +98,40 @@ func notificationService(t *testing.T, c *Client) {
 	}
 }
 
+// Socket callbacks share the dial service and must also precede idle keys.
+func TestNativeKeyWaitsForReadySocket(t *testing.T) {
+	ctx := t.Context()
+	session, err := StartSession(ctx, fixtureArchive(t), SessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	c := session.client
+	c.notificationNetwork = notificationTestNetwork()
+	fd := callSlot(t, c, slotNetSocketStandard, 2, 1)
+	cb := notificationReportingCallback(t, c)
+	c.notificationNetwork.contract.socketCallback = cb
+	out, err := c.allocate(12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notificationConnectSlot(t, c, fd, cb, out) != 0 {
+		t.Fatal("socket connect failed")
+	}
+	session.nextDue = time.Now().Add(time.Second)
+	session.SendKey(true, '5')
+	if _, err := session.TickForInput(ctx, nil, func(int) {
+		if guestWord(t, session, out) != fd {
+			t.Fatal("key delivery reached before the socket callback")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if guestWord(t, session, fixtureLastEvent) != '5' {
+		t.Fatal("key was not delivered")
+	}
+}
+
 func TestNotificationSocketGuestCallbacksReadBoundsAndCancellation(t *testing.T) {
 	c := fixtureClient(t)
 	n := notificationTestNetwork()

@@ -640,6 +640,9 @@ func (r *sessionRunner) drainCommands(ctx context.Context, wait time.Duration) {
 					return
 				}
 				r.dispatch(ctx, message)
+				// A timer may now be due. Let it consume the wake-up
+				// key before another press can overwrite it.
+				return
 			}
 		}
 		// The command can present a frame or change the next deadline.

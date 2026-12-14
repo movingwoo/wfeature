@@ -19,6 +19,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/cheat"
+	"github.com/movingwoo/wfeature/internal/platform/ktf"
 	"github.com/movingwoo/wfeature/internal/session"
 	"github.com/movingwoo/wfeature/internal/testfixture"
 	"github.com/movingwoo/wfeature/internal/wipic"
@@ -875,6 +876,53 @@ func TestQueuedKeysInvalidateIdleWait(t *testing.T) {
 		r.drainCommands(t.Context(), progress.Wait)
 		if elapsed := time.Since(before); elapsed != progress.Wait {
 			t.Fatalf("empty command queue waited %v, want %v", elapsed, progress.Wait)
+		}
+	})
+}
+
+// A key that woke the idle host used to lose its single timer slot to
+// the next key before the guest had a chance to read it.
+func TestIdleWakeTicksBeforeTheNextKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		archive, err := testfixture.SKTCletArchive(testfixture.SKTCletOptions{
+			FieldAtStart: true, NumericField: true, TimerKeys: true, LongKey: true,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := t.Context()
+		game, err := session.Start(ctx, archive, session.Options{Clock: ktf.NewManualClock(time.Time{})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer game.Close()
+		r := &sessionRunner{game: game, gameCtx: ctx, commandQueue: newCommandQueue(2)}
+		go r.drainCommands(ctx, time.Second)
+		synctest.Wait()
+		// Hold dispatch at the slot receive until the second press is
+		// waiting and the first press's timer has become due.
+		for _, code := range []int32{'1', '3'} {
+			r.commands <- clientMessage{Kind: clientKey, Action: session.KeyPress, Code: code}
+		}
+		if !game.SkipToNextDeadline() {
+			t.Fatal("missing timer for the first key")
+		}
+		r.slots <- struct{}{}
+		r.slots <- struct{}{}
+		synctest.Wait()
+		if _, err := game.Tick(r.inputContext(ctx), tickBudget); err != nil {
+			t.Fatal(err)
+		}
+		r.drainCommands(ctx, 0)
+		if !game.SkipToNextDeadline() {
+			t.Fatal("missing timer for the second key")
+		}
+		if _, err := game.Tick(r.inputContext(ctx), tickBudget); err != nil {
+			t.Fatal(err)
+		}
+		got, err := game.Cheat().ReadBytes(testfixture.SKTCletText, 2)
+		if err != nil || string(got) != "13" {
+			t.Fatalf("timer input = %q, want 13 (error %v)", got, err)
 		}
 	})
 }

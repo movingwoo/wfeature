@@ -26,6 +26,42 @@ func guestThumbStub(t *testing.T, client *Client, words ...uint32) uint32 {
 // argument names, which is the parameter the dial registered.
 const reportingCallback = uint32(0x47706008)
 
+// The idle input path used to bypass a dial result that had already
+// fallen due on the guest clock. A key could then cancel that result.
+func TestNativeKeyWaitsForDueNetConnect(t *testing.T) {
+	ctx := t.Context()
+	session, err := StartSession(ctx, fixtureArchive(t), SessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	c := session.client
+	callSlot(t, c, slotNetConnect, guestThumbStub(t, c, reportingCallback), fixtureLastEvent)
+	session.nextDue = time.Now().Add(time.Second)
+	deadline := session.nextDue
+	session.SendKey(true, '1')
+	if _, err := session.TickForInput(ctx, nil, func(int) {}); err != nil {
+		t.Fatal(err)
+	}
+	if session.nextDue != deadline || len(c.netConnects) != 1 || guestWord(t, session, fixtureLastEvent) != '1' {
+		t.Fatal("a future dial prevented early key delivery")
+	}
+
+	c.clock.advance(netConnectFailureDelay)
+	session.SendKey(true, '3')
+	var beforeKey int32
+	if _, err := session.TickForInput(ctx, nil, func(int) {
+		if len(c.events) != 0 {
+			beforeKey = int32(guestWord(t, session, fixtureLastEvent))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after := guestWord(t, session, fixtureLastEvent); beforeKey != wipiError || after != '3' || len(c.netConnects) != 0 {
+		t.Fatalf("before key = %d, after = %d, pending = %d", beforeKey, after, len(c.netConnects))
+	}
+}
+
 // A dial is accepted and then fails through its callback, because the
 // specification makes the callback the only way an accepted MC_netConnect
 // reports anything. Answering the error synchronously and never calling back

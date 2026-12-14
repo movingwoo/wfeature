@@ -338,7 +338,7 @@ func (runtime *Runtime) handleFormKey(screen *jvm.Object, content *screenData, k
 			if err := runtime.queueScreenPaint(screen); err != nil {
 				return err
 			}
-			return runtime.reportItemStateChange(item, data)
+			return runtime.reportItemStateChangeWithYield(item, data, runtime.dispatchYield)
 		}
 		if len(data.commands) > 0 {
 			command, listener := data.commands[0], data.listener
@@ -401,9 +401,9 @@ func (runtime *Runtime) fireItemCommand(item *jvm.Object, listener *jvm.Object, 
 	if command == nil || listener == nil {
 		return nil
 	}
-	if _, err := runtime.VM.InvokeVirtual(listener, "commandAction",
+	if _, err := runtime.VM.InvokeVirtualWithYield(listener, "commandAction",
 		"(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Item;)V",
-		jvm.ReferenceValue(command), jvm.ReferenceValue(item)); err != nil {
+		runtime.dispatchYield, jvm.ReferenceValue(command), jvm.ReferenceValue(item)); err != nil {
 		if absorbed := runtime.absorbUncaughtCallback("item commandAction "+listener.ClassName, err); absorbed != nil {
 			return fmt.Errorf("deliver item commandAction: %w", absorbed)
 		}
