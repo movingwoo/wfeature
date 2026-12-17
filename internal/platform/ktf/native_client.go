@@ -562,6 +562,11 @@ func (client *NativeClient) EntryResult() (uint32, error) {
 	return binary.LittleEndian.Uint32(word), nil
 }
 
+// SetYieldHook installs the host's foreground hook between native calls.
+func (client *NativeClient) SetYieldHook(hook func()) {
+	client.thread.SetYieldHook(hook)
+}
+
 // Steps reports how many instructions this client's core has executed, which
 // is how a probe tells a frame that ran the game from one that returned
 // immediately.

@@ -12,6 +12,12 @@ func (r *sessionRunner) clearTextInput() {
 	r.textInputGame = nil
 }
 
+func (r *sessionRunner) cancelTextInput(edit uint64) {
+	if edit == r.textInputID {
+		r.clearTextInput()
+	}
+}
+
 func (r *sessionRunner) handleTextInput(message clientMessage) {
 	fail := func(err error) {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: err.Error()})
@@ -65,9 +71,7 @@ func (r *sessionRunner) handleTextInput(message clientMessage) {
 		r.clearTextInput()
 		r.send(serverMessage{Kind: serverResult, ID: message.ID})
 	case "cancel":
-		if message.Edit == r.textInputID {
-			r.clearTextInput()
-		}
+		r.cancelTextInput(message.Edit)
 		r.send(serverMessage{Kind: serverResult, ID: message.ID})
 	default:
 		fail(backend.ErrInvalidTextInput)

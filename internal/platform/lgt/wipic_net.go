@@ -87,6 +87,27 @@ func (client *Client) cancelNetConnects() {
 	client.notificationNetwork.close()
 }
 
+// networkDue reports whether serviceNetConnects has work at the current
+// guest time. The caller holds client.mu.
+func (client *Client) networkDue() bool {
+	if len(client.netConnects) > 0 {
+		now := time.Duration(client.clock.millis()) * time.Millisecond
+		for _, entry := range client.netConnects {
+			if entry.dueAt <= now {
+				return true
+			}
+		}
+	}
+	if n := client.notificationNetwork; n != nil {
+		for _, s := range n.sockets {
+			if s.canPublishResponse() || s.connect.address != 0 || s.readReady() || s.writeReady() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // serviceNetConnects reports the dials whose result is due. Like the timers it
 // runs between guest calls and never inside one, so a callback cannot reenter
 // the guest mid-frame.

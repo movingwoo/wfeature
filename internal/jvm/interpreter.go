@@ -67,8 +67,8 @@ func (vm *VM) executeFrame(state *execution, frame *frame) (Value, error) {
 		if frame.pc < 0 || frame.pc >= len(frame.code.Bytecode) {
 			return VoidValue(), fmt.Errorf("method %s.%s%s fell off bytecode at pc %d", class.Name, method.Name, method.Descriptor, frame.pc)
 		}
-		if state.steps >= vm.config.MaxSteps {
-			if err := vm.renewSteps(state); err != nil {
+		if state.steps >= state.nextCheck {
+			if err := vm.checkSteps(state); err != nil {
 				return VoidValue(), err
 			}
 		}

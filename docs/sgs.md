@@ -115,6 +115,11 @@ operations, and checks context cancellation. Unknown operations fail with
 their opcode and instruction offset instead of silently succeeding. Guest code
 cannot create host threads or run an unlimited loop.
 
+Both formats support `RunWithYield` for foreground events. The web session
+can service host controls before the first opcode and every 256 instructions.
+The interpreter keeps the event stack and work counter across these turns,
+checks cancellation on return and releases the event context on exit.
+
 The eight legacy header callbacks are initialization, termination, timer, key, two
 message callbacks and two system callbacks. The host drives initialization,
 termination, timers and key activation. Variables 0–15 include the event

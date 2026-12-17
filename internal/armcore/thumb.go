@@ -41,6 +41,8 @@ const (
 	thumbQuotient // four verified shift-and-subtract steps
 	thumbScale
 	thumbDivision
+	thumbSignedDivision
+	thumbBitRead
 )
 
 func classifyThumb(value uint32) thumbForm {

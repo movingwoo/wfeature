@@ -27,6 +27,12 @@ func (session *Session) Tick(ctx context.Context) (bool, error) {
 // not drop paints the way a card-driven KTF title does: it draws from its own
 // timer, so there is no Host round paint to give up.
 func (session *Session) TickFor(ctx context.Context, budget time.Duration) (bool, time.Duration, error) {
+	return session.TickForInput(ctx, budget, nil)
+}
+
+// TickForInput can return between complete service rounds when the host
+// has input waiting. A queued key should not wait behind another timer.
+func (session *Session) TickForInput(ctx context.Context, budget time.Duration, pending func() bool) (bool, time.Duration, error) {
 	if session == nil || session.Client == nil {
 		return false, 0, fmt.Errorf("SKT Clet session is not started")
 	}
@@ -39,6 +45,9 @@ func (session *Session) TickFor(ctx context.Context, budget time.Duration) (bool
 		progressed = progressed || ran
 		if err != nil {
 			return progressed, 0, err
+		}
+		if pending != nil && pending() {
+			return progressed, 0, nil
 		}
 		if wait, parked := session.waitBeforeNextRound(); parked {
 			return progressed, wait, nil

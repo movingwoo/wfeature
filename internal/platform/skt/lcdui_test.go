@@ -89,6 +89,45 @@ func TestFormItemsSelectAndReportStateChanges(t *testing.T) {
 	}
 }
 
+// Form listeners ran through a fresh JVM invocation without the key's
+// yield hook, even though the List command on the same MIDlet yielded.
+func TestFormKeyCallbacksYieldToTheInputOwner(t *testing.T) {
+	runtime := startUIFixture(t)
+	fire := func(counter string, want int32) {
+		t.Helper()
+		turns := 0
+		if err := runtime.SendKeyWithYield(KeyPressed, KeyCodeFire, func() { turns++ }); err != nil {
+			t.Fatal(err)
+		}
+		if got := invokeFixtureInt(t, runtime, "UIMIDlet", counter); got != want || turns != 1 {
+			t.Errorf("%s = %d, turns = %d, want %d and one turn", counter, got, turns, want)
+		}
+	}
+	fire("commandCount", 1)
+	invokeFixtureVoid(t, runtime, "UIMIDlet", "showForm")
+	pressKey(t, runtime, KeyCodeDown)
+	fire("itemChanges", 1)
+	pressKey(t, runtime, KeyCodeDown)
+	fire("commandCount", 2)
+}
+
+// A worker can call Item.notifyStateChanged while a key owns dispatch.
+// Only the key is allowed to return control to that input owner.
+func TestItemNotificationDoesNotBorrowTheKeyHook(t *testing.T) {
+	runtime := startUIFixture(t)
+	group := fixtureStatic(t, runtime, "group", "Ljavax/microedition/lcdui/ChoiceGroup;")
+	runtime.dispatchMu.Lock()
+	defer runtime.dispatchMu.Unlock()
+	runtime.dispatchYield = func() { t.Error("guest notification used the key hook") }
+	defer func() { runtime.dispatchYield = nil }()
+	if _, err := runtime.VM.InvokeVirtual(group, "notifyStateChanged", "()V"); err != nil {
+		t.Fatal(err)
+	}
+	if count := invokeFixtureInt(t, runtime, "UIMIDlet", "itemChanges"); count != 1 {
+		t.Fatalf("itemChanges = %d, want one guest notification", count)
+	}
+}
+
 func TestTextAlertAndCommandStateRoundTrip(t *testing.T) {
 	runtime := startUIFixture(t)
 

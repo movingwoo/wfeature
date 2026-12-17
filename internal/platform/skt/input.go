@@ -53,11 +53,18 @@ var (
 // while the MIDlet is not active or when the current Displayable is not a
 // Canvas.
 func (runtime *Runtime) SendKey(eventType KeyEventType, keyCode int32) error {
+	return runtime.SendKeyWithYield(eventType, keyCode, nil)
+}
+
+// SendKeyWithYield schedules the key and its synchronous event callbacks.
+func (runtime *Runtime) SendKeyWithYield(eventType KeyEventType, keyCode int32, yield func()) error {
 	if _, ok := keyCallback(eventType); !ok {
 		return fmt.Errorf("%w: %q", ErrInvalidKeyEvent, eventType)
 	}
 	runtime.dispatchMu.Lock()
 	defer runtime.dispatchMu.Unlock()
+	runtime.dispatchYield = yield
+	defer func() { runtime.dispatchYield = nil }()
 	// A repeat is neither a press nor a release, so it does not move the pad;
 	// it is delivered to whatever the pad last reported.
 	if eventType == KeyRepeated {
@@ -217,7 +224,7 @@ func ezJavaKey(code int32) int32 {
 }
 
 func (runtime *Runtime) deliverCardKey(current *jvm.Object, callback string, keyCode int32) error {
-	if _, err := runtime.VM.InvokeVirtual(current, callback, "(I)V", jvm.IntValue(keyCode)); err != nil {
+	if _, err := runtime.VM.InvokeVirtualWithYield(current, callback, "(I)V", runtime.dispatchYield, jvm.IntValue(keyCode)); err != nil {
 		if absorbed := runtime.absorbUncaughtCallback(fmt.Sprintf("%s on Canvas %s", callback, current.ClassName), err); absorbed != nil {
 			return fmt.Errorf("deliver %s(%d) to Canvas %s: %w", callback, keyCode, current.ClassName, absorbed)
 		}

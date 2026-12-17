@@ -386,3 +386,132 @@ func TestDivisionPromotionsRequireOneIntactPage(t *testing.T) {
 		})
 	}
 }
+
+// Assemble the complete register paths out of the independently tested stages.
+// The unused ARM branch contains a return so large quotients can also enter it.
+func signedFixtures() (arm, thumb []byte) {
+	stages := divisionStages()
+	arm = make([]byte, 39*4)
+	copy(arm, stages[1].code)
+	binary.LittleEndian.PutUint32(arm[6*4:], 0xe12fff1e) // bx lr
+	arm = append(arm, stages[2].code...)
+	emit := func(ops ...uint16) {
+		for _, op := range ops {
+			thumb = binary.LittleEndian.AppendUint16(thumb, op)
+		}
+	}
+	emit(0x1c04, 0x404c, 0x46a4) // copy r0 xor r1 to ip
+	emit(0x2301, 0x2200)         // mask and quotient
+	for _, r := range []uint16{1, 0} {
+		emit(0x2800|r<<8, 0xd500, 0x4240|r<<3|r) // cmp, bpl, neg
+	}
+	emit(0x4288, 0xd32c, 0x2401, 0x0724) // blo finish, limit = 1 << 28
+	thumb = append(thumb, stages[3].code...)
+	emit(0x00e4)                                                 // limit <<= 3
+	emit(0x42a1, 0xd204, 0x4281, 0xd202, 0x0049, 0x005b, 0xe7f8) // scale by one bit
+	thumb = append(thumb, stages[0].code...)
+	emit(0x1c10, 0x4664, 0x2c00, 0xd500, 0x4240) // apply the saved sign
+	return arm, thumb
+}
+
+func TestSignedDivisionPaths(t *testing.T) {
+	const pc = 0x12200
+	arm, thumb := signedFixtures()
+	for _, code := range [][]byte{arm, thumb} {
+		isThumb := len(code) == len(thumb)
+		promoted := func(m *Memory, at uint32) bool {
+			m.beginQuantum()
+			defer m.endQuantum()
+			if isThumb {
+				d, err := m.decodeThumb(at)
+				return err == nil && d.form == thumbSignedDivision
+			}
+			f, _, err := m.decodeARM(at)
+			return err == nil && f == armShortDivision
+		}
+		split := uint32(pc&^memoryPageMask + uint32(memoryPageSize) - 4)
+		m, ref := quotientMemory(t, pc, code, false), quotientMemory(t, pc, code, true)
+		if !promoted(m, pc) || promoted(ref, pc) || promoted(quotientMemory(t, split, code, false), split) {
+			t.Fatalf("unexpected promotion, Thumb=%t", isThumb)
+		}
+		for i := range code {
+			if !isThumb && i >= 6*4 && i < 39*4 {
+				continue
+			}
+			for bit := byte(1); bit != 0; bit <<= 1 {
+				if err := m.Write(pc+uint32(i), []byte{code[i] ^ bit}); err != nil {
+					t.Fatal(err)
+				}
+				if promoted(m, pc) {
+					t.Fatalf("accepted rewrite, Thumb=%t byte=%d bit=%x", isThumb, i, bit)
+				}
+			}
+			if err := m.Write(pc+uint32(i), code[i:i+1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := uint32(pc + len(code))
+		check := func(in Context, stop, budget uint32) {
+			t.Helper()
+			got, want := in, in
+			a, err := (Engine{}).Run(&got, m, stop, budget)
+			b, other := (Engine{}).Run(&want, ref, stop, budget)
+			if err != nil || other != nil || a != b || got != want || m.armSteps != ref.armSteps || m.watchCount != 0 && m.executingPC != ref.executingPC {
+				t.Fatalf("stop=%x budget=%d in=%+v\ngot %+v %+v %v\nwant %+v %+v %v", stop, budget, in, a, got, err, b, want, other)
+			}
+		}
+		rng := rand.New(rand.NewPCG(15, 26))
+		edges := []uint32{0, 1, 2, 7, 8, 31, 0x7fffffff, 0x80000000, 0xffffffff}
+		for i := 0; i < 4000; i++ {
+			in := NewContext()
+			for j := range in.Registers {
+				in.Registers[j] = rng.Uint32()
+			}
+			in.CPSR |= rng.Uint32() & 0xf8000000
+			if isThumb {
+				in.CPSR |= flagThumb
+			}
+			in.Registers[RegisterPC] = pc
+			in.Registers[RegisterLR] = end | uint32(i&1)
+			if i < len(edges)*len(edges) {
+				in.Registers[0], in.Registers[1] = edges[i/len(edges)], edges[i%len(edges)]
+				for n := uint32(1); n <= 350; n++ {
+					check(in, end, n)
+				}
+				m.watchCount, ref.watchCount = 1, 1
+				check(in, end, 512)
+				m.watchCount, ref.watchCount = 0, 0
+			}
+			check(in, end, 512)
+			// A branch can skip a stop. Bound those runs before they reach
+			// the end of the mapped page.
+			if i%len(edges) == 1 {
+				check(in, pc+2*uint32(i%(len(code)/2)), 512)
+			}
+		}
+	}
+}
+
+func BenchmarkSignedDivisionPaths(b *testing.B) {
+	arm, thumb := signedFixtures()
+	for name, code := range map[string][]byte{"ARM": arm, "Thumb": thumb} {
+		b.Run(name, func(b *testing.B) {
+			const pc = 0x12200
+			m := quotientMemory(b, pc, code, false)
+			end := uint32(pc + len(code))
+			in := NewContext()
+			in.Registers[RegisterPC], in.Registers[RegisterLR] = pc, end
+			in.Registers[0], in.Registers[1] = 17, 73
+			if name == "Thumb" {
+				in.CPSR |= flagThumb
+				in.Registers[0], in.Registers[1] = 9500, 73
+			}
+			for b.Loop() {
+				c := in
+				if _, err := (Engine{}).Run(&c, m, end, 512); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

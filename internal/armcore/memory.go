@@ -800,6 +800,10 @@ func (memory *Memory) decodeThumb(address uint32) (decodedThumb, error) {
 			}
 		} else if instruction == 0x42a1 && !memory.standInsRefused && matchesThumbScale(page.data[address&memoryPageMask:]) {
 			form = thumbScale
+		} else if instruction == 0x1c04 && !memory.standInsRefused && matchesThumbSignedDivision(page.data[address&memoryPageMask:]) {
+			form = thumbSignedDivision
+		} else if instruction == 0xb410 && !memory.standInsRefused && matchesBitRead(page.data[address&memoryPageMask:]) {
+			form = thumbBitRead
 		}
 		*slot = decodedThumb{form: form, instruction: instruction}
 	}
@@ -863,6 +867,8 @@ func (memory *Memory) decodeARM(address uint32) (armForm, uint32, error) {
 		}
 		if instruction&0xfffff000 == 0xe59d1000 && !memory.standInsRefused && matchesDepthSpan(page.data[offset:]) {
 			form = armDepthSpan
+		} else if instruction&0xffbf0000 == 0xe3a00000 && !memory.standInsRefused && matchesHalfwordFill(page.data[offset:]) {
+			form = armHalfwordFill
 		} else if instruction == 0xe070c121 && !memory.standInsRefused && matchesARMQuotient(page.data[offset:]) {
 			form = armQuotient
 			if matchesARMSignedQuotient(page.data[offset:]) {
@@ -870,6 +876,9 @@ func (memory *Memory) decodeARM(address uint32) (armForm, uint32, error) {
 			}
 		} else if instruction == 0xe2102480 && !memory.standInsRefused && matchesARMSign(page.data[offset:]) {
 			form = armSign
+			if len(page.data[offset:]) >= armShortTarget && matchesARMSignedQuotient(page.data[offset+armShortTarget:]) {
+				form = armShortDivision
+			}
 		}
 		*slot = form
 	}

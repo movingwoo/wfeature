@@ -11,6 +11,39 @@ import (
 //go:embed testdata/YieldWorker.class
 var yieldWorkerClass []byte
 
+func TestForegroundYieldStaysWithOneInvocation(t *testing.T) {
+	vm := New(mapClassSource{"YieldWorker": yieldWorkerClass}, Options{MaxSteps: 10000})
+	t.Cleanup(vm.Close)
+	thread, err := vm.NewObject("YieldWorker", "()V")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := 0
+	_, err = vm.InvokeVirtualWithYield(thread, "run", "()V", func() {
+		turns++
+		if turns == 2 {
+			if err := vm.SetField(thread, "YieldWorker", "gate", "I", IntValue(7)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	got, _ := thread.FieldValue("YieldWorker.completed:I")
+	if err != nil || turns != 2 || got != IntValue(7) {
+		t.Fatalf("run: %v, turns=%d, completed=%v", err, turns, got)
+	}
+	if _, err := vm.InvokeVirtual(thread, "run", "()V"); err != nil || turns != 2 {
+		t.Fatalf("ordinary invocation: %v, turns=%d", err, turns)
+	}
+	if err := vm.SetField(thread, "YieldWorker", "gate", "I", IntValue(0)); err != nil {
+		t.Fatal(err)
+	}
+	turns = 0
+	_, err = vm.InvokeVirtualWithYield(thread, "run", "()V", func() { turns++ })
+	if !errors.Is(err, ErrStepLimit) || turns != 3 {
+		t.Fatalf("step budget: %v, turns=%d", err, turns)
+	}
+}
+
 func TestIdleYieldWakesForGuestStateAndCheckpoint(t *testing.T) {
 	for _, action := range []string{"field", "element", "range", "close"} {
 		t.Run(action, func(t *testing.T) {
@@ -158,5 +191,28 @@ func TestIdleYieldRejectsExternallyBackedArrays(t *testing.T) {
 	}
 	if _, err = (&YieldObservation{}).Element(array, 0); err == nil {
 		t.Fatal("observed externally mutable storage")
+	}
+}
+
+func TestForegroundYieldRenewsAtTheStepLimit(t *testing.T) {
+	for _, limit := range []uint64{23, 4095, 4096, 4097, 8192} {
+		windows, turns := 0, 0
+		vm := New(mapClassSource{"YieldWorker": yieldWorkerClass}, Options{MaxSteps: limit, RenewSteps: func() error {
+			windows++
+			if windows == 3 {
+				return ErrStepLimit
+			}
+			return nil
+		}})
+		thread, err := vm.NewObject("YieldWorker", "()V")
+		if err != nil {
+			t.Fatal(err)
+		}
+		windows = 0
+		_, err = vm.InvokeVirtualWithYield(thread, "run", "()V", func() { turns++ })
+		vm.Close()
+		if !errors.Is(err, ErrStepLimit) || windows != 3 || turns != 3*int((limit+4095)/4096) {
+			t.Fatalf("limit=%d windows=%d turns=%d err=%v", limit, windows, turns, err)
+		}
 	}
 }

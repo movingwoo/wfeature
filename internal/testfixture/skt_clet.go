@@ -69,6 +69,8 @@ const (
 
 // SKTCletOptions selects the field's behaviour.
 type SKTCletOptions struct {
+	// LongKey spends several ARM quanta inside a press before recording it.
+	LongKey bool
 	// FieldAtStart sets the input method's mode in the start entry, which is
 	// a field open from the first frame.
 	FieldAtStart bool
@@ -422,6 +424,12 @@ func SKTCletParts(options SKTCletOptions) (SKTCletProgram, error) {
 			a.label("event")
 			a.emit(thumbPushR4LR, thumbCmp(0, eventPressed))
 			a.branch(thumbBranchNotEqual, "event.done")
+			if options.LongKey {
+				a.literal(2, 32768)
+				a.label("event.work")
+				a.emit(thumbSubs(2, 1))
+				a.branch(thumbBranchNotEqual, "event.work")
+			}
 			a.literal(4, SKTCletLastKey)
 			a.emit(thumbStr(1, 4, 0), thumbCmp(1, keySave))
 			a.branch(thumbBranchEqual, "event.save")

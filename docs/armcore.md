@@ -39,6 +39,31 @@ that pace threads by renewals see what an interpreted run would have shown.
 Derived calls inherit the budget and hook. Without a renewing hook, exhaustion
 returns `ErrStepLimit`.
 
+`Thread.SetYieldHook` lets the foreground caller service host work after
+a quantum or a completed supervisor call. Nested calls read the current
+hook from the root thread. A KTF dialog can park a paint across several
+host calls and resume with a different owner. Keeping the original hook
+on the derived thread would return to the previous caller. Without a
+hook the core yields to Go after each exhausted quantum. With one, the
+session decides when its time slice has elapsed.
+The interpreter has released its execution and memory locks at that point.
+The thread still owns the live call stack, register state and remaining
+step budget. The hook must avoid platform locks and guest calls. A fast
+supervisor call answered inside the interpreter stays inside the quantum.
+The [session host](session.md#native-input-during-execution) removes the
+hook on return, including cancellation and error exits.
+
+`GrantWorker` connects a KTF or LGT Java worker to its waiting owner
+for one grant. Each worker has a private thread and may remain parked
+inside a derived ARM call between grants. With a scheduled owner the
+worker checks in at the next ARM boundary after 1 ms of wall time. It
+blocks on a private channel while the owner checks its slice and pending
+input. Only the owner can suspend the foreground stack. The worker then
+continues with the same registers, monitor state and budget. A normal
+sleep, exit or step limit still completes the grant. The temporary hook
+is cleared before the caller takes another worker. An ordinary caller
+still sends one grant and waits directly for its event.
+
 `SetFastSupervisorCall` installs a handler for supervisor calls that can be
 answered inside the quantum, because a crossing costs more than a call that only
 reads a value the platform already holds. It runs with the memory and execute
@@ -143,6 +168,20 @@ partial mapping or a page alias that could change the code or stack inputs
 takes the ordinary interpreter path. A later invalid texture read resumes at
 the next uncommitted pixel so the fault names its guest instruction.
 
+Two shorter buffer operations use the same checks for committed storage,
+permissions and thread-local data. A watch, a write to the current code
+page or a stop inside the operation sends it through ordinary dispatch.
+
+- A Thumb bit reader can skip its refill when the counter is nonzero.
+  The decoder follows a forward branch and checks the complete extraction
+  and return sequence. The stack save must be separate from both the
+  counter and its signed byte. All 14 instructions count, including the
+  push and pop. An empty counter runs the guest's own refill.
+- An ARM halfword fill loads an immediate, stores it with a two-byte
+  increment and compares the cursor with the limit. Only complete
+  four-instruction iterations fit within the remaining step budget and
+  the current data page. A page crossing checks permissions again.
+
 The decoder also recognizes register-only stages of integer division.
 Each match requires the entire stage on one executable page. Writing that
 page invalidates the match. The engine preserves scratch registers, flags
@@ -154,13 +193,19 @@ ordinary dispatch resuming at the next instruction.
   quotient in six instructions. A separate nine-instruction sequence
   appends three quotient bits. When the next five words also match and
   carry is clear, the engine applies the signs and returns through
-  `BX LR`. With carry set it leaves the guest at the `BCS`.
+  `BX LR`. With carry set it leaves the guest at the `BCS`. A taken
+  shortcut from the prologue can enter that tail directly when the
+  decoder has verified both ends on the same page.
 - Thumb can scale a nonzero divisor by four bits at a time when the upper
   bound is at most 2^28. This takes at most seven shifts without wrapping.
   The separate quotient stage tests four bits in 12 to 23 instructions,
   including for a zero divisor. Matching five more halfwords allows the
   engine to repeat that stage while budget permits. Each continuation
   shifts the mask right by four bits, limiting the loop to eight trips.
+  For signed division the decoder can also verify the entire register
+  path between the stack save and restore. A nonzero divisor and room
+  for the worst case allow both scaling loops and the sign correction
+  to run with the quotient. The engine charges the actual path taken.
 
 Thumb `EQ` and `NE` test the zero flag directly. A branch that falls
 through skips the backward-loop check. Taken branches retain the usual

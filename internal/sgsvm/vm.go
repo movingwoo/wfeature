@@ -66,11 +66,18 @@ func New(program *Program, services Services) *VM {
 // Run executes one event. Every invocation is bounded, including loops with
 // no platform calls; cancellation cannot leave the host inside guest code.
 func (vm *VM) Run(ctx context.Context, entry uint16) error {
+	return vm.RunWithYield(ctx, entry, nil)
+}
+
+// RunWithYield offers the owner a turn at entry and every 256 instructions.
+// Each turn preserves the event stack and the original work limit.
+func (vm *VM) RunWithYield(ctx context.Context, entry uint16, yield func()) error {
 	if entry == 0 {
 		return nil
 	}
 	vm.work = 0
 	vm.ctx = ctx
+	defer func() { vm.ctx = nil }()
 	vm.PC = int(entry)
 	vm.stack = vm.stack[:0]
 	vm.returns = vm.returns[:0]
@@ -78,13 +85,11 @@ func (vm *VM) Run(ctx context.Context, entry uint16) error {
 	vm.ended = false
 	vm.err = nil
 	for steps := 0; steps < MaxSteps; steps++ {
+		if steps&255 == 0 && yield != nil {
+			yield()
+		}
 		if !vm.charge(1) {
 			return vm.err
-		}
-		if steps&255 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 		}
 		at := vm.PC
 		op := vm.byte()

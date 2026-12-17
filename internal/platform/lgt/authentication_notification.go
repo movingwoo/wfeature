@@ -250,6 +250,18 @@ func (client *Client) notificationSocketCall(thread *armcore.Thread, slot uint32
 	return wipiError
 }
 
+func (s *notificationSocketState) canPublishResponse() bool {
+	return !s.failed && len(s.pendingResponse) > 0 && len(s.response) == 0
+}
+
+func (s *notificationSocketState) readReady() bool {
+	return s.read.address != 0 && (s.failed || len(s.response) > 0)
+}
+
+func (s *notificationSocketState) writeReady() bool {
+	return s.write.address != 0 && s.connected
+}
+
 func (client *Client) serviceNotificationSockets(ctx context.Context) error {
 	// At most three one-shot callbacks per socket. Snapshot identities, then check
 	// each registration again: an earlier callback can close a socket or replace
@@ -274,16 +286,16 @@ func (client *Client) serviceNotificationSockets(ctx context.Context) error {
 	slices.Sort(fds)
 	for _, fd := range fds {
 		s := n.sockets[fd]
-		if !s.failed && len(s.pendingResponse) > 0 && len(s.response) == 0 {
+		if s.canPublishResponse() {
 			s.response, s.pendingResponse = s.pendingResponse, nil
 		}
 		if s.connect.address != 0 {
 			events = append(events, event{fd, s, 0, s.connect})
 		}
-		if s.read.address != 0 && (s.failed || len(s.response) > 0) {
+		if s.readReady() {
 			events = append(events, event{fd, s, 1, s.read})
 		}
-		if s.write.address != 0 && s.connected {
+		if s.writeReady() {
 			events = append(events, event{fd, s, 2, s.write})
 		}
 	}

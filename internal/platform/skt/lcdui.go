@@ -705,6 +705,11 @@ func (runtime *Runtime) notifyItemStateChanged(_ *jvm.VM, arguments []jvm.Value)
 
 // reportItemStateChange calls the owning Form's ItemStateListener.
 func (runtime *Runtime) reportItemStateChange(item *jvm.Object, data *itemData) error {
+	// Guest threads and Host edits do not own the foreground key hook.
+	return runtime.reportItemStateChangeWithYield(item, data, nil)
+}
+
+func (runtime *Runtime) reportItemStateChangeWithYield(item *jvm.Object, data *itemData, yield func()) error {
 	owner := runtime.itemOwner(data)
 	if owner == nil {
 		return nil
@@ -717,8 +722,8 @@ func (runtime *Runtime) reportItemStateChange(item *jvm.Object, data *itemData) 
 	if listener == nil {
 		return nil
 	}
-	if _, err := runtime.VM.InvokeVirtual(listener, "itemStateChanged",
-		"(Ljavax/microedition/lcdui/Item;)V", jvm.ReferenceValue(item)); err != nil {
+	if _, err := runtime.VM.InvokeVirtualWithYield(listener, "itemStateChanged",
+		"(Ljavax/microedition/lcdui/Item;)V", yield, jvm.ReferenceValue(item)); err != nil {
 		if absorbed := runtime.absorbUncaughtCallback("itemStateChanged "+listener.ClassName, err); absorbed != nil {
 			return fmt.Errorf("deliver itemStateChanged: %w", absorbed)
 		}

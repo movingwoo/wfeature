@@ -53,6 +53,8 @@ const (
 	armQuotient  // three verified shift-and-subtract steps
 	armSign
 	armSignedQuotient
+	armShortDivision
+	armHalfwordFill
 )
 
 // classifyARM answers the form of an encoding. The order of the tests is the

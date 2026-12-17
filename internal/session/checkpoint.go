@@ -167,6 +167,9 @@ func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error
 	if s == nil || !s.Running() {
 		return nil, ErrNotRunning
 	}
+	if s.inFlight {
+		return nil, ErrCallInProgress
+	}
 	if !s.CanCheckpoint() {
 		return nil, ErrCheckpointUnsupported
 	}
@@ -264,6 +267,9 @@ func (a PreparedArchive) RestoreCheckpoint(ctx context.Context, data []byte, opt
 func (s *Session) LoadCheckpoint(ctx context.Context, archive, data []byte) error {
 	if s == nil || !s.Running() {
 		return ErrNotRunning
+	}
+	if s.inFlight {
+		return ErrCallInProgress
 	}
 	if !s.CanCheckpoint() {
 		return ErrCheckpointUnsupported

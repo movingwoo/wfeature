@@ -293,18 +293,10 @@ func (client *Client) handleStdlibSVC(ctx context.Context, thread *armcore.Threa
 		return answer(uint32(parseLeadingInt(text)))
 
 	case stdlibMemcpy, stdlibMemmove:
-		destination, err := argument(0)
-		if err != nil {
-			return err
-		}
-		source, err := argument(1)
-		if err != nil {
-			return err
-		}
-		length, err := argument(2)
-		if err != nil {
-			return err
-		}
+		// The caller is suspended. Read all three arguments under one
+		// thread lock, even for a one-byte copy in a tight loop.
+		args := thread.Context().Registers
+		destination, source, length := args[0], args[1], args[2]
 		if length > maxStdlibLength {
 			return fmt.Errorf("LGT memcpy length %d exceeds the limit", length)
 		}

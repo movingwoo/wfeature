@@ -605,6 +605,12 @@ func (session *Session) deliverModalLifecycle(ctx context.Context) error {
 // running when the budget goes is not cut short, because guest code cannot be
 // suspended mid-call, so the overrun is one round rather than none.
 func (session *Session) TickFor(ctx context.Context, budget time.Duration) (bool, time.Duration, error) {
+	return session.TickForInput(ctx, budget, nil)
+}
+
+// TickForInput returns between complete rounds when input is waiting.
+// A short batch initiated by input does not signal paint saturation.
+func (session *Session) TickForInput(ctx context.Context, budget time.Duration, pending func() bool) (bool, time.Duration, error) {
 	if session == nil || session.Client == nil {
 		return false, 0, fmt.Errorf("KTF session is not started")
 	}
@@ -624,6 +630,9 @@ func (session *Session) TickFor(ctx context.Context, budget time.Duration) (bool
 		progressed = progressed || ran
 		if err != nil {
 			return progressed, 0, err
+		}
+		if pending != nil && pending() {
+			return progressed, 0, nil
 		}
 		// Nothing is due until the guest's own next deadline, so the Host can
 		// sleep exactly that long instead of polling until it arrives.

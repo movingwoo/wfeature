@@ -105,22 +105,38 @@ func (s *Session) sendWIPIKey(ctx context.Context, action string, code int32, pa
 	return nil
 }
 
+// listen scopes a hook to one synchronous call. In particular, no callback
+// can follow a game into a parked session or a new connection.
+func listen(thread interface{ SetYieldHook(func()) }, poll InputContext) func() {
+	if poll.Yield == nil {
+		return func() {}
+	}
+	thread.SetYieldHook(poll.Yield)
+	return func() { thread.SetYieldHook(nil) }
+}
+
 // ktfEngine is a KTF title packaged with a descriptor: WIPI Java, with the
 // WIPI-C module some of them carry.
 type ktfEngine struct{ session *ktf.Session }
 
 func (e ktfEngine) tick(ctx context.Context, budget time.Duration) (tickResult, error) {
-	progressed, wait, err := e.session.TickFor(ctx, budget)
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
+	progressed, wait, err := e.session.TickForInput(ctx, budget, poll.Pending)
 	return tickResult{progressed: progressed, wait: wait}, err
 }
 
 func (e ktfEngine) flushes() uint64 { return uint64(e.session.Flushes()) }
 
 func (e ktfEngine) sendKey(s *Session, ctx context.Context, action string, code int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
 	return s.sendWIPIKey(ctx, action, code, true, e.session.SendKey)
 }
 
 func (e ktfEngine) sendPointer(ctx context.Context, eventType, x, y int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
 	return e.session.SendPointer(ctx, eventType, x, y)
 }
 
@@ -131,6 +147,8 @@ func (e ktfEngine) hasPointer() bool { return e.session.HasPointer() }
 func (e ktfEngine) heldKey(s *Session) (int32, bool) { return s.held.Held() }
 
 func (e ktfEngine) repeat(ctx context.Context, code int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
 	return e.session.SendKey(ctx, ktf.KeyRepeated, code)
 }
 
@@ -201,13 +219,17 @@ type ktfNativeEngine struct{ session *ktf.NativeSession }
 // ending from a failure for one generation and not the other would report a
 // game that finished as a game that broke.
 func (e ktfNativeEngine) tick(ctx context.Context, budget time.Duration) (tickResult, error) {
-	progressed, wait, err := e.session.TickFor(ctx, budget)
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client, poll)()
+	progressed, wait, err := e.session.TickForInput(ctx, budget, poll.Pending)
 	return tickResult{progressed: progressed, wait: wait}, err
 }
 
 func (e ktfNativeEngine) flushes() uint64 { return uint64(e.session.Flushes()) }
 
 func (e ktfNativeEngine) sendKey(s *Session, ctx context.Context, action string, code int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client, poll)()
 	return s.sendWIPIKey(ctx, action, code, false, e.session.SendKey)
 }
 
@@ -286,13 +308,17 @@ func (e ktfNativeEngine) resumeCheckpointOutput() { e.session.ResumeCheckpointOu
 type cletEngine struct{ session *clet.Session }
 
 func (e cletEngine) tick(ctx context.Context, budget time.Duration) (tickResult, error) {
-	progressed, wait, err := e.session.TickFor(ctx, budget)
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
+	progressed, wait, err := e.session.TickForInput(ctx, budget, poll.Pending)
 	return tickResult{progressed: progressed, wait: wait}, err
 }
 
 func (e cletEngine) flushes() uint64 { return uint64(e.session.Flushes()) }
 
 func (e cletEngine) sendKey(s *Session, ctx context.Context, action string, code int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
 	return s.sendWIPIKey(ctx, action, code, true, e.session.SendKey)
 }
 
@@ -311,6 +337,8 @@ func (e cletEngine) sendPointer(ctx context.Context, eventType, x, y int32) erro
 	default:
 		return fmt.Errorf("unknown pointer event %d", eventType)
 	}
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.session.Client.Thread, poll)()
 	return e.session.SendPointer(ctx, kind, x, y)
 }
 func (e cletEngine) hasPointer() bool { return e.session.HasPointer() }
@@ -376,7 +404,8 @@ type lgtEngine struct{ session *lgt.Session }
 // wait: the guest clock only moves when a tick moves it, so the wait is what
 // decides the game's speed. See lgt.TickFor.
 func (e lgtEngine) tick(ctx context.Context, _ time.Duration) (tickResult, error) {
-	wait, err := e.session.TickFor(ctx)
+	ctx, poll := takeInputPoll(ctx)
+	wait, err := e.session.TickForInput(ctx, poll.Yield, poll.QueueKeys)
 	return tickResult{progressed: true, wait: wait}, err
 }
 
@@ -479,9 +508,10 @@ type sktJavaEngine struct {
 // so that a game running fast hears its music at the pace it is playing at.
 // The pace is what the Host comes back at, so it carries the speed the same
 // way every other platform's wait does.
-func (e sktJavaEngine) tick(context.Context, time.Duration) (tickResult, error) {
+func (e sktJavaEngine) tick(ctx context.Context, _ time.Duration) (tickResult, error) {
+	_, poll := takeInputPoll(ctx)
 	e.runtime.AdvanceAudio()
-	err := e.runtime.RunPending()
+	err := e.runtime.RunPendingWithYield(poll.Yield)
 	result := tickResult{progressed: true, wait: guestPace(FramePace, e.runtime.Speed())}
 	if state := e.runtime.State(); state == skt.StateDestroyed || state == skt.StateError {
 		// A MIDlet has no exit call to name: it is in a terminal state and
@@ -495,11 +525,12 @@ func (e sktJavaEngine) flushes() uint64 { return e.surface.Flushes() }
 
 // sendKey takes the page's codes unchanged: they are the MIDP values, and
 // translating them is the WIPI path's business.
-func (e sktJavaEngine) sendKey(s *Session, _ context.Context, action string, code int32) error {
+func (e sktJavaEngine) sendKey(s *Session, ctx context.Context, action string, code int32) error {
+	_, poll := takeInputPoll(ctx)
 	if err := s.checkKeyHold(action, code); err != nil {
 		return err
 	}
-	if err := e.runtime.SendKey(skt.KeyEventType(action), code); err != nil {
+	if err := e.runtime.SendKeyWithYield(skt.KeyEventType(action), code, poll.Yield); err != nil {
 		return err
 	}
 	s.noteKeyHold(action, code)
@@ -515,8 +546,9 @@ func (e sktJavaEngine) hasPointer() bool                                       {
 // answers for itself.
 func (e sktJavaEngine) heldKey(*Session) (int32, bool) { return e.runtime.HeldKey() }
 
-func (e sktJavaEngine) repeat(_ context.Context, code int32) error {
-	return e.runtime.SendKey(skt.KeyRepeated, code)
+func (e sktJavaEngine) repeat(ctx context.Context, code int32) error {
+	_, poll := takeInputPoll(ctx)
+	return e.runtime.SendKeyWithYield(skt.KeyRepeated, code, poll.Yield)
 }
 
 func (e sktJavaEngine) pause(context.Context) error  { return e.runtime.Pause() }
@@ -577,6 +609,8 @@ type sktScriptEngine struct {
 }
 
 func (e sktScriptEngine) tick(ctx context.Context, _ time.Duration) (tickResult, error) {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.script, poll)()
 	wait, err := e.script.Tick(ctx)
 	result := tickResult{progressed: true, wait: wait, exited: e.script.Exited()}
 	if result.exited {
@@ -588,6 +622,8 @@ func (e sktScriptEngine) tick(ctx context.Context, _ time.Duration) (tickResult,
 func (e sktScriptEngine) flushes() uint64 { return e.surface.Flushes() }
 
 func (e sktScriptEngine) sendKey(s *Session, ctx context.Context, action string, code int32) error {
+	ctx, poll := takeInputPoll(ctx)
+	defer listen(e.script, poll)()
 	if action != KeyPress && action != KeyRelease {
 		return fmt.Errorf("session: unknown key action %q", action)
 	}

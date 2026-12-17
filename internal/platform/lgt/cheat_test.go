@@ -3,10 +3,43 @@ package lgt
 import (
 	"context"
 	"encoding/binary"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/movingwoo/wfeature/internal/cheat"
 )
+
+// An idle key handler could overwrite a frozen word until the next frame.
+func TestNativeKeyReappliesFreezesBeforeReturning(t *testing.T) {
+	ctx := t.Context()
+	session, err := StartSession(ctx, fixtureArchive(t), SessionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	valueType, _ := cheat.ParseValueType("u32")
+	if _, err := session.Cheat().Freeze(fixtureLastEvent, valueType, 9999, "event"); err != nil {
+		t.Fatal(err)
+	}
+	session.nextDue = time.Now().Add(time.Second)
+	deadline := session.nextDue
+	session.SendKey(true, '5')
+	if _, err := session.TickForInput(ctx, nil, func(int) {}); err != nil {
+		t.Fatal(err)
+	}
+	if session.nextDue != deadline || len(session.client.events) != 0 {
+		t.Fatal("expected key delivery without a full tick")
+	}
+	if got := guestWord(t, session, fixtureLastEvent); got != 9999 {
+		t.Errorf("after idle key got %d, want frozen value 9999", got)
+	}
+	session.Cheat().Freezes().Insert(cheat.FreezeEntry{Address: 0xffffffff, ValueType: valueType})
+	session.SendKey(false, '5')
+	if _, err := session.TickForInput(ctx, nil, func(int) {}); err == nil || !strings.Contains(err.Error(), "cheat freeze failed") {
+		t.Fatalf("idle freeze failure = %v", err)
+	}
+}
 
 func TestSessionCheatScansAndFreezesGuestMemory(t *testing.T) {
 	session, err := StartSession(context.Background(), fixtureArchive(t), SessionOptions{

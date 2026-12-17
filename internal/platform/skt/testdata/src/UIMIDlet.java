@@ -9,6 +9,7 @@ import javax.microedition.lcdui.Displayable;
 import javax.microedition.lcdui.Form;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Item;
+import javax.microedition.lcdui.ItemCommandListener;
 import javax.microedition.lcdui.ItemStateListener;
 import javax.microedition.lcdui.List;
 import javax.microedition.lcdui.StringItem;
@@ -22,7 +23,7 @@ import javax.microedition.midlet.MIDlet;
  * Exercises the high-level lcdui surface: commands and their listener, a
  * List, a Form with items, a TextBox, an Alert, and a GameCanvas buffer.
  */
-public final class UIMIDlet extends MIDlet implements CommandListener, ItemStateListener {
+public final class UIMIDlet extends MIDlet implements CommandListener, ItemStateListener, ItemCommandListener {
     private static Display display;
     private static List menu;
     private static Form form;
@@ -61,6 +62,8 @@ public final class UIMIDlet extends MIDlet implements CommandListener, ItemState
         group = new ChoiceGroup("옵션", Choice.MULTIPLE, new String[] { "소리", "진동" }, null);
         form.append(group);
         field = new TextField("이름", "홍길동", 10, TextField.ANY);
+        field.setDefaultCommand(select);
+        field.setItemCommandListener(this);
         form.append(field);
         form.setItemStateListener(this);
         form.setCommandListener(this);
@@ -81,6 +84,12 @@ public final class UIMIDlet extends MIDlet implements CommandListener, ItemState
     public void commandAction(Command command, Displayable displayable) {
         lastCommand = command.getLabel();
         commandCount++;
+    }
+
+    public void commandAction(Command command, Item item) {
+        if (command == select && item == field) {
+            commandCount++;
+        }
     }
 
     public void itemStateChanged(Item item) {

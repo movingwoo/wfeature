@@ -36,6 +36,20 @@ func fakeWorker(client *Client, name string, finishes bool) *guestWorker {
 	return worker
 }
 
+func TestWorkerGrantReturnsControlBeforeNextWorker(t *testing.T) {
+	client, _ := newPacedTestRuntime(t, wipicrt.NewManualClock(time.Unix(1, 0)), 1)
+	fakeWorker(client, "First", true)
+	fakeWorker(client, "Second", true)
+	t.Cleanup(client.StopThreads)
+	var turns int
+	client.Thread.SetYieldHook(func() { turns++ })
+	defer client.Thread.SetYieldHook(nil)
+	serviced, err := client.ServiceThreads(t.Context(), 1)
+	if err != nil || serviced != 2 || turns != 2 {
+		t.Fatalf("workers=%d turns=%d err=%v", serviced, turns, err)
+	}
+}
+
 // TestFinishedThreadsDoNotQueueBehindTheRoundLimit is the failure one title
 // found: it starts a thread per sound effect, two to a round, and a round that
 // retired one left the queue a thread longer every time until it hit the

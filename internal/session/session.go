@@ -276,6 +276,12 @@ type Session struct {
 	// none. See engine.go.
 	engine engine
 
+	// Only the session owner and its suspended foreground operation
+	// share these fields. They are never part of a checkpoint.
+	inFlight     bool
+	keySlots     int
+	closePending bool
+
 	// startedAt anchors the guest audio timeline for the MIDP runtimes, which
 	// are advanced by the Host rather than by a clock of their own.
 	startedAt time.Time
@@ -639,17 +645,19 @@ var ErrDRMWrapped = errors.New("session: this package is locked; the key that op
 
 // Tick advances the game by at most budget of guest execution. The budget
 // bounds how many service rounds are started rather than how long one takes:
-// guest code cannot be suspended mid-call, so a tick routinely runs past it by
-// the length of its last round.
+// a foreground call can yield to its owner during a round, but Tick still
+// returns only after completing that round.
 //
 // It runs guest code, so a panic raised in there becomes this tick's error;
 // see guard.go.
 func (s *Session) Tick(ctx context.Context, budget time.Duration) (Progress, error) {
 	var progress Progress
 	err := s.guarded("session tick", func() error {
-		var err error
-		progress, err = s.tick(ctx, budget)
-		return err
+		return s.foreground(ctx, func(ctx context.Context) error {
+			var err error
+			progress, err = s.tick(ctx, budget)
+			return err
+		})
 	})
 	return progress, err
 }
@@ -722,7 +730,19 @@ var ErrExited = errors.New("session: the game exited")
 // player looking at an error over the last frame of a game that simply
 // finished. Tick has always reported this; the input paths had not.
 func (s *Session) SendKey(ctx context.Context, action string, code int32) error {
-	return s.guarded("session key", func() error { return s.sendKey(ctx, action, code) })
+	return s.guarded("session key", func() error {
+		if _, queued := s.engine.(lgtEngine); queued && !s.inFlight {
+			// Enqueueing alone needs no suspended guest stack.
+			return s.sendKey(ctx, action, code)
+		}
+		if s.keySlots > 0 {
+			// Only LGT offers this window. Its SendKey appends to the
+			// platform queue without entering a guest callback.
+			s.keySlots--
+			return s.sendKey(ctx, action, code)
+		}
+		return s.foreground(ctx, func(ctx context.Context) error { return s.sendKey(ctx, action, code) })
+	})
 }
 
 func (s *Session) sendKey(ctx context.Context, action string, code int32) error {
@@ -757,7 +777,9 @@ func (s *Session) sendKey(ctx context.Context, action string, code int32) error 
 // Host can use HasPointer to select a surface or handle ErrNoPointer on a
 // session that has none.
 func (s *Session) SendPointer(ctx context.Context, action string, x, y int32) error {
-	return s.guarded("session pointer", func() error { return s.sendPointer(ctx, action, x, y) })
+	return s.guarded("session pointer", func() error {
+		return s.foreground(ctx, func(ctx context.Context) error { return s.sendPointer(ctx, action, x, y) })
+	})
 }
 
 func (s *Session) sendPointer(ctx context.Context, action string, x, y int32) error {
@@ -1183,6 +1205,9 @@ func (s *Session) Paused() bool { return s.paused }
 // call here, and both run guest code: a Host must not park a game while a tick
 // is in flight.
 func (s *Session) Pause(ctx context.Context) error {
+	if s.inFlight {
+		return ErrCallInProgress
+	}
 	return s.guarded("session pause", func() error { return s.pause(ctx) })
 }
 
@@ -1198,6 +1223,9 @@ func (s *Session) pause(ctx context.Context) error {
 }
 
 func (s *Session) Resume(ctx context.Context) error {
+	if s.inFlight {
+		return ErrCallInProgress
+	}
 	return s.guarded("session resume", func() error { return s.resume(ctx) })
 }
 
@@ -1227,6 +1255,12 @@ var closeWait = backend.EndingBound
 // of the session *before* it is closed, so a panic on the way out cannot leave
 // a half-closed game that a second Close would enter again.
 func (s *Session) Close() {
+	if s.inFlight {
+		// A suspended handler may own platform locks. Finish unwinding
+		// it before ending the game and releasing its workers.
+		s.closePending = true
+		return
+	}
 	running := s.engine
 	s.engine = nil
 	if running != nil {

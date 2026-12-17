@@ -145,6 +145,10 @@ func runARMSign(c *Context, pc uint32) {
 
 const armSignedWords = armQuotientWords + 5
 
+// BLO in the prologue skips 33 words. Only the taken path can enter
+// the verified tail directly. The intervening code is never assumed.
+const armShortTarget = (armSignWords + 33) * 4
+
 func matchesARMSignedQuotient(code []byte) bool {
 	if len(code) < armSignedWords*4 || !matchesARMQuotient(code) {
 		return false
@@ -155,20 +159,32 @@ func matchesARMSignedQuotient(code []byte) bool {
 }
 
 func runARMDivision(c *Context, form armForm, pc, end, budget uint32) uint32 {
-	if form == armSign {
+	if form == armSign || form == armShortDivision {
 		if budget < armSignWords || end-pc < 4*armSignWords {
 			return 0
 		}
 		runARMSign(c, pc)
+		if form == armShortDivision && c.PC() == pc+armShortTarget &&
+			end-pc >= armShortTarget+armSignedWords*4 && budget >= armSignWords+armSignedWords {
+			return armSignWords + runARMSignedQuotient(c, c.PC())
+		}
 		return armSignWords
 	}
 	if budget < armQuotientWords || end-pc < 4*armQuotientWords {
 		return 0
 	}
+	if form == armSignedQuotient && budget >= armSignedWords && end-pc >= 4*armSignedWords {
+		return runARMSignedQuotient(c, pc)
+	}
+	runARMQuotient(c, pc)
+	return armQuotientWords
+}
+
+func runARMSignedQuotient(c *Context, pc uint32) uint32 {
 	runARMQuotient(c, pc)
 	// A carry sends the guest back for more bits. Leave that branch at
 	// the next PC, just as for a stop or quantum inside the return path.
-	if form != armSignedQuotient || c.CPSR&flagCarry != 0 || budget < armSignedWords || end-pc < 4*armSignedWords {
+	if c.CPSR&flagCarry != 0 {
 		return armQuotientWords
 	}
 	signs := c.Registers[3]
@@ -187,27 +203,35 @@ func runARMDivision(c *Context, form armForm, pc, end, budget uint32) uint32 {
 const thumbScaleHalfwords = 7
 
 func matchesThumbScale(code []byte) bool {
+	return matchesThumbScaleBy(code, 4)
+}
+
+func matchesThumbScaleBy(code []byte, shift uint16) bool {
 	if len(code) < thumbScaleHalfwords*2 {
 		return false
 	}
 	op := func(i int) uint16 { return binary.LittleEndian.Uint16(code[i*2:]) }
 	return op(0) == 0x42a1 && op(1) == 0xd204 && // CMP r1, r4 and BHS
 		op(2) == 0x4281 && op(3) == 0xd202 && // CMP r1, r0 and BHS
-		op(4) == 0x0109 && op(5) == 0x011b && op(6) == 0xe7f8 // two LSLS #4 and B to the head
+		op(4) == 0x0009|shift<<6 && op(5) == 0x001b|shift<<6 && op(6) == 0xe7f8 // two LSLS and B to the head
 }
 
 // With a positive divisor and a ceiling of at most 2^28 each shift
 // increases the divisor without wrapping. Seven shifts and the final
 // comparisons suffice. Leave other inputs to the bounded interpreter.
 func runThumbScale(c *Context, pc, budget uint32) uint32 {
-	n, d, mask, limit := c.Registers[0], c.Registers[1], c.Registers[3], c.Registers[4]
-	if d == 0 || limit > 1<<28 || budget < 7*thumbScaleHalfwords+4 {
+	if c.Registers[1] == 0 || c.Registers[4] > 1<<28 || budget < 7*thumbScaleHalfwords+4 {
 		return 0
 	}
+	return scaleThumbDivisor(c, pc, 4)
+}
+
+func scaleThumbDivisor(c *Context, pc, shift uint32) uint32 {
+	n, d, mask, limit := c.Registers[0], c.Registers[1], c.Registers[3], c.Registers[4]
 	steps := uint32(2)
 	for d < limit && d < n {
-		d <<= 4
-		mask <<= 4
+		d <<= shift
+		mask <<= shift
 		steps += thumbScaleHalfwords
 	}
 	if d < limit {
@@ -257,4 +281,68 @@ func runThumbDivision(c *Context, pc, budget uint32) uint32 {
 		retired += 2
 	}
 	return retired
+}
+
+// The signed Thumb path begins after the stack save and ends before the
+// restore. Both scaling loops and the quotient must be on the same page.
+const (
+	thumbSignLength   = 15
+	thumbFineScale    = thumbSignLength + thumbScaleHalfwords + 1
+	thumbFirstBit     = thumbFineScale + thumbScaleHalfwords
+	thumbFinish       = thumbFirstBit + thumbDivisionHalfwords
+	thumbSignedLength = thumbFinish + 5
+	// A nonzero magnitude needs at most seven four-bit shifts to reach
+	// 2^28, then three single shifts to reach 2^31. Each loop exits with
+	// at most four comparisons and branches. The mask then has 32 bits.
+	thumbSignedBudget = thumbSignLength + 10*thumbScaleHalfwords + 8 + 1 + 8*thumbDivisionHalfwords + 5
+)
+
+func matchesThumbSignedDivision(code []byte) bool {
+	if len(code) < thumbSignedLength*2 {
+		return false
+	}
+	op := func(i int) uint16 { return binary.LittleEndian.Uint16(code[2*i:]) }
+	return op(0) == 0x1c04 && op(1) == 0x404c && op(2) == 0x46a4 && // save signs in ip
+		op(3) == 0x2301 && op(4) == 0x2200 && // initial mask and quotient
+		op(5) == 0x2900 && op(6) == 0xd500 && op(7) == 0x4249 && // abs(r1)
+		op(8) == 0x2800 && op(9) == 0xd500 && op(10) == 0x4240 && // abs(r0)
+		op(11) == 0x4288 && op(12) == 0xd32c && // CMP, BLO to the finish
+		op(13) == 0x2401 && op(14) == 0x0724 && matchesThumbScale(code[2*thumbSignLength:]) &&
+		op(thumbFineScale-1) == 0x00e4 && matchesThumbScaleBy(code[2*thumbFineScale:], 1) &&
+		matchesThumbDivision(code[2*thumbFirstBit:]) &&
+		op(thumbFinish) == 0x1c10 && op(thumbFinish+1) == 0x4664 && // copy quotient and signs
+		op(thumbFinish+2) == 0x2c00 && op(thumbFinish+3) == 0xd500 && op(thumbFinish+4) == 0x4240
+}
+
+func runThumbSignedDivision(c *Context, pc uint32) uint32 {
+	n, d := c.Registers[0], c.Registers[1]
+	signs := n ^ d
+	steps := uint32(11) // through BLO, excluding conditional negations
+	if int32(d) < 0 {
+		d = -d
+		steps++
+	}
+	if int32(n) < 0 {
+		n = -n
+		steps++
+	}
+	c.Registers[0], c.Registers[1], c.Registers[2], c.Registers[3] = n, d, 0, 1
+	if n >= d {
+		c.Registers[4] = 1 << 28
+		steps += 2 + scaleThumbDivisor(c, pc+2*thumbSignLength, 4)
+		c.Registers[4] = 1 << 31
+		steps += 1 + scaleThumbDivisor(c, pc+2*thumbFineScale, 1)
+		steps += runThumbDivision(c, pc+2*thumbFirstBit, 8*thumbDivisionHalfwords)
+	}
+	c.Registers[4], c.Registers[12] = signs, signs
+	q := c.Registers[2]
+	c.Registers[0] = q
+	c.setNZCV(signs, true, false)
+	if int32(signs) < 0 {
+		c.Registers[0] = -q
+		c.setNZCV(-q, q == 0, q == flagNegative)
+		steps++
+	}
+	c.Registers[RegisterPC] = pc + 2*thumbSignedLength
+	return steps + 4
 }

@@ -185,6 +185,12 @@ func (session *NativeSession) Authentication() backend.AuthenticationStatus {
 // left of that interval rather than a number this platform chose. A Host that
 // honours it runs the game at the speed it was written for.
 func (session *NativeSession) TickFor(ctx context.Context, budget time.Duration) (bool, time.Duration, error) {
+	return session.TickForInput(ctx, budget, nil)
+}
+
+// TickForInput returns between complete rounds when input is waiting.
+// A short batch initiated by input does not signal paint saturation.
+func (session *NativeSession) TickForInput(ctx context.Context, budget time.Duration, pending func() bool) (bool, time.Duration, error) {
 	if session == nil {
 		return false, 0, fmt.Errorf("KTF native session is not started")
 	}
@@ -206,6 +212,9 @@ func (session *NativeSession) TickFor(ctx context.Context, budget time.Duration)
 		progressed = true
 		if err := session.serviceCheat(); err != nil {
 			return progressed, 0, err
+		}
+		if pending != nil && pending() {
+			return progressed, 0, nil
 		}
 		if budget <= 0 || !session.clock.Now().Before(deadline) {
 			break
