@@ -11,12 +11,12 @@ the page screenshots the root `README.md` shows.
 
 | Document | Use it for |
 | --- | --- |
-| [Running](running.md) | Builds, launchers, deployment, access control, data, and releases. |
+| [Running](running.md) | [Personal server](running.md#the-local-server), [shared hosting](running.md#shared-hosting), [data and backups](running.md#where-the-data-lives), and [release archives](running.md#the-release-archives). |
 | [Mobile](mobile.md) | Android/iOS packaging and device limitations. |
 | [CLI](cli.md) | Commands, flags, routes, scans, and diagnostic tools. |
 | [Testing](testing.md) | Required gates, fixtures, acceptance, and evidence limits. |
 | [PWA acceptance](pwa-acceptance.md) | The release-time browser route across a PWA upgrade, the device table, and what CI does not cover. |
-| [Maintenance](maintenance.md) | Unresolved decisions, paused work, and documentation ownership. |
+| [Maintenance](maintenance.md) | [Local checks](maintenance.md#local-checks) with `make plan` and `make check`, open decisions, and documentation ownership. |
 
 ## Outside `docs/`
 
@@ -55,9 +55,10 @@ the page screenshots the root `README.md` shows.
 | [TEST archive QA, 2026-12-12](history/test-corpus-2026-12-12.md) | Eight archives reached play after repairs to SGS execution and input, offline dialing, keypad editing and automatic screen selection. |
 | [TEST archive QA, 2026-12-07](history/test-corpus-2026-12-07.md) | Five runtime repairs, first-launch and relaunch play, automatic handset corrections for BREW and an SKT map. |
 | [TEST archive QA, 2026-12-04](history/test-corpus-2026-12-04.md) | Launch and first-play results for 16 archives, with repair evidence, offline retry instructions and browser handset comparisons. |
-| [TEST archive QA, 2026-12-01](history/test-corpus-2026-12-01.md) | Playability results for 94 new archives, reproducible failures and the prioritized compatibility work plan. |
+| [TEST archive QA, 2026-12-01](history/test-corpus-2026-12-01.md) | Initial survey of 94 archives and the follow-up on 36 blocked routes. Three required additional service data. |
 | [KTF](history/ktf.md), [LGT](history/lgt.md), [SKT](history/skt.md) | Detailed layouts, original investigations, routes, compatibility follow-up, and the dated QA and new-archive records from 2026-09-19 on. |
 | [ARM](history/armcore.md) | Interpreter optimizations, benchmarks, and profile evidence. |
+| [Shared server performance](shared-host-performance.md) | Startup, active play, and parked games across accounts on an Apple M1. |
 | [Guest execution and picture encoding](history/emulator-performance.md) | Input waits, JVM allocation, ARM and Thumb execution, and lossless frame traffic under shared play. |
 | [Sessions](history/session.md) | Protocol and retention decisions, previous measurements, and the 2026-09-23 CPU saturation investigation. |
 | [Testing](history/testing.md) | Detailed probe instructions, dated acceptance, runtime regressions, settling, WebKit observations, and the 2026-09-23 text input audit. |
@@ -73,15 +74,18 @@ review: 153 code and 9 documentation findings, each with its resolution, and the
 limits the fixes left. It stays here while its follow-up items are open, then
 moves to `history/`.
 
-## Paused SGS work
+<a id="paused-sgs-work"></a>
 
-[SGS overview](sgs.md) and [acceptance](sgs-completion.md) describe implemented
-scope and the pause. Existing detailed contracts remain available:
+## SGS support and limits
+
+[SGS overview](sgs.md) covers versions 1, 2 and [4](sgs.md#version-4).
+[Acceptance](sgs-completion.md) records the September checkpoint for versions
+1 and 2 and the remaining work for full compatibility. See the individual
+references for
 [opcodes](sgs-opcodes.md), [host state](sgs-host-state.md),
 [images](sgs-images.md), [SIS](sgs-sis.md),
 [resource formatting](sgs-resource-format.md), [scroll](sgs-scroll.md),
 [text effects](sgs-text-effects.md), and [vectors](sgs-vectors.md).
-Their preservation does not resume implementation or acceptance work.
 
 ## Keeping this structure small
 

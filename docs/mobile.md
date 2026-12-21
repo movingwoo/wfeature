@@ -1,8 +1,8 @@
 # The phone builds
 
-The emulator is not ported to Android or iOS. **The app is the server with a
-web view in front of it** — the same Go server a desktop runs, on loopback,
-drawing the same page a desktop browser loads.
+Each Android or iOS app runs the personal Go server on loopback and opens
+its page in a web view. To play on a [shared server](running.md#shared-hosting),
+open the operator's HTTPS address in the phone's browser.
 
 The architecture was already arranged for this: the game runs on the server and
 the page draws what it sends. With the server on the phone, "the network" is
@@ -162,16 +162,16 @@ does not, and a machine with neither must still be able to build the desktop
 archives.
 
 ```sh
-make mobile VERSION=0.5.2          # both, into build/dist/ beside the archives
-make mobile-android VERSION=0.5.2  # just the APK: wfeature-<version>-android-arm64.apk
-make mobile-ios VERSION=0.5.2      # just the IPA: wfeature-<version>-ios-arm64.ipa
-mobile/android/build.sh            # the script the target runs (output in mobile/android/build/)
-mobile/ios/build.sh                # likewise (output in mobile/ios/build/)
+make mobile VERSION=0.0.0-dev          # both apps in build/dist/
+make mobile-android VERSION=0.0.0-dev  # wfeature-<version>-android-arm64.apk
+make mobile-ios VERSION=0.0.0-dev      # wfeature-<version>-ios-arm64.ipa
+mobile/android/build.sh                # output in mobile/android/build/
+mobile/ios/build.sh                    # output in mobile/ios/build/
 ```
 
-`make mobile` also rewrites `build/dist/SHA256SUMS`. The make targets pass the
-Makefile's `VERSION` (default: the last release); a script run directly without
-`VERSION` stamps `dev`.
+`make mobile` also rewrites `build/dist/SHA256SUMS`. Replace the dry-run
+version with the same `VERSION` used for the [desktop archives](running.md#the-release-archives).
+Running a script directly without `VERSION` stamps `dev`.
 
 **A release builds both in CI**, as two jobs on two machines: the Android SDK is
 on the Linux runner and Xcode on the macOS one, and no runner has both. They

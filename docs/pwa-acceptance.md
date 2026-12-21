@@ -19,8 +19,8 @@ reads or changes a person's library or saves: the run's games are under
 its saves under `var/savedata/<run>`. Logs, screenshots, browser storage and
 `result.json` stay under the ignored `var/acceptance/pwa-<engine>-<timestamp>/`.
 
-The candidate's cache is named `wfeature-pwa-v<N>` in `web/service-worker.js`
-(`v57` on 2026-10-14), outside the cleanup prefix of already-installed legacy
+The candidate's cache is named `wfeature-pwa-v<N>` in `web/service-worker.js`,
+outside the cleanup prefix of already-installed legacy
 workers. It retires legacy caches and strictly older versions in the new
 prefix. The runner reads the candidate's cache name from its embedded worker and
 waits for cache retirement after navigation, including the worker's
@@ -68,18 +68,24 @@ progression recovery for every KTF/LGT/SKT archive.
 
 ## Running locally
 
-Build the old server from an isolated source snapshot that excludes the working
-tree and its ignored data. For example, from the repository root:
+Use an isolated source snapshot for the previous release. Set `baseline` to
+the previous stable tag and `candidate` to the version under test. This
+example builds the current checkout with a dry-run version and keeps each
+run's files in a new directory under `build/`.
 
 ```sh
-mkdir -p build/pwa-acceptance/baseline-source
-git archive v0.5.2 | tar -x -C build/pwa-acceptance/baseline-source
-(cd build/pwa-acceptance/baseline-source && \
-  CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.version=0.5.2' \
+baseline=v0.6.1
+candidate=0.0.0-dev
+mkdir -p build
+work=$(mktemp -d build/pwa-acceptance.XXXXXXXX)
+mkdir "$work/baseline-source"
+git archive "$baseline" | tar -x -C "$work/baseline-source"
+(cd "$work/baseline-source" && \
+  CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${baseline#v}" \
   -o ../baseline-server ./cmd/server)
 CGO_ENABLED=0 go build -trimpath \
-  -ldflags='-s -w -X main.version=0.6.0' \
-  -o build/pwa-acceptance/candidate-server ./cmd/server
+  -ldflags="-s -w -X main.version=$candidate" \
+  -o "$work/candidate-server" ./cmd/server
 ```
 
 Use an external Playwright installation with its matching Chromium and WebKit
@@ -88,10 +94,8 @@ Set `PLAYWRIGHT_MODULE` to that installation's absolute `index.mjs` path, and
 `PLAYWRIGHT_EXECUTABLE` to select a non-default browser binary.
 
 ```sh
-node web/acceptance/pwa.mjs build/pwa-acceptance/baseline-server \
-  build/pwa-acceptance/candidate-server chromium
-node web/acceptance/pwa.mjs build/pwa-acceptance/baseline-server \
-  build/pwa-acceptance/candidate-server webkit
+node web/acceptance/pwa.mjs "$work/baseline-server" "$work/candidate-server" chromium
+node web/acceptance/pwa.mjs "$work/baseline-server" "$work/candidate-server" webkit
 ```
 
 Run it against the final candidate after web changes. A result records binary
@@ -115,8 +119,9 @@ observed results, without naming individual games in tracked documents.
 | Touch | Hold, slide, release outside the pad, open settings while holding, and return from another app. | No stuck movement, duplicate press or accidental game input from settings. |
 | Audio | Start a known audible route through a user gesture; change both volumes, lock the phone, return, and press a game key. | Music/effects heard as expected and recover without duplicate playback. |
 | Text | Select a supported guest editor, open 🔤 text input, compose Korean, cancel once and submit once; try a screen without an editor. | Correct availability guidance, no leaked keypad input, complete text delivered once. |
-| Retention | Leave the app for more than five minutes, lock/unlock, interrupt the network, and return; test takeover in another tab separately. | Same retained session resumes while the server remains running; no stuck keys. |
-| Progress | On each available platform, reach a reproducible scene, save in-game, stop the server, update it, restart and load; export, change progress, import (cancel the page's question once, then accept it) and load again. | Cancel sends nothing; the recorded scene/progress returns from a fresh runtime. |
+| Personal retention | Leave the app for more than five minutes, lock and unlock, interrupt the network and return. Test takeover separately. | The same game resumes while the server and retained session remain available. No key stays pressed. |
+| Shared retention | Disconnect and reconnect with the same account within five minutes. Disconnect again and let the full five minutes expire. | The first reconnect resumes the game. After expiry the account can start again from disk and has no live session to resume. |
+| Progress | On each available platform, save in-game, stop the server, update it, restart and load. Export, change progress and preview an import. Cancel once, then repeat and confirm. | Cancellation leaves saves unchanged. A fresh launch reads the restored progress. The recovery download contains the state before replacement. |
 
 A missing original archive, inaudible output or absent device is a recorded skip
 with its reason, never a pass. The previously requested Jlet original is still
@@ -334,3 +339,23 @@ The route from a 0.5.2 server to the 0.6.0 candidate passed all ten checks in
 Chromium and WebKit. The rest of that release check (corpus comparison, reviews,
 upgrade rehearsal, `make dist-check`) is recorded in
 [testing](testing.md#pre-release-check-for-060).
+
+## Upgrade from 0.6.1 (2026-12-21)
+
+The documentation check used the server from tag `v0.6.1` and a local
+release-profile build of `77b1590` with the updated embedded notices.
+Both ran on darwin/arm64 with Go 1.27.5 and cgo disabled. The shell cache
+advanced from `wfeature-pwa-v76` to `wfeature-pwa-v84`.
+
+| Browser | Upgrade checks | Shared hosting checks |
+| --- | ---: | ---: |
+| Chromium 153.0.8010.12 | 12/12 | 13/13 |
+| WebKit 26.6 | 12/12 | 13/13 |
+
+The upgrade preserved fixture saves and settings. Both browsers found
+duplicate labels by Hangul initials, cancelled a restore without changing
+saves, downloaded the pre-import recovery copy and read the restored
+progress in a fresh guest. The [shared hosting checks](testing.md#shared-hosting-review)
+used the extracted macOS arm64 server. Both suites used authored fixtures.
+Physical devices, native app updates, audible output and real-game
+progression remain outside this check.

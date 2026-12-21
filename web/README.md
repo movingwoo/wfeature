@@ -60,14 +60,14 @@ rules before serving the page or answering an account request.
   use the path to disambiguate duplicates in a folder. Arrow Down moves focus
   from search to the results. Clearing the query returns to folder browsing.
   A refreshed list preserves the selected path while it exists.
-  Picking one sets the select and fires its `change`, so
-  the picker still shows the chosen game and everything that follows it is
-  unchanged; the keyboard still reaches the select itself. Below the list, **＋ 게임 추가** uploads one or more
+  Picking a game updates the underlying select and fires its `change` event.
+  The keyboard can still reach the select directly. In personal mode,
+  **＋ 게임 추가** uploads one or more
   `.zip`/`.jar` files (each reported separately) and **게임 삭제**, enabled only
   for page-added games, removes one after a confirmation (`add-game.js`; the
-  route is in [Server](#server)). Under them a divider, **▾ 백업**, opens two
-  groups below it. Under
-  `게임 세이브 데이터 (.wfs)`, **내보내기** downloads the selected game's saves as
+  route is in [Server](#server)). Shared hosting hides both controls.
+  In either mode **▾ 백업** opens two groups. Under
+  `게임 세이브 데이터 (.wfs)`, **내보내기** downloads the selected game's ordinary saves as
   `<game>.wfs`, or hands them to the phone app's own save picker, and
   **가져오기** previews the destination, overwrite and removal counts and
   example keys. Other games may use that folder. **복구본 받기** downloads the
@@ -85,8 +85,9 @@ rules before serving the page or answering an account request.
   `자동` sends no size. The server reads `DisplaySize` from a KTF WIPI
   descriptor and uses 176×220 for an early descriptor with neither
   `DisplaySize` nor `ResizeType`. Registered KTF BREW revisions use
-  120×160 or 176×220. SKT packages can identify a size through resource
-  names or a known revision. The default is 240×320. After launch, the
+  120×160 or 176×220. [LGT ezJava](../docs/lgt.md#packages-and-loading)
+  can supply the size in the JAD. SKT packages can identify a size through
+  resource names or a known revision. The default is 240×320. After launch, the
   option shows the resolved size, for example `자동 176×220`. Every
   started message includes `auto_width` and `auto_height`, even on a
   manual start or a quick load. An explicit choice always sends that
@@ -165,10 +166,9 @@ rules before serving the page or answering an account request.
   quick save, and its ordinary saves are left as they are (the load first
   stores what the running game had written and not yet stored). A refusal shows
   `퀵로드 실패:` or `퀵세이브 실패:` and the server's reason for 8 seconds. The
-  server words the refusals a person can act on in Korean — a slot from an
-  earlier build (`이전 버전의 퀵로드 형식`), saves the disk would not take, saves
-  a load could not read — and a slot from an earlier build keeps quick load
-  enabled so that pressing it says why.
+  server distinguishes incompatible formats, damaged slots, read failures and
+  write failures. An older slot keeps quick load enabled so the player can
+  see the reason for a refusal.
 - **Rapid fire (`연사`)** — a page control, never a handset key
   (`rapid-fire.js`). Pressing it cycles `연사 off`, `manual` and `auto`. In
   `manual`, holding `5` or `OK` repeats it, toggling every 50 ms; in `auto`,
@@ -264,11 +264,11 @@ rules before serving the page or answering an account request.
   reaches them), or opening the keypad editor, which brings back the keypad it
   edits. The page returns in the layout it was left in
   (`wfeature:fullscreen`). Keys, controllers and touches work as before.
-- **Text input (`🔤 문자 입력`)** — shown while a game is playing. It opens a
-  dialog that types a whole string into the game's active text field with the
-  device's own keyboard and IME, and submits it with **입력**
-  (`text-input.js`). [`../docs/native-text-input.md`](../docs/native-text-input.md)
-  has the supported fields and limits.
+- **Text input (`🔤 문자 입력`)** opens during play. The device keyboard and IME
+  compose the draft locally. **입력** submits the completed string. Enter
+  submits a single-line field after composition ends and inserts a newline in
+  a multiline field. The server rechecks the field before applying the edit.
+  See [supported fields and limits](../docs/native-text-input.md).
 - **Status** — session and settings messages: a session that would not open, a
   game that exited, an error the server sent, a report that was written. It is a
   popup over the screen with a `확인` to dismiss it, fixed rather than part of
@@ -308,12 +308,10 @@ rules before serving the page or answering an account request.
   game: type and endianness, the value filters, undo/reset, a freeze list whose
   values stay editable, write watching, and saving or loading a cheat table.
   Candidate values refresh twice a second while the panel is open and the
-  search has narrowed to 1000 or fewer hits. Every platform has one: the two ARM
-  platforms sweep the guest's own address space, and the MIDP runtime sweeps a
-  synthetic one built over its object graph, where the regions are named by
-  class and the write watch is not offered. Whether a session has a panel is the
-  session's answer rather than the platform's, and the page removes the toggle
-  where the answer is no.
+  search has narrowed to 1000 or fewer hits. ARM sessions search guest memory.
+  The MIDP runtime searches a synthetic address space built over its object
+  graph, with regions named by class and no write watch. The page hides the
+  toggle for sessions without a cheat engine, including SGS scripts.
 - **Sound** — the engine's MIDI events are synthesised in the page by an FM
   synthesizer (`fm-synth.js`, hosted by `fm-host.js`) rather than a soundfont,
   and its PCM samples play as Web Audio buffers; the head of `audio.js` says
@@ -615,9 +613,9 @@ quick slots are private. The game list and archive responses carry
   retention, explicit takeover, the wire formats, frame composition and
   recovery are described in [server sessions](../docs/session.md).
 
-The emulator and the save tree are on the same machine, so nothing is preloaded
-and no save crosses the network. The save API remains for the CLI's layout,
-which both Hosts read.
+The emulator reads ordinary saves directly from the server's filesystem
+during play. Explicit exports, previews, imports and recovery downloads
+transfer save data between the browser and server.
 
 The service worker caches the common app shell for offline launches. The
 picker list, game archives and account and save APIs always use the network.

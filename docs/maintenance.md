@@ -225,8 +225,9 @@ Remeasure before changing ownership, scheduling or interpreter strategy:
 - Keypad JSON preset sharing and external-access add-ons need a product scope.
   Local keypad storage exists, and the settings file (`wfeature-settings.json`)
   carries a browser's keypad type and arrangement, with its other settings, to
-  another browser; a keypad on its own is not shared. The server has no access key or other
-  authentication, so external access needs one before it is offered.
+  another browser. The personal server has no login. [Shared hosting](running.md#shared-hosting)
+  provides player accounts. Public deployments still need an upstream
+  access check for the entire site, including registration and WebSockets.
 
 Historical counts, benchmark names and rejected approaches are in
 [the maintenance record](history/maintenance.md); they are not current
@@ -235,16 +236,19 @@ measurements.
 ## Paused work and provenance
 
 Quick save/load is implemented for KTF (Java/AOT, older modules and native
-packages), LGT (Clets and AOT Java) and SKT (Java, SGS and native Clet
+packages), LGT (Clets, AOT Java and ezJava) and SKT (Java, SGS and native Clet
 packages) through the shared session, CLI and browser hosts.
 [Architecture](architecture.md#quick-load-and-ordinary-saves) defines the state
 and save-ownership contracts and [testing](testing.md) records the supported
-variants and evidence. Real native package validation still needs a matching
-`.mif`/`.mod` archive. Earlier snapshot attempts and component costs are in
+variants and evidence. Later BREW checks cover [native display and checkpoint
+restoration](history/test-corpus-2026-12-07.md#automatic-brew-handset) and
+[character entry](native-text-input.md#brew-character-name-entry-2026-12-05).
+Earlier snapshot attempts and component costs are in
 [the history](history/maintenance.md#quick-save-implementation-measurements).
 
-SGS feature development is paused; existing SGS specifications and acceptance
-records are preserved.
+The [September SGS checkpoint](sgs-completion.md#september-version-12-checkpoint)
+covers partial version 1 and 2 support. The [version 4 record](sgs.md#version-4)
+includes the later compatibility fixes and their limits.
 
 Do not import assets, fixtures or notices with unclear provenance. The SMAF test
 provenance question (`internal/audio/smaf/smaf_test.go` describes carried-over

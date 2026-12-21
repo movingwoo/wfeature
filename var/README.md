@@ -1,20 +1,17 @@
 # Runtime data
 
 This directory is the root for local runtime data that is neither source nor a
-build artifact. A released server uses the same layout in the directory beside
-its executable; see `docs/running.md`, "A release build".
+build artifact. A desktop release normally uses the same layout beside
+its executable. See [data root selection](../docs/running.md#a-release-build).
 
 - `games/`: user-provided game archives, put here by hand. The picker reads
   this directory and one level of group directories below it.
-- `ext/`: game archives that arrived through the page's ＋ 게임 추가 button. They
-  are a root of their own because what the page added is what the page may
-  delete: an archive written here and one dropped into `games/` are otherwise
-  the same bytes, and the picker is a directory read rather than a registry, so
-  the file's location is the record. Removing one leaves its saves alone — a
-  save is keyed by what is inside the archive, so adding the same file again
-  lands on the same progress. The empty `.adopted` file records that the
-  one-time move of archives an older build left loose in `games/` has run;
-  deleting it makes that move run again on the next start.
+- `ext/` holds personal uploads. Only files here can be removed through
+  the page. Deletion leaves saves in place, so adding the same game again
+  restores access to its progress. The empty `.adopted` marker records the
+  [one-time move of loose games](../docs/running.md#adding-a-game-from-the-page-and-taking-it-back-off).
+  Removing it triggers another pass at the next personal launch. Shared
+  hosting excludes this tree.
 - `routes/`: scripted ways back to a scene, for `runktf`, `runlgt` and
   `runskt -route`. A route is written against one archive, usually named after
   it, and reaching a late scene can take thousands of ticks to script, so the
@@ -23,16 +20,25 @@ its executable; see `docs/running.md`, "A release build".
 - `run/server-<profile>.log`: the log of the server `./start.sh` started for
   that profile, truncated on each start. No pid file is kept: `./status.sh` and
   `./stop.sh` ask the server on its port instead.
-- `savedata/<profile>/<platform>/<owner>/`: saves, one directory per game, where
-  `<platform>` is `ktf`, `lgt` or `skt` and `<owner>` is the PID (KTF, LGT) or
-  program number (SKT). A KTF owner splits into `db/`, `jdb/` and `fs/`. This
+- `accounts.sqlite` stores registered accounts, login sessions, retry limits
+  and any personal save binding. Shared hosting creates this database.
+  Stop servers using the installation before backing it up together with
+  `savedata/`, `games/` and `ext/`. See [shared hosting](../docs/running.md#shared-hosting).
+- `savedata/<profile>/users/<user_id>/<platform>/<owner>/` holds ordinary
+  saves for an account under its immutable ID. One account may be explicitly
+  bound to the personal tree instead.
+- `savedata/<profile>/<platform>/<owner>/` holds personal saves, where
+  `<platform>` is `ktf`, `lgt` or `skt`. The platform derives the owner
+  from the package. More than one game can share an owner. This
   tree is the source of truth for saves — the CLI and the browser both read and
   write it in place. Each build profile owns its own tree, so playing a debug
   build never moves a release build's progress. Both binaries pick the profile
   from their own build tag; the server's `-saves` flag or `WFEATURE_SAVE_ROOT`
   moves its KTF tree (the other platforms are its siblings), and the CLI's
-  `-save` flag moves its tree. Quick saves live in the reserved sibling
-  `.wfeature-quicksave/owners/<owner>/`.
+  `-save` flag moves its tree.
+- In both modes `.wfeature-quicksave/owners/<owner>/` under the platform
+  root holds quick slots and the [most recent recovery copy](../docs/session.md#backup-restore)
+  for each archive. Ordinary `.wfs` exports exclude both.
 - `savedata/pending-import/`: save data brought over from another emulator whose
   game this build cannot identify yet. It is kept in the layout it arrived in
   rather than converted, so `wfeature importsaves var/savedata/pending-import`

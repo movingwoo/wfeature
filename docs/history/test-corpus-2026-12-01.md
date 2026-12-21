@@ -1,5 +1,21 @@
 # TEST archive playability and work plan, 2026-12-01
 
+## Repair results
+
+The follow-up at `b67250f` retested the 36 archives that stopped at
+startup, on input, before drawing or at a service prompt. Each used the
+original ZIP, the implicit handset and its own empty save directory. The
+second launch used exactly the files left by the first. Of those 36,
+33 reached interactive play on both launches (15 KTF, 3 LGT and 15 SKT).
+
+Three KTF revisions still needed data absent from the installations.
+K01 required an opponent's team data. K34 and K36 lacked the records issued
+at enrollment. The retest covered early play and left the separate waiting
+and unexplored routes in the survey below open. Per-archive evidence stays
+in the local `var/acceptance/repair-1201/` directory.
+
+## Initial survey
+
 Of 94 distinct archives, 22 returned a startup error on both launches, eight reached a runtime or input fault, one ended before drawing, and five refused the tested play path at a service prompt. Four more stayed on a loading or network screen through an extended wait. A playable scene was observed in 36. For the remaining 18, the tested route reached a menu, tutorial or story without establishing player control over the first play objective.
 
 | Archive label | Files | Startup error | Runtime or input fault | Early exit | Service refusal | Waiting | Play seen | Route still open |

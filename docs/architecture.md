@@ -1,9 +1,8 @@
 # Architecture
 
-`wfeature` keeps the original Host / Runtime / Execution layering and draws its
-boundaries as Go packages. The Execution packages import no other layer, the
-Runtime imports only the SMAF decoder, and the platform packages compose the
-two. The server and the CLI's `run` command reach a platform through
+`wfeature` separates the Host, Runtime and Execution layers into Go packages.
+Platform packages combine execution engines with runtime services. The
+server and the CLI's `run` command reach a platform through
 `internal/session`; the per-platform diagnostic commands (`runktf`, `runlgt`,
 `runskt`) call the platform packages directly. No entry point carries
 platform-specific logic of its own.
@@ -24,7 +23,7 @@ apps wrap the same server. There is no desktop shell.
 | `cmd/server` | Serves the PWA, the game archives, the save and debug-log APIs and the emulation sessions; its `status` and `stop` subcommands manage a running server. See [running](running.md). |
 | `cmd/cli` | Drives a game from a terminal for development and diagnostics. See [CLI](cli.md). |
 | `internal/webhost` | The server's HTTP routes and session protocol, testable without a process. See [sessions](session.md). |
-| `internal/session` | The platform-agnostic session driver: inspect, start, tick, input, frames and checkpoints, so no Host switches on platform. Every kind of platform session answers one interface (`engine.go`), so a question asked of one platform does not compile until all six have answered it. |
+| `internal/accounts` | The SQLite store for shared hosting. It tracks users, logins, retry limits and the optional [personal save binding](running.md#shared-hosting). |
 | `internal/wsproto` | WebSocket framing ([below](#session-transport)). |
 | `internal/vp8l` | Lossless WebP encoder for protocol 2 pictures. |
 | `internal/filter/hqx` | hq2x, hq3x and hq4x magnification for protocol 1, `Session.Frame` and the CLI. See [hqx](hqx.md). |
@@ -41,12 +40,12 @@ apps wrap the same server. There is no desktop shell.
 store, task execution, audio timelines, frame presentation, the checkpoint
 envelope and logging policy. Debug and release are build profiles of the same
 code, not separate runtime environments ([build profiles](#build-profiles)).
-Services that every platform uses below its call boundary sit beside it, so
-each is written once:
+`internal/session` exposes one session interface to the browser server and CLI.
 
 | Package | Role |
 | --- | --- |
 | `internal/backend` | The Runtime boundary above, and the [shared service contracts](#shared-runtime-services). |
+| `internal/session` | Inspects, starts and drives games, handling ticks, input, frames and checkpoints. All six engine implementations satisfy the same interface in `engine.go`. |
 | `internal/audio/smaf` | Parses SMAF (`.mmf`) and translates it into timed MIDI and PCM events. See [audio](audio.md). |
 | `internal/keypad` | Turns Host key holds into a handset's single direction pad and runs the handset's key-repeat clock. |
 | `internal/textinput` | Keypad multi-tap text entry for MIDP `TextBox` and `TextField` and KTF lwc text components. |
@@ -62,7 +61,7 @@ each is written once:
 | --- | --- |
 | `internal/armcore` | Pure-Go ARMv4T (ARM and Thumb) interpreter for KTF, LGT and SKT native programs. Shared memory belongs to the core, and each cooperative guest thread owns its register context. Instruction quanta are serialized and SVC handlers run outside that lock, so Host waits do not block other guest threads. See [ARM](armcore.md). |
 | `internal/armcore/conformance` | The corpus every armcore backend has to answer identically, with expectations derived from the architecture. |
-| `internal/jvm`, `internal/jvm/classfile` | Java class-file parsing and bytecode execution: SKT MIDP, SKVM and WIPI titles, and the Go objects behind KTF's AOT Java. See [JVM](jvm.md). |
+| `internal/jvm`, `internal/jvm/classfile` | Parse and execute Java classes for SKT MIDP, SKVM, WIPI and LGT ezJava. The JVM also provides the Go objects behind KTF's AOT Java. See [JVM](jvm.md). |
 | `internal/sgsvm` | The SGS script format of SKT GNEX/GVM titles. See [SGS](sgs.md). |
 
 ### Platform composition
@@ -74,7 +73,7 @@ the Runtime and an API surface for each carrier.
 | --- | --- |
 | `internal/platform/detect` | Names the platform an archive belongs to ([below](#archive-detection)). |
 | `internal/platform/ktf` | KTF: WIPI Java/AOT titles and older descriptor modules on the ARM core with Go JVM objects, and the earlier native package. Their WIPI-C calls run on `internal/platform/wipicrt`. See [KTF](ktf.md). |
-| `internal/platform/lgt` | LGT: Clets and AOT Java titles on the ARM core. See [LGT](lgt.md). |
+| `internal/platform/lgt` | Runs LGT Clets and AOT Java titles on the ARM core. The session selects the MIDP engine for [LGT ezJava packages](lgt.md#packages-and-loading). |
 | `internal/platform/skt` | SKT: SKVM/MIDP and WIPI Java on the JVM, GNEX/GVM scripts on `internal/sgsvm`, and native WIPI-C programs (Clets) through `internal/platform/skt/clet` on `internal/platform/wipicrt`. See [SKT Java](skvm.md) and [SKT native](skt-native.md). |
 | `internal/platform/wipicrt` | The WIPI-C engine KTF titles and SKT Clets run on ([below](#the-wipi-c-engine)). |
 | `internal/platform/armcheat` | The cheat engine's adapter for every guest on the ARM core — KTF, its earlier native package, LGT and SKT Clets — which differ only in how their memory map is named. |
@@ -101,42 +100,29 @@ support tests.
 | `internal/platform/wipicrt/wipicrttest` | The WIPI-C engine with no platform above it, and the helpers its tests share with the platforms' tests. |
 | `internal/tools/acceptance` | Runs the local archive probes for all three platforms and records the answers (`make acceptance`). See [testing](testing.md#local-acceptance). |
 | `internal/tools/apiscan` | Reports, per archive, the platform surface a title links against that the runtime does not answer, without playing it. |
+| `internal/tools/check` | Selects and runs [local checks](maintenance.md#local-checks) for the changed paths through `make plan` and `make check`. |
 | `internal/tools/distcheck` | Checks that the archives `make dist` wrote are what the repository meant to publish (`make dist-check`). |
 | `internal/tools/javastub` | Writes the runtime's class surface as Java source stubs, so a fixture compiles with `javac`. |
 
 ### Archive entry names
 
-`internal/zipentry` holds the conventions every platform archive's entry names
-follow, so the loaders do not answer them separately. It currently holds one
-rule: **a directory that every entry shares is removed.** A copy that was
-unpacked and zipped again often gains the game's name as a containing folder,
-which leaves `__adf__` or `app_info` one level below where the loader looks it
-up by exact name. Detection then claims the archive for nobody and a loader
-reports a missing marker; neither says "this is packed differently".
+`internal/zipentry` recognizes one outer directory shared by all entries.
+This lets the KTF and LGT loaders open a package that gained a containing
+folder when it was repacked. They leave the inner JAR's paths intact.
+`Unwrap` keeps the original entries if stripping the prefix would cause a
+collision. The original 64-archive sample on 2026-08-16 had no such wrapper,
+so authored fixtures covered this case.
 
-The rule is applied without asking because it cannot damage an archive that
-works: when every entry is inside one directory the marker is not at the root,
-and no loader reads such an archive. A JAR is unaffected without being excluded,
-because `META-INF/` always sits beside the rest, and the loaders apply the rule
-only to the outer archive. Only one level comes off, so an archive nested twice
-is reported rather than searched, and a rename that would collide with another
-entry abandons the unwrap. On 2026-08-16 no local archive was wrapped (all 64
-carried their marker at the root), so the rule is written against a described
-shape, which the tests build.
-
-The SKT loader does not use the rule because it does not need it: it finds its
-descriptor by extension wherever it sits, derives the JAR name from the
-descriptor, and files installed files by base name. That is the shape the KTF
-and LGT loaders would need to stop depending on the rule.
+KTF also roots a handset dump at the directory of its sole `__adf__` entry,
+even when other files sit outside that directory. SKT Java finds a descriptor
+by extension and derives the JAR name from it. Detection alone cannot prove
+that the loader has all the required files.
 
 ### Archive detection
 
-`detect.Archive` answers a platform or `unknown`. Detection reads entry names
-from the central directory after the shared directory is removed and matches
-case-insensitively. The three named markers have no priority among themselves:
-entries are visited in central-directory order, and the first entry that wears
-any of them decides. Only when no entry does are the shapes below it asked, in
-table order:
+`detect.Archive` returns a platform or `unknown`. The first three markers in
+the table match case-insensitively in ZIP directory order. The first matching
+entry wins. If none match, detection checks the remaining formats in table order.
 
 | Marker | Platform |
 | --- | --- |
@@ -144,9 +130,11 @@ table order:
 | an entry whose last path element is `app_info` | LGT |
 | an entry with the extension `.msd` | SKT |
 | a JAR whose class constant pools reference `com/skt/m/`, `com/skt/m3d/` or `com/xce/` | SKT |
-| exactly one `.mif` beside exactly one `.mod` (the earlier KTF package) | KTF |
-| exactly one `.daf` beside a `.mod` of the same name (the SKT native package) | SKT |
+| one `.mod` with one `.mif`, or, when the MIF is absent, matching `.sig` and `.bar` files ([BREW loading limits](ktf.md#packages-and-execution)) | KTF |
+| one `.daf` paired with a same-stem `.mod` or a [validated `.mob` descriptor](skt-native.md#the-package) | SKT |
 | an `.sgs` payload beside a descriptor naming the GNEX or GVM runtime | SKT |
+| a single `WEBSYNC1.jar` of at most 4 MiB containing an ARM ELF32 executable header in `binary.mod` | LGT |
+| a [carrier ezJava package](lgt.md#packages-and-loading) with `DESC.jad` and a single numbered JAR | LGT |
 
 The constant-pool scan decompresses class files, so it is bounded (4 MiB per
 entry, 64 MiB in total).
@@ -410,9 +398,9 @@ The profile arrives with `ready`, and a release page then calls
 nothing further is retained or posted. A release server answers
 `POST /api/debug-log` with 404. Neither half depends on the other being right.
 
-A debug server bounds its reports, because the route has no authentication and
-the server binds every interface so that a phone can reach it: one report is at
-most `maxDebugReport` (2 MiB), at most `debugLogBurst` (10) may arrive in a
+A personal debug server accepts reports without a login. A shared server
+requires an authenticated account. Both limit each report to
+`maxDebugReport` (2 MiB). At most `debugLogBurst` (10) may arrive in a
 rolling `debugLogWindow` (one minute), and every write prunes the directory —
 reports older than `debugLogLife` (14 days) first, then the oldest while the
 directory exceeds `debugLogBudget` (64 MiB), never the newest and never a file
@@ -466,7 +454,9 @@ frames it is sent and posts input back. The protocol is
 ## Where a stopped game keeps its state
 
 A parked session retains live objects and suspended Go call stacks in server
-memory. It survives a disconnected browser, but not server shutdown. Guest save
+memory. A personal server keeps up to four games with no expiry. A shared
+server keeps one game per account and closes it after five minutes parked.
+Server shutdown ends both kinds of sessions. Guest save
 files and `.wfs` exports do not capture that execution state. A server that
 stops closes parked and attached sessions alike before it exits, so the writes a
 title had issued reach its save files; see

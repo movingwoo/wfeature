@@ -1,9 +1,13 @@
 # Running wfeature
 
-Two things run: the **native CLI**, for driving a game from a terminal, and the
-**local server**, which serves the browser client to a PWA. Both behave the
-same on Ubuntu, macOS and Windows, because the only build tool involved is the
-Go toolchain. Node is needed only to run the page-side tests.
+The desktop download runs a Go server and opens the browser player. Choose
+[personal mode](#the-local-server) for your own games or [shared hosting](#shared-hosting)
+for a read-only library and per-account saves. The [mobile apps](mobile.md)
+run the personal server on the phone. The [CLI](cli.md) is for development
+and diagnostics.
+
+Building the server or CLI from source requires Go 1.26 or later. The server
+embeds the web client. Node is used for browser-client tests.
 
 ## What is actually portable
 
@@ -55,12 +59,11 @@ make serve-release               # release profile, in the foreground
 go run -tags debug .\cmd\server
 ```
 
-Then open `http://127.0.0.1:11541`, or the machine's address from a phone on
-the same network. The server binds every interface, because being reachable
-from a phone is the point of running it. **It has no authentication: anything
-that can reach the port can read and write the save trees, list the games, and
-add or remove a game added from the page.** Give `-addr 127.0.0.1:11541` to keep
-it to the machine it runs on.
+Open `http://127.0.0.1:11541` locally, or use the [HTTPS address](#from-a-phone-over-https)
+from another device. **Personal mode has no login and binds every interface
+by default.** Anyone who can reach the server can list games, read and write
+saves, upload games and remove uploads. Use `-addr 127.0.0.1:11541` to restrict
+the listener to this machine.
 
 A browser page on another site is a different caller from the network: it
 can send a POST to `127.0.0.1` without asking anyone first. So every request
@@ -86,19 +89,23 @@ and an HTTPS proxy are secure contexts.
 The game runs **on the server**, and the page draws the frames it sends; see
 [`session.md`](session.md). There is nothing to build for the browser.
 
-| Flag | Default | What it names |
-|---|---|---|
-| `-addr` | `:11541` | the listening address; `unix:/path/to.sock` listens on a socket file instead, for a reverse proxy (below) |
-| `-web` | `web` | the client directory; when it is missing the binary serves its embedded copy |
-| `-games` | `<data>/games` | the archives, grouped by platform directory |
-| `-ext` | `<data>/ext` | the archives added from the page, which are the ones it may remove |
-| `-saves` | `<data>/savedata/<profile>/ktf` | this profile's KTF save tree; the other platforms' trees are its siblings |
-| `-logs` | `<data>/logs` | where debug reports are written |
-| `-number` | `01000000000` | the handset's subscriber number: 1 to 11 digits |
-| `-open` | off | open the page in a browser once the server answers on its port |
-| `-https` | `auto` | the HTTPS listener: a port (on `-addr`'s host), `host:port`, or `off`; `auto` opens one 100 ports above `-addr` (`:11641`) when that address is reachable from the network, and none for a loopback address or a socket |
-| `-tls` | `<data>/tls` | where the HTTPS listener keeps its self-signed certificate |
-| `-version` | — | print `wfeature-server <version> (<profile>)` to stdout, then exit |
+Command-line flags take precedence over environment variables.
+
+| Flag | Default | Environment | Purpose |
+|---|---|---|---|
+| `-addr` | `:11541` | `WFEATURE_ADDR` | Listen on a TCP address or a [Unix socket](#behind-a-reverse-proxy-on-a-unix-socket) such as `unix:/path/to.sock`. |
+| `-https` | `auto` | `WFEATURE_HTTPS_ADDR` | Use a port on the HTTP host, a separate `host:port`, or `off`. On a network address, `auto` adds 100 to the HTTP port. It skips loopback and Unix sockets. |
+| `-tls` | `<data>/tls` | `WFEATURE_TLS_ROOT` | Store the self-signed certificate and key. |
+| `-multi` | off | — | Enable [shared hosting](#shared-hosting) with accounts and a read-only game library. |
+| `-bind-personal-saves` | unset | — | With `-multi`, give one registered login ID direct use of the personal save tree and exit. |
+| `-web` | `web` | `WFEATURE_WEB_ROOT` | Serve client files from this directory or use the embedded copy if absent. |
+| `-games` | `<data>/games` | `WFEATURE_GAME_ROOT` | Read the library, optionally grouped one directory deep. |
+| `-ext` | `<data>/ext` | `WFEATURE_ADDED_ROOT` | Store uploads in personal mode. |
+| `-saves` | `<data>/savedata/<profile>/ktf` | `WFEATURE_SAVE_ROOT` | Set the KTF save directory. The other platforms use sibling directories. |
+| `-logs` | `<data>/logs` | `WFEATURE_LOG_ROOT` | Write debug reports here. |
+| `-number` | `01000000000` | `WFEATURE_PHONE_NUMBER` | Set the handset's subscriber number to 1–11 digits. |
+| `-open` | off | `WFEATURE_OPEN` | Open the page in a browser. Any nonempty environment value enables this. |
+| `-version` | off | — | Print `wfeature-server <version> (<profile>)` to stdout and exit. |
 
 `<data>` is `var` when the working directory has a `var/` directory, otherwise
 the executable's own directory when a `games/` directory sits beside it, and
@@ -106,11 +113,7 @@ otherwise `var` ([A release build](#a-release-build)). The startup log names
 the choice as `data=var/` or `data="beside the executable"`, together with the
 client source (`client=web` or `client=embedded`) and each root.
 
-Each flag reads an environment variable when it is not given — `WFEATURE_ADDR`,
-`WFEATURE_WEB_ROOT`, `WFEATURE_GAME_ROOT`, `WFEATURE_ADDED_ROOT`,
-`WFEATURE_SAVE_ROOT`, `WFEATURE_LOG_ROOT`, `WFEATURE_PHONE_NUMBER`,
-`WFEATURE_OPEN` (any non-empty value), `WFEATURE_HTTPS_ADDR`,
-`WFEATURE_TLS_ROOT` — and `WFEATURE_HOST` with
+When `WFEATURE_ADDR` is unset, `WFEATURE_HOST` and
 `WFEATURE_PORT` compose the default address. `WFEATURE_PORT` is also the
 default port of `status` and `stop`. `WFEATURE_HTTPS_PORT` names the HTTPS port
 when `WFEATURE_HTTPS_ADDR` does not.
@@ -143,8 +146,11 @@ listener to loopback and forward the gate to that address.
 ./wfeature-server -multi -addr 127.0.0.1:12541 -https off
 ```
 
-Pass `-multi` on each hosted restart, including through the packaged start
-launcher. Give a personal server running beside it another listener. Apply
+Pass `-multi` on each hosted restart. In the extracted directory use
+`./start.sh -multi` on Linux, `./start.command -multi` on macOS, or
+`.\start.bat -multi` in Windows PowerShell. With the default ports these
+launchers open the built-in HTTPS listener. Give a personal server running
+beside it another listener. Apply
 the upstream access check to the entire site, including registration and the
 WebSocket upgrade. Forward the original Host, set `X-Forwarded-Proto: https`
 on a local proxy that terminates TLS, and set `X-Forwarded-For` so forwarded
@@ -241,7 +247,8 @@ including quick slots. From that installation, run the local setup once.
 ```
 
 Use the same `-saves` value in both modes. The chosen
-immutable account ID uses those personal files directly. Repeating setup for
+immutable account ID uses those personal files directly. A binding does
+not merge files from the account's previous tree. Repeating setup for
 the same account is safe. The other accounts keep independent trees. On a
 filesystem with only process-local save claims, use the bound tree in one
 server at a time. To copy ordinary progress into an independent account,
@@ -339,6 +346,10 @@ they are on the server and travel from the game picker, one game at a time.
 
 ### Adding a game from the page, and taking it back off
 
+These actions are available on personal servers and in the phone apps.
+In shared mode the operator manages the files under `-games`. The server
+leaves `-ext` out of the picker and skips the startup move described below.
+
 `POST /api/games?name=<file name>` writes one archive into the added root, and
 the picker's **＋ 게임 추가** button calls it. The name is percent-encoded in the
 query rather than carried in a header, because these names are Korean and a
@@ -387,17 +398,13 @@ take a name out of the owner's own group names.
 Deleting matters for the same reason adding does: on Android, without it the
 only way to clear a game is to clear the app's data and lose every save.
 
-**The one move an upgrade makes.** Games added before the added root existed
-sit in the game root, where a removal cannot reach them. The first start after
-the upgrade moves what is directly in the game root into the added root —
-`AdoptLooseGames` in `internal/webhost/adopt.go`, called by the desktop server
-and the in-process one (`internal/appserver`), so every host takes the same
-step. It does not move group directories, which are a library someone filed,
-and never overwrites a name the added root already holds. It runs **once**,
-recorded by an empty `.adopted` file in the added root, because a person may
-still drop an archive into the game root by hand and a sweep on every start
-would refile it. An unfinished move leaves the marker unwritten so the next
-start completes it.
+**First personal launch.** Older versions kept uploads directly under
+`games/`. When `ext/.adopted` is absent, `AdoptLooseGames` moves loose
+`.zip` and `.jar` files from `games/` into `ext/`, even on a fresh install.
+It leaves group directories in place and never overwrites an existing file.
+A successful pass writes the marker. An unfinished pass retries on the next
+personal start. To keep manually managed games available in both modes,
+put them in a group such as `games/ktf/` before the first start.
 
 ### Starting and stopping it in the background
 
@@ -588,11 +595,12 @@ The server binary is the whole deliverable: it carries the page, the scripts
 and the styles, and needs only a `games/` directory beside it.
 
 ```text
-wfeature-server            the binary, ~11 MB
+wfeature-server            desktop server with the embedded player
 games/ktf/<game>.zip       what to play
 ext/<game>.zip             what the page added, and what it may delete
-savedata/<profile>/...     written on the first save
-logs/                      written when a report is taken
+savedata/<profile>/...     ordinary saves, quick slots and recovery copies
+accounts.sqlite            accounts and logins, created in shared mode
+logs/                      debug reports only
 tls/                       the HTTPS certificate, made at the first start
 ```
 
@@ -623,13 +631,13 @@ has the measurements.
 `DIST_PLATFORMS` under `build/dist`, each holding the release server, its three
 launchers (`start`, `stop`, `status`), the notices and an empty `games/` tree,
 then writes `SHA256SUMS` (`make checksums`). The version is stamped into the
-binary (`-X main.version`) and the archive names. It is set by hand because a
-release number is a decision; the Makefile's `VERSION ?=` default is the last
-release (currently `0.6.1`), so pass it explicitly. In CI it comes from the
-tag.
+binary (`-X main.version`) and the archive names. Pass the intended version
+without the leading `v` to override the Makefile default. A tag build takes
+the version from the tag. The following example uses the workflow's dry-run
+version.
 
 ```sh
-make dist VERSION=0.6.1
+make dist VERSION=0.0.0-dev
 ```
 
 ```text
@@ -640,8 +648,8 @@ SHA256SUMS                                 checksums for everything beside it
 ```
 
 ```text
-wfeature-server[.exe]      the release binary, ~12 MB, stamped with the version
-start.command / .sh / .bat the launcher
+wfeature-server[.exe]      the release binary stamped with the version
+start, stop, status        launchers ending in .command, .sh or .bat
 README.txt                 Korean, for the person who downloaded it
 LICENSE.txt, THIRD-PARTY-NOTICES.md
 games/{ktf,lgt,skt}/       empty, plus a README naming what goes where
@@ -758,15 +766,19 @@ flag is in [`cli.md`](cli.md).
 ## Where the data lives
 
 ```
-var/games/<platform>/          game archives
+var/games/<group>/             operator-managed game archives
 var/ext/                       archives added from the page (the only ones it may remove)
-var/savedata/<profile>/<platform>/<owner>/   saves
+var/accounts.sqlite            shared accounts, logins and retry limits
+var/savedata/<profile>/<platform>/<owner>/   personal saves
+var/savedata/<profile>/users/<user_id>/<platform>/<owner>/   shared account saves
 var/logs/                      debug run reports
 var/run/                       start.sh's per-profile server log
 var/tls/                       the HTTPS listener's certificate and key
 ```
 
-[`var/README.md`](../var/README.md) lists every directory under `var/`.
+These are the checkout defaults. A desktop archive normally uses the same
+layout beside the executable, without the `var/` prefix. See the
+[runtime data guide](../var/README.md) and [shared save binding](#shared-hosting).
 
 The picker lists the `.zip` and `.jar` files one level under `var/games/`, and
 those directly in it, which the page groups as `기타`. A directory name is a
@@ -775,10 +787,14 @@ than one level is scanned. In personal mode a group directory may be a
 symbolic link to a directory kept elsewhere. Shared libraries accept relative
 links that stay under the library root. Both modes open regular archives.
 
-`<owner>` is the game's PID for KTF and LGT, and for SKT its program number
-(`DD-ProgName`), or the MIDlet name for a bare JAR that has none. A name that
-cannot be a folder on every system (a `:` or `?` in a repacked PID, or one over
-64 bytes) is made into one that can; see [RMS](rms.md). Inside it, each save is
+The package supplies `<owner>`. KTF and LGT WIPI descriptors use the PID,
+falling back to the AID. [BREW](ktf.md#packages-and-execution) uses its
+decimal ClassID. [LGT sync exports](lgt.md#packages-and-loading) derive
+the owner from the module. SKT Java uses the program number when available,
+then the MIDlet name or main class. The runtime maps names that cannot
+be used across filesystems to portable folder names. See [RMS](rms.md).
+
+Inside the owner folder, each save is
 a file named by its key with what a file system would fold or refuse spelled
 out: an upper-case letter is written `#` and the letter, `#` is written `##`,
 and another letter with case outside ASCII, a character Unicode normalization
@@ -818,11 +834,9 @@ that file's spelling and is not removed with the entries the backup left out.
 Two keys the encoding writes are never such spellings of each other: a name that
 differs only by case or normalization is another save.
 
-An owner the save tree cannot use as a folder name — longer than 64 bytes, or
-holding `/ \ : * ? " < > |`, a control character or an invisible direction
-mark — has no save folder. The server refuses to start such a game and says
-why, rather than running it with saves that would vanish when it closes, and
-logs the owner; the save export and import say the same.
+The server checks the resulting owner again before starting the game,
+exporting saves or importing a backup. If the owner still fails the
+[folder checks](rms.md), it refuses the operation and reports the problem.
 
 A per-game save folder may be a symbolic link to a directory kept elsewhere.
 Saves are read and written through it, and quick save and quick load work as
@@ -880,7 +894,7 @@ therefore verified by execution for starting, serving, reporting and stopping �
 not for playing a game.
 
 ```sh
-make dist VERSION=0.6.1
+make dist VERSION=0.0.0-dev
 make dist-check
 ```
 
