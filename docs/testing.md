@@ -421,6 +421,8 @@ also reached both play screens. The reports and paired final frames are in
   A timeout after an archive failure can leave a partial result. Check the
   stage error in the NDJSON header and the **Incomplete stage** warning in
   the report. Both files retain the results received before the interruption.
+  If the parent test fails before reporting any archives, its diagnostic
+  appears in the stage error without creating an archive row.
   If a stage answers more than once for a ZIP, the stage totals include all
   replies. The archive gets no grade from that stage and runs again next time.
   Other archives with complete, unique results remain eligible for reuse.

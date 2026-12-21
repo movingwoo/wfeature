@@ -563,6 +563,9 @@ func collect(stream io.Reader, current stage, expectSubtests bool) (result, erro
 		// and sixty that stopped being read.
 		return outcome, fmt.Errorf("read the probe's output: %w", err)
 	}
+	if outcome.rowCount() == 0 && expectSubtests && whole["fail"] && last[current.test] != "" {
+		return outcome, fmt.Errorf("%s failed before reporting any archives: %s", current.test, last[current.test])
+	}
 	if outcome.rowCount() == 0 && !expectSubtests {
 		// A probe that checks the whole corpus in one test — its rows are the
 		// lines it logged, and what the report can say is whether it passed.

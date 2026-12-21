@@ -165,6 +165,21 @@ func probeModule(t *testing.T, source string) string {
 	return root
 }
 
+func TestStageReportsParentFailureBeforeTheFirstArchive(t *testing.T) {
+	root := probeModule(t, `package probe
+import "testing"
+func TestArchives(t *testing.T) {
+	t.Fatalf("invalid WFEATURE_LGT_SUSTAIN_TICKS %q", "no")
+}
+`)
+	probe := stageNamed(t, "lgt", "sustained")
+	probe.pkg, probe.test = ".", "TestArchives"
+	got := run(root, probe, "30s", []string{"one.zip"}, 0)
+	if got.rowCount() != 0 || !strings.Contains(got.err, `invalid WFEATURE_LGT_SUSTAIN_TICKS "no"`) {
+		t.Fatalf("wanted the setup error and no archive rows, got %+v", got)
+	}
+}
+
 func TestKTFStageIgnoresStandaloneFilterBeforeNumbering(t *testing.T) {
 	root := probeModule(t, `package probe
 import (
