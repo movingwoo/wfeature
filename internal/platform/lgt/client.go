@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
@@ -61,6 +62,8 @@ const (
 	// whatever the module stored there.
 	platformCodeBase uint32 = 0x33000000
 	platformCodeSize uint64 = 1 << 20
+	platformStubSize        = 16
+	lastPlatformStub        = platformCodeBase + uint32(platformCodeSize) - platformStubSize
 	// This expression does not compile if the two are ever made to overlap
 	// again: an unsigned constant cannot go negative.
 	_ = uint64(platformCodeBase) - (uint64(surfaceBase) + surfaceSize)
@@ -86,7 +89,11 @@ const (
 	svcCategoryStdlib uint32 = 3
 	svcCategoryOEM    uint32 = 4
 	svcCategoryJava   uint32 = 5
+	svcBuiltinAlpha   uint32 = 6
+	svcLastStubSlot   uint32 = 7
 )
+
+const loadLastStubSlot = uint16(0xdf00 | svcLastStubSlot)
 
 // Init-table slots: the two callbacks the module is handed at entry.
 const (
@@ -147,8 +154,11 @@ type Client struct {
 	heap      *arena
 	codeCurse uint32
 	stubs     map[uint64]uint32
-	clet      CletFunctions
-	exited    bool
+	// The blend entry occupies the high half of the last import's literal.
+	// Its LDR is replaced by an SVC that supplies the complete slot from here.
+	lastStubSlot atomic.Uint32
+	clet         CletFunctions
+	exited       bool
 	// exitedFrom is the guest address MC_knlExit was called from, kept so the
 	// ending can be placed the way a failure is.
 	exitedFrom uint32
@@ -483,6 +493,9 @@ func (load *moduleLoad) newClient(options Options) (*Client, error) {
 		if err := memory.Map(region.base, region.size, region.perm); err != nil {
 			return nil, fmt.Errorf("map LGT %s: %w", region.what, err)
 		}
+	}
+	if err := installAlphaStub(memory); err != nil {
+		return nil, err
 	}
 	revision := load.identify()
 	if revision.Has(compatibility.LGTNullPageMemory) {
@@ -930,6 +943,12 @@ func (client *Client) fastSupervisorCall(context *armcore.Context, immediate uin
 
 // handleSupervisorCall routes one SVC to the table its category names.
 func (client *Client) handleSupervisorCall(ctx context.Context, thread *armcore.Thread, call armcore.SupervisorCall) error {
+	if call.Immediate == svcBuiltinAlpha && call.Address == lgtAlphaStubAddress {
+		return handleAlphaStub(thread)
+	}
+	if call.Immediate == svcLastStubSlot && call.Address == lastPlatformStub+2 {
+		return thread.SetRegister(4, client.lastStubSlot.Load())
+	}
 	// The stub loads its slot number into r12 before trapping, so the SVC
 	// immediate only has to name the table.
 	slot, err := thread.Register(12)
@@ -1077,8 +1096,7 @@ func (client *Client) stub(category, slot uint32) (uint32, error) {
 	if address := client.stubs[key]; address != 0 {
 		return address, nil
 	}
-	const stubSize = uint32(16)
-	if uint64(client.codeCurse)+uint64(stubSize) > uint64(platformCodeBase)+platformCodeSize {
+	if uint64(client.codeCurse)+platformStubSize > uint64(platformCodeBase)+platformCodeSize {
 		return 0, fmt.Errorf("LGT platform stub space exhausted")
 	}
 	address := client.codeCurse
@@ -1091,10 +1109,15 @@ func (client *Client) stub(category, slot uint32) (uint32, error) {
 		0x70, 0x47, // bx   lr
 		byte(slot), byte(slot >> 8), byte(slot >> 16), byte(slot >> 24),
 	}
+	if address == lastPlatformStub {
+		client.lastStubSlot.Store(slot)
+		binary.LittleEndian.PutUint16(stub[2:], loadLastStubSlot)
+		stub = stub[:platformStubSize-2]
+	}
 	if err := client.core.Memory().Load(address, stub); err != nil {
 		return 0, fmt.Errorf("load LGT platform stub: %w", err)
 	}
-	client.codeCurse += stubSize
+	client.codeCurse += platformStubSize
 	client.stubs[key] = address | 1
 	return address | 1, nil
 }

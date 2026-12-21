@@ -25,6 +25,32 @@ func TestDrawOffsetSynchronizesTranslatedRows(t *testing.T) {
 	}
 }
 
+// Shared endpoints made a translucent outline brighter at every corner.
+func TestDrawRectBlendsEachBorderPixelOnce(t *testing.T) {
+	client := fixtureClient(t)
+	pointer, target := pixelOpFixture(t, client, 0, 0xffff)
+	callSlot(t, client, slotSetContext, pointer, grpFieldAlpha, 128)
+	for _, size := range [][2]int{{3, 3}, {3, 1}, {1, 3}, {1, 1}, {3, 2}, {2, 3}} {
+		width, height := size[0], size[1]
+		clear(target.pixels)
+		if err := client.syncToGuest(target); err != nil {
+			t.Fatal(err)
+		}
+		callDrawSlot(t, client, slotDrawRect, target.handle, 1, 1, uint32(width), uint32(height), pointer)
+		for y := range target.height {
+			for x := range target.width {
+				var want uint16
+				if x >= 1 && x <= width && y >= 1 && y <= height && (x == 1 || x == width || y == 1 || y == height) {
+					want = 0x8410
+				}
+				if got := target.pixels[y*target.width+x]; got != want {
+					t.Fatalf("%dx%d outline at (%d,%d) = %#04x, want %#04x", width, height, x, y, got, want)
+				}
+			}
+		}
+	}
+}
+
 func TestOverlappingFramebufferBlitUsesOriginalPixels(t *testing.T) {
 	client := fixtureClient(t)
 	pointer, target := pixelOpFixture(t, client, 0, 0)

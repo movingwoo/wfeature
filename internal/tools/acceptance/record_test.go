@@ -125,6 +125,42 @@ func TestARungDecliningAnArchiveIsNotTheSameAsRefusingIt(t *testing.T) {
 	}
 }
 
+func TestSubtestsMatchTheVisibleZIPInventory(t *testing.T) {
+	root := corpusRoot(t, map[string]map[string][]byte{"lgt": {
+		"plain.zip": {}, "other.ZIP": {}, ".hidden.zip": {}, "._plain.zip": {}, "notes.txt": {},
+	}})
+	files, err := os.ReadDir(filepath.Join(root, corpus["lgt"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []corpusEntry
+	for _, file := range files {
+		entries = append(entries, corpusEntry{name: file.Name()})
+	}
+	assignSubtests(entries)
+	survey := surveyCorpus(root, defaultCorpora([]string{"lgt"}))
+	for _, list := range [][]corpusEntry{entries, survey["lgt"]} {
+		if got := strings.Join((cachePlan{}).selection("lgt", list), ","); got != "other.ZIP,plain.zip" {
+			t.Errorf("unexpected ZIP subtests: %q", got)
+		}
+	}
+}
+
+func TestFilesWithTheSameRewrittenNameKeepTheirOwnResults(t *testing.T) {
+	root := corpusRoot(t, map[string]map[string][]byte{
+		"ktf": {"a file.zip": {}, "a_file.zip": {}, "a_file.zip#01": {}},
+	})
+	_, archives := recordsFor(root, time.Now(), []string{"ktf"}, cachePlan{}, []result{{
+		stage:  stageNamed(t, "ktf", "parse"),
+		passed: []string{"a_file.zip"},
+		failed: []note{{"a_file.zip#01", "bad header"}},
+	}})
+	if len(archives) != 3 || archives[0].Grade != "parse" || archives[1].Grade != gradeNone ||
+		archives[1].Why != "bad header" || archives[2].Grade != gradeUnrun {
+		t.Fatalf("wrong results for colliding names: %+v", archives)
+	}
+}
+
 // A subtest is named after the archive, and `go test` rewrites that name
 // before it prints it. A record that joined the rows to the files by the name
 // on disk would report every archive with a space in its name as one no probe

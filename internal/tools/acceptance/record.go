@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/detect"
 )
 
@@ -205,7 +206,7 @@ const (
 // reading them once is what keeps those three from disagreeing.
 type corpusEntry struct {
 	name    string // the file name on disk
-	subtest string // the name `go test` gives the subtest for it
+	subtest string // the unique name printed by go test, empty for non-ZIPs
 	path    string
 	facts   fileFacts
 }
@@ -229,19 +230,11 @@ func surveyCorpus(root string, corpora []corpusDir) map[string][]corpusEntry {
 		}
 		var entries []corpusEntry
 		for _, name := range corpusFiles(directory) {
-			entry := corpusEntry{
-				name: name,
-				// A subtest is named after the archive, but `go test` rewrites
-				// that name before it prints it or matches it: a space becomes
-				// an underscore. Rows come back under the rewritten name and
-				// the file is on disk under the original, so every join and
-				// every selection is made on the rewritten one.
-				subtest: subtestName(name),
-				path:    filepath.Join(directory, name),
-			}
+			entry := corpusEntry{name: name, path: filepath.Join(directory, name)}
 			entry.facts = readFacts(entry.path)
 			entries = append(entries, entry)
 		}
+		assignSubtests(entries)
 		survey[at.name] = entries
 	}
 	return survey
@@ -290,7 +283,7 @@ func buildRecords(run runRecord, results []result, corpora []corpusDir,
 			Platform: outcome.stage.platform,
 			Stage:    outcome.stage.name,
 			Rung:     outcome.stage.rung,
-			Ran:      len(outcome.passed) + len(outcome.skipped) + len(outcome.failed),
+			Ran:      outcome.rowCount(),
 			Passed:   len(outcome.passed),
 			Skipped:  len(outcome.skipped),
 			Failed:   len(outcome.failed),
@@ -304,28 +297,36 @@ func buildRecords(run runRecord, results []result, corpora []corpusDir,
 	// Every stage's rows, keyed by the corpus and archive they belong to.
 	type key struct{ corpus, archive string }
 	rows := map[key]map[string]stageOutcome{}
-	add := func(corpusName, archive, stage, outcome, why string) {
-		// The row a probe writes for a whole corpus in one test is not an
-		// archive and has no file behind it; the stage counts in the run
-		// record are where it is visible.
-		if archive == wholeCorpusRow {
-			return
-		}
-		at := key{corpusName, archive}
-		if rows[at] == nil {
-			rows[at] = map[string]stageOutcome{}
-		}
-		rows[at][stage] = stageOutcome{Outcome: outcome, Why: why}
-	}
 	for _, outcome := range results {
+		seen := make(map[string]bool, outcome.rowCount())
+		add := func(archive, answer, why string) {
+			// The row a probe writes for a whole corpus in one test is not an
+			// archive and has no file behind it; the stage counts in the run
+			// record are where it is visible.
+			if archive == wholeCorpusRow {
+				return
+			}
+			at := key{outcome.corpus.name, archive}
+			if seen[archive] {
+				// Keep the raw counts above. No answer for this ZIP and stage
+				// is unique enough to grade or reuse on the next run.
+				delete(rows[at], outcome.stage.name)
+				return
+			}
+			seen[archive] = true
+			if rows[at] == nil {
+				rows[at] = map[string]stageOutcome{}
+			}
+			rows[at][outcome.stage.name] = stageOutcome{Outcome: answer, Why: why}
+		}
 		for _, archive := range outcome.passed {
-			add(outcome.corpus.name, archive, outcome.stage.name, outcomePassed, "")
+			add(archive, outcomePassed, "")
 		}
 		for _, entry := range outcome.skipped {
-			add(outcome.corpus.name, entry.archive, outcome.stage.name, outcomeSkipped, entry.why)
+			add(entry.archive, outcomeSkipped, entry.why)
 		}
 		for _, entry := range outcome.failed {
-			add(outcome.corpus.name, entry.archive, outcome.stage.name, outcomeFailed, entry.why)
+			add(entry.archive, outcomeFailed, entry.why)
 		}
 	}
 
@@ -608,7 +609,25 @@ func corpusFiles(directory string) []string {
 	return names
 }
 
-// subtestName is what `go test` calls a subtest named after an archive. It
+// assignSubtests follows the probes' filename order. Go numbers repeated
+// names before applying -run, so even a filtered run uses the full list.
+// Only ZIPs get subtests. A ZIP name cannot itself end in a #NN suffix.
+func assignSubtests(entries []corpusEntry) {
+	seen := map[string]int{}
+	for i, entry := range entries {
+		if !ladder.VisibleZIP(entry.name) {
+			continue
+		}
+		base := subtestName(entry.name)
+		entries[i].subtest = base
+		if n := seen[base]; n > 0 {
+			entries[i].subtest = fmt.Sprintf("%s#%02d", base, n)
+		}
+		seen[base]++
+	}
+}
+
+// subtestName is the base name of a subtest named after an archive. Go
 // rewrites the name it is given: a space becomes an underscore, and anything
 // unprintable becomes its escape. Matching a row back to a file means applying
 // the same rule rather than hoping the two agree.

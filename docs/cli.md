@@ -1083,6 +1083,7 @@ and their use is documented where the linked document owns it.
 |---|---|---|
 | `acceptance` (`make acceptance`) | `-out dir` (default `var/acceptance`), `-platform ktf,lgt,skt`, `-timeout 60m` (per `go test` stage), `-since file` (`auto` = newest record in the output directory, empty = none), `-cache` (default true; carry an answer forward when the file and the build are unchanged), `-compare old.ndjson new.ndjson` (compare two records, run nothing), `-games dir[,dir]` (sweep these directories recursively, platform by content), `-exclude name[,name]` | [`testing.md`](testing.md#local-acceptance) |
 | `apiscan` | `-games dir` (default `var/games/skt`), `-natives report.json` (a `runskt -diag` report listing the natives SKT registers at run time; without it the scan over-reports that half), or archive paths as arguments | below |
+| `check` (`make plan`, `make check`) | `[-run] [-- file ...]` previews the checks selected by the working tree or supplied paths. `-run` executes the automated checks. | [Local checks](maintenance.md#local-checks) |
 | `distcheck` (`make dist-check`) | `-dir build/dist`, `-root dir` (default: this source tree), `-run` (default true; unpack this machine's archive and ask its server for the version), `-phones` (require the APK and IPA) | [`running.md`](running.md#the-release-archives) |
 | `javastub` | `-out dir` (required) | [`jvm.md`](jvm.md) |
 

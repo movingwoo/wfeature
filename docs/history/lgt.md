@@ -67,6 +67,7 @@ This consolidation adds no execution or acceptance evidence.
 - [A consent that waits on a failed dial — 2026-11-21](#lgt-dial-failure-2026-11-21-data-service-lock)
 - [A one-time authentication the title gives up after five failures — 2026-11-21](#lgt-authentication-allowance-2026-11-21)
 - [A weapon key that reads an empty equipment slot — 2026-11-21](#lgt-null-read-2026-11-21)
+- [An 18-row scene shift leaves a gap below the score panel — 2026-11-23](#lgt-bottom-anchored-scene-origin)
 - [Translucent overlays, save dates and CLI checkpoint recovery — 2026-11-26](#lgt-overlay-date-cli-2026-11-26)
 - [Card-owned names and a compiled keypad — 2026-11-30](#lgt-compiled-keypad)
 
@@ -9321,6 +9322,29 @@ that failed to start on both builds produced no frame to compare.
 The overlay, date and CLI findings have since been reproduced and fixed. The
 tutorial's sepia filter still awaits handset timing.
 [Follow-up checks](#lgt-overlay-date-cli-2026-11-26).
+
+<a id="lgt-bottom-anchored-scene-origin"></a>
+
+## An 18-row scene shift leaves a gap below the score panel — 2026-11-23
+
+On the default 240×320 handset, module `41287eb6…` draws its 302-row menu
+background and playfield rails starting at row 18. Notes can enter above the
+rails. An experimental registry entry changed the ARM scene reset at `0xc2dc`
+to use 302 as its bottom coordinate. QA reported a new gap below the score
+panel and text that stayed at its previous height in song selection.
+
+Frame captures confirmed the gap on both a fresh launch and a second launch
+using the game's save. At the same point in play, rows 18–319 of the original
+frame matched rows 0–301 of the shifted frame pixel for pixel. Of the 4,320
+pixels in the bottom 18 rows, 4,208 were nonblack before the change. All
+4,320 were black after it. In song selection, the first list button moved up
+18 rows while the 150 blue pixels of its label stayed on rows 225–235.
+
+Removing the registry entry restored the LCD height as the scene origin.
+All eight frames sampled on each launch matched the pre-change build pixel
+for pixel, including song selection and play. A quick save made with the
+shift still restored the shifted score panel after four more ticks. A new
+session using the ordinary game save drew the panel at the bottom again.
 
 <a id="lgt-overlay-date-cli-2026-11-26"></a>
 

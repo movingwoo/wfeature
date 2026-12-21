@@ -1,4 +1,4 @@
-.PHONY: debug release run run-release serve serve-release server server-release test test-debug dist dist-check acceptance mobile mobile-android mobile-ios checksums pgo
+.PHONY: debug release run run-release serve serve-release server server-release plan check test test-debug dist dist-check acceptance mobile mobile-android mobile-ios checksums pgo
 
 # Each profile owns its own output directory so a debug and a release build can
 # coexist. Rebuilding one never silently replaces the other, and which binary
@@ -264,6 +264,14 @@ serve:
 
 serve-release:
 	go run ./cmd/server
+
+# Preview or run the local checks selected by the working tree. For an
+# explicit set of paths see docs/maintenance.md#local-checks.
+plan:
+	go run ./internal/tools/check
+
+check:
+	go run ./internal/tools/check -run
 
 test:
 	go test ./...

@@ -93,6 +93,77 @@ func prepareFixtureCheckpoint(t *testing.T, archive []byte, checkpoint backend.C
 	return prepared
 }
 
+func TestCheckpointStoresLastImportForOlderRuntimes(t *testing.T) {
+	archive := fixtureArchive(t)
+	store, _ := backend.NewMemorySaveStore(nil)
+	source := checkpointFixtureSession(t, archive, store)
+	client := source.client
+	client.codeCurse = lastPlatformStub
+	const slot = 0xa1b2c3d4
+	if _, err := client.stub(svcCategoryJava, slot); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inspect the saved page before the current LGT loader installs its callbacks.
+	saved := decodeRuntime(t, roundTripCheckpoint(t, archive, source)).Client.Core
+	core, err := armcore.NewCoreFromState(saved, armcore.CoreOptions{MaxSteps: saved.MaxSteps, Quantum: cletQuantum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &Client{core: core}
+	if got, err := legacy.readHalfword(lastPlatformStub + 2); err != nil || got != 0x4c02 {
+		t.Errorf("saved slot load = %#x, %v; want ldr r4, [pc, #8]", got, err)
+	}
+	if got, err := legacy.readWord(lastPlatformStub + 12); err != nil || got != slot {
+		t.Errorf("saved slot literal = %#x, %v; want %#x", got, err, slot)
+	}
+	if got, err := client.call(t.Context(), lgtBuiltinAlphaOp, []uint32{0, 0xffff, 128}); err != nil || got != 0x8410 {
+		t.Fatalf("live blend after capture = %#x, %v; want 0x8410", got, err)
+	}
+}
+
+// Older checkpoints can hold the blend pointer in guest memory even though
+// the corresponding Thumb instruction was missing from the saved code page.
+func TestCheckpointRestoresCallableAlphaOperation(t *testing.T) {
+	archive := fixtureArchive(t)
+	store, _ := backend.NewMemorySaveStore(nil)
+	source := checkpointFixtureSession(t, archive, store)
+	client := source.client
+	pointer := writeGuest(t, client, make([]byte, grpContextSize))
+	savedOp := writeGuest(t, client, make([]byte, 4))
+	callSlot(t, client, slotSetContext, pointer, grpFieldAlpha, 128)
+	callSlot(t, client, slotGetContext, pointer, grpFieldPixelOp, savedOp)
+	// The final import used the last four bytes as its slot literal.
+	client.codeCurse = lastPlatformStub
+	last, err := client.stub(svcCategoryWIPIC, slotFramebufferBpp)
+	if err != nil || last != lastPlatformStub|1 {
+		t.Fatalf("last import address = %#x, %v", last, err)
+	}
+	if got, err := client.call(t.Context(), last, nil); err != nil || got != 16 {
+		t.Fatalf("last import = %d, %v; want 16", got, err)
+	}
+	if err := client.writeHalfword(lastPlatformStub+2, 0x4c02); err != nil { // original ldr r4, [pc, #8]
+		t.Fatal(err)
+	}
+	if err := client.writeWord(lastPlatformStub+12, slotFramebufferBpp); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := roundTripCheckpoint(t, archive, source)
+	prepared := prepareFixtureCheckpoint(t, archive, checkpoint, store)
+	restored, err := prepared.Commit(t.Context(), nil, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close(t.Context())
+	got, err := restored.client.call(t.Context(), guestWord(t, restored, savedOp), []uint32{0, 0xffff, 128})
+	if err != nil || got != 0x8410 {
+		t.Fatalf("restored blend = %#x, %v; want 0x8410", got, err)
+	}
+	if got, err := restored.client.call(t.Context(), last, nil); err != nil || got != 16 {
+		t.Fatalf("last restored import = %d, %v; want 16", got, err)
+	}
+}
+
 // A checkpoint taken between two ticks restores a session that is the same
 // session: the frame, the flush count, the instruction count, the guest clock
 // and the title's own memory agree after every tick that follows. It is not
@@ -829,7 +900,7 @@ func TestCheckpointAccountsForEveryRuntimeField(t *testing.T) {
 			"core": recorded, "thread": recorded,
 			"archive": rebuilt, "module": rebuilt, "logger": host, "saveStore": recorded, "saveReadError": boundary,
 			"subscriberNumber": recorded, "notificationNetwork": recorded, "mu": rebuilt,
-			"arena": recorded, "surfaces": recorded, "heap": recorded, "codeCurse": recorded, "stubs": recorded,
+			"arena": recorded, "surfaces": recorded, "heap": recorded, "codeCurse": recorded, "stubs": recorded, "lastStubSlot": rebuilt,
 			"clet": recorded, "exited": boundary, "exitedFrom": boundary,
 			"screen": recorded, "framePending": rebuilt, "frameRGBA": rebuilt, "flushes": recorded, "presented": recorded,
 			"framebuffers": recorded, "imageSources": rebuilt, "timers": recorded, "nextHandle": recorded, "dateComponents": recorded,

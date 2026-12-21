@@ -150,11 +150,7 @@ func sweepTrees(repository string, roots, exclude []string) ([]corpusDir, map[st
 				found[at] = map[string][]corpusEntry{}
 				order = append(order, at)
 			}
-			file := corpusEntry{
-				name:    entry.Name(),
-				subtest: subtestName(entry.Name()),
-				path:    path,
-			}
+			file := corpusEntry{name: entry.Name(), path: path}
 			file.facts = readFacts(path)
 			platform := file.facts.detected
 			if platform == "" || platform == string(detect.Unknown) {
@@ -180,6 +176,7 @@ func sweepTrees(repository string, roots, exclude []string) ([]corpusDir, map[st
 		for _, platform := range platforms {
 			entries := found[at][platform]
 			sort.Slice(entries, func(one, two int) bool { return entries[one].name < entries[two].name })
+			assignSubtests(entries)
 			directory := corpusDir{
 				name:      fmt.Sprintf("%s (%s)", at.directory, platform),
 				directory: at.directory,

@@ -19,3 +19,9 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+// Local builds and QA runs can contain independent Go programs.
+ignore (
+	./build
+	./var
+)

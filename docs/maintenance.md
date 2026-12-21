@@ -5,6 +5,90 @@ constraints, evidence triggers and unresolved decisions; it does not authorize
 implementing every possible compatibility gap. Dated reviews and retired plans
 are in [maintenance history](history/maintenance.md).
 
+## Working a change
+
+Choose one observable result. Check `git rev-parse --short HEAD` and
+`git status --short` before editing. Start with the relevant section below.
+Consult dated traces only for a matching symptom.
+
+| Symptom | First reference | Smallest useful check |
+| --- | --- | --- |
+| Guest exception or wrong return | [JVM](jvm.md#implemented), [ARM](armcore.md) or the [platform](README.md#runtime-references) | Reproduce the call with an authored fixture. Check the arguments, return and side effects at the first incorrect boundary. |
+| A single revision fails | [Registry](platform-compatibility.md#adding-or-removing-an-exception), [CLI routes](cli.md#routes) | Replay the same input on the affected revision and an unaffected control. Keep both results. |
+| Frame, sound or input diverges | [Session](session.md), [browser routes](testing.md#browser-and-device-acceptance) | Compare the shared session output with the embedded client on the same action. |
+| Progress disappears | [Save integrity](session.md#save-integrity), [checkpoint semantics](architecture.md#quick-load-and-ordinary-saves) | Start with an isolated empty root. Check ordinary saves on relaunch and quick load separately. |
+| Build or packaging fails | [Required gates](testing.md#required-gates), [release archives](testing.md#release-archives) | Identify the profile and target. Reproduce the failing command with the same inputs. |
+
+Pick a probe that distinguishes the suspected cause from a plausible
+alternative. Compare its result with your prediction. Add a regression that
+fails for the observed reason, fix the owning layer and repeat the route. Keep
+the archive hash, profile, handset, save state and inputs fixed across runs.
+When a failure recurs, turn its distinguishing observation into a test or
+improve the existing check. Record a manual step only where observation still
+requires a person or a device.
+
+For parallel work, assign one owner to each writable path and separate the
+save roots and report directories. Share the baseline, expected result and
+reproduction command. One owner integrates the changes and checks the combined
+diff. A second investigation can independently challenge the proposed cause
+without editing the same files.
+
+If work spans sessions, move the open item to the active section of the local
+queue. Keep one line with the last verified result, the next check and a link
+to the evidence. Include failed approaches and their outcomes in that evidence.
+On resumption, compare the current revision and edits with that record before
+reusing it. A missing prerequisite belongs in the waiting section with the
+condition for resuming. Keep private routes and per-archive reports under
+`var/`. Follow [documentation ownership](#documentation-ownership) for durable
+findings.
+
+## Local checks
+
+Run from the repository root. Preview the selected checks with `make plan`.
+`make check` computes the plan again and runs the automated commands in order,
+stopping at the first failure. Both include staged, unstaged and untracked
+files visible to Git. A move counts under both its old and new paths.
+On a clean tree the standard checks run. Each execution prints the path to a
+private `build/check-*.log` with the time, HEAD when available, selected paths,
+review reminders, commands, output and result. The path list alone cannot
+identify the contents of uncommitted edits. Recheck those before resuming.
+
+For a mixed tree, planned work or an already committed change, supply the
+relevant file paths directly. Include both sides of a move.
+
+```sh
+go run ./internal/tools/check -- internal/session/session.go web/session.js
+go run ./internal/tools/check -run -- internal/session/session.go web/session.js
+```
+
+Paths select commands. The commands check the current tree, including other
+edits. Git checks whitespace in staged and unstaged diffs. Additional checks
+depend on the files involved.
+
+| Change | Automated checks |
+| --- | --- |
+| Markdown | For `docs/`, the compatibility tests check registry document paths. For the root README, the licence tests compare the component list. Review anchors and content separately. |
+| Browser files in `web/` | `make test` exercises the Go host and Node client. |
+| Go, embedded licence notices, other files or a clean tree | [Standard gates](testing.md#required-gates) including formatting, vet, release, debug and race tests. |
+| `Makefile`, `build.sh` or `internal/backend/build_*` | Also build CLI and server in both profiles. Check the affected behavior in each. |
+
+Broader suites already include the narrower tests. Add checks when the
+behavior reaches beyond the selected paths.
+
+Go package discovery skips only the root `build/` and `var/` output trees
+through `go.mod`. Both can contain unrelated Go probes. A local run should
+exercise the same source packages as a clean checkout without removing probes,
+games or saves.
+
+Check the separate evidence listed by the plan against the behavior changed.
+For real-game changes with local archives, run [local acceptance](testing.md#local-acceptance)
+and read the delta, including skipped and carried rows. A zero exit status
+means the stages ran. For a release or corpus sweep, inspect each archive's
+first and second launch on the implicit handset, starting with a separate
+empty save root and retaining exactly what the first run wrote. Check each
+final frame and the effect of input. Report refusals, waiting screens and
+routes still unverified separately from observed play.
+
 <a id="keypad-density-and-available-space"></a>
 
 ## Keypad grid acceptance
