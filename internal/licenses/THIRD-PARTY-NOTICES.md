@@ -140,7 +140,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## modernc.org/sqlite
 
-Account database driver, version `v1.63.0`.
+Account database driver, version `v1.64.0`.
 
 ```text
 Copyright (c) 2017 The Sqlite Authors. All rights reserved.

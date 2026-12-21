@@ -27,10 +27,13 @@ reasoning behind the probes; [coverage audits](history/coverage.md) keep the
 
 ## Required gates
 
-Run the checks relevant to a change from the repository root:
+From the repository root, preview the checks for the current changes with
+`make plan` and run them with `make check`. See [local checks](maintenance.md#local-checks)
+for path selection, logs and separate manual checks. To run the standard
+checks individually, use the commands below.
 
 ```sh
-gofmt -l cmd internal mobile   # must print nothing
+gofmt -l cmd fonts internal mobile web   # must print nothing
 make test                      # go test ./... and node --test web/*.test.mjs
 make test-debug                # go test -tags debug ./...
 go test -race ./internal/...
@@ -76,9 +79,11 @@ Tests run with `-count=1`, so a result `main` cached is run again rather than
 reused. The setup-go action's own cache stays off in these jobs: it is keyed by
 `go.sum` alone, and whichever job wrote it first — the one-binary smoke build —
 kept it that way while the tree grew. The `smoke` job builds the release server with
-`CGO_ENABLED=0` on Ubuntu, Windows and macOS, stages it as an archive does, and
-checks `-version`, `/api/status`, the embedded page, the data root it logs,
-`status` and `stop`. The Ubuntu runner also cross-compiles the server for
+`CGO_ENABLED=0` on Ubuntu, Windows and macOS. It runs
+[`account-database.mjs`](../web/acceptance/account-database.mjs) against two
+servers using the same database, then checks the archive layout, `-version`,
+`/api/status`, the embedded page, the data root, `status` and `stop`.
+The Ubuntu runner also cross-compiles the server for
 `android/arm64`, and the macOS runner compiles the iOS library and app. No
 archive in the repository is a real game, so every local-archive probe runs by
 hand. [Running wfeature](running.md#what-was-verified-and-where) describes the
@@ -456,11 +461,11 @@ an input question unanswered, which is not by itself an emulator failure. See
 
 ## Browser and device acceptance
 
-Go handler tests and Node client tests are ordinary gates. The runners under
-`web/acceptance/` are opt-in and drive real browsers through an external
-Playwright installation: set `PLAYWRIGHT_MODULE` to its `index.mjs`. Each takes
-`chromium` or `webkit` as its last argument (Chromium by default); run both
-engines, and pass a debug server where a route asks for the other profile.
+Go handler tests and Node client tests are ordinary gates. The browser
+runners under `web/acceptance/` use an external Playwright installation.
+Set `PLAYWRIGHT_MODULE` to its `index.mjs`. Run each browser route with
+`chromium` and `webkit` as the last argument. The table marks the runners
+that run without a browser or use a native emulator or simulator.
 
 | Runner | Arguments | Section |
 | --- | --- | --- |

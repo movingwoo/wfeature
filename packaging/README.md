@@ -54,20 +54,24 @@ as the fallback.
 
 The same desktop executable opens the personal picker by default and serves
 registered players with `-multi`. The packaged launchers pass this flag
-through. The account store uses `modernc.org/sqlite` v1.63.0 and its
-Go translation of SQLite on all five desktop targets. On darwin/arm64
-with Go 1.27.4, the personal-only release binary
+through. All five targets use the pure-Go SQLite driver pinned in
+[`go.mod`](../go.mod). Each OS guide covers the HTTPS login, the read-only
+shared library and backing up `accounts.sqlite` with the save tree.
+[Shared server setup](../docs/running.md#shared-hosting)
+
+In the original size comparison with `modernc.org/sqlite` v1.63.0 on
+darwin/arm64 with Go 1.27.4, the personal-only release binary
 measured 27,181,970 bytes. The combined executable, including the pure-Go
 SQLite driver, its notices and the shared web client, measured 31,278,770 bytes,
 an increase of 4,096,800 bytes (15.1%). Both builds used `CGO_ENABLED=0`, `-trimpath`
 and `-ldflags="-s -w -X main.version=0.6.1"`. Sizes are for the extracted
-executables. [Shared server setup](../docs/running.md#shared-hosting)
+executables.
 
-**The archive ships an empty `games/` tree, and that is load-bearing.**
-`dataRoot` in `cmd/server/main.go` treats the executable's own directory as the
-data root only when a `games/` directory sits beside it, and otherwise falls
-back to `var/` under the directory the process was launched from. A release
-without that folder would write saves somewhere the user did not choose.
+**Keep the empty `games/` tree in every archive.** When a `var/` directory
+exists in the working directory, `dataRoot` uses it. Otherwise a `games/`
+directory beside the executable selects the extracted folder for runtime
+data. Without either directory the server falls back to `var/` under the
+working directory.
 
 The `README.txt` files are end-user text for the same audience as the root
 `README.md`, so they are Korean; the rest of the documentation stays English.

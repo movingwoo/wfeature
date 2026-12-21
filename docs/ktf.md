@@ -7,9 +7,10 @@ and dated measurements are in [KTF history](history/ktf.md).
 
 ## Packages and execution
 
-Detection reads entry names only: an `__adf__` entry marks the descriptor
-package, and a `.mif` beside exactly one `.mod` marks the earlier native
-package (`internal/platform/detect`).
+An `__adf__` entry identifies a descriptor package. A native BREW package
+has one `.mod` and normally one `.mif`. Without a MIF, detection requires a
+matching `.sig` and `.bar`. Loading that variant also requires a registered
+module digest and ClassID. See [archive detection](architecture.md#archive-detection).
 
 The descriptor's AID-named JAR wins. If missing, a single root JAR can
 qualify under the unassigned name `00000000.jar` or with a malformed last

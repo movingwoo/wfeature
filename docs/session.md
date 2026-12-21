@@ -277,7 +277,8 @@ seconds after the window closes, whatever the drain is doing (see
 ## Checkpoints
 
 The shared session supports KTF Java/AOT, older descriptor modules and native
-packages, LGT Clets and AOT Java titles, SKT Java/MIDP/WIPI and GNEX/GVM SGS
+packages, LGT Clets, AOT Java and [ezJava](lgt.md#packages-and-loading) titles,
+SKT Java/MIDP/WIPI and GNEX/GVM SGS
 titles, and SKT native programs (Clets) ([SKT checkpoints](skt-checkpoints.md)). Each reports
 `can_checkpoint: true` when the game has a save directory. A `start` with
 `quick_load: true` constructs from the archive's slot without running guest

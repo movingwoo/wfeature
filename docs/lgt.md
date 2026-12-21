@@ -1,8 +1,9 @@
 # LGT platform
 
 `internal/platform/lgt` loads ELF-based WIPI packages and provides their C and
-AOT Java interfaces. It shares the ARM core and backend services with KTF, but
-uses import-table binding and its own Java object model rather than the JVM.
+AOT Java interfaces. These packages share the ARM core and backend services
+with KTF and use import-table binding and a separate Java object model.
+Installed ezJava packages use the MIDP engine on the JVM.
 Detailed slot layouts, traces, rendering decisions, and dated corpus results
 are in [LGT history](history/lgt.md).
 

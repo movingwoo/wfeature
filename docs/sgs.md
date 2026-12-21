@@ -8,8 +8,10 @@ request on 2026-09-11 superseded the earlier decision to exclude this runtime.
 ## Current acceptance status
 
 The initial version 1/2 execution path and the reported QA fixes passed their
-checkpoint. The September delivery covers a subset of that runtime. Work on
-two version 4 installations resumed in November.
+checkpoint. The September delivery covers a subset of that runtime. The
+[version 4](#version-4) checks began with two installations in November.
+December runs also covered [navigation and saves](history/test-corpus-2026-12-07.md#runtime-repairs)
+and [character selection, scrolling and short taps](history/test-corpus-2026-12-12.md#word-script-play).
 [The remaining acceptance gates](sgs-completion.md) record unfinished
 full-compatibility work. After the final fixes, the user confirmed that the
 previously questioned archive runs, the reported text corruption is gone, and
