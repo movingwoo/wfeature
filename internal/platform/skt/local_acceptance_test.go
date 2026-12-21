@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/skt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
@@ -43,7 +44,7 @@ func TestLocalSKTArchivesBootAndPaint(t *testing.T) {
 	}
 	ran := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		name := entry.Name()
@@ -117,7 +118,7 @@ func TestLocalSKTArchiveSoundsDecode(t *testing.T) {
 	// down; see internal/tools/acceptance.
 	sounds, withMIDI, withWave := 0, 0, 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {

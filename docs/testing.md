@@ -409,8 +409,10 @@ also reached both play screens. The reports and paired final frames are in
   or returned incomplete results, and 2 for setup or report-writing errors.
   The `make` and `go run` wrappers can use different nonzero exit codes.
 - **Stage coverage.** Each probe must return exactly one pass, skip or failure
-  for each uncached ZIP in its corpus. The runner checks subtest names even on
-  a full run without a filter. Other surveyed files remain in the records.
+  for each uncached ZIP in its corpus. The inventory and all platform probes
+  ignore filenames beginning with a dot, including macOS `._*.zip` metadata.
+  The runner checks subtest names even on a full run without a filter.
+  Other surveyed files remain in the records.
   Go replaces spaces with underscores and numbers repeated subtest names
   in filename order. The runner matches those suffixes to the original ZIPs
   and remeasures files whose base subtest name was ambiguous in either run.
@@ -430,8 +432,8 @@ also reached both play screens. The reports and paired final frames are in
   not a new measurement.
 - **Sweeps.** With `-games`, `detect.Classify` decides each file's platform,
   each group directory becomes a corpus named `<directory> (<platform>)`, and
-  files no platform claims remain reported outcomes. Nothing is excluded by
-  default. Use a separate `-out` for a one-off sweep, because the delta lines
+  files no platform claims remain reported outcomes. Sweeps also skip dot
+  files. Use a separate `-out` for a one-off sweep, because the delta lines
   runs up by corpus name.
 - **Comparisons.** Rows match by corpus name and archive, so compare the same
   corpora and stages. A record written from another worktree, or with absolute

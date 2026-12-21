@@ -125,6 +125,27 @@ func TestARungDecliningAnArchiveIsNotTheSameAsRefusingIt(t *testing.T) {
 	}
 }
 
+func TestSubtestsMatchTheVisibleZIPInventory(t *testing.T) {
+	root := corpusRoot(t, map[string]map[string][]byte{"lgt": {
+		"plain.zip": {}, "other.ZIP": {}, ".hidden.zip": {}, "._plain.zip": {}, "notes.txt": {},
+	}})
+	files, err := os.ReadDir(filepath.Join(root, corpus["lgt"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []corpusEntry
+	for _, file := range files {
+		entries = append(entries, corpusEntry{name: file.Name()})
+	}
+	assignSubtests(entries)
+	survey := surveyCorpus(root, defaultCorpora([]string{"lgt"}))
+	for _, list := range [][]corpusEntry{entries, survey["lgt"]} {
+		if got := strings.Join((cachePlan{}).selection("lgt", list), ","); got != "other.ZIP,plain.zip" {
+			t.Errorf("unexpected ZIP subtests: %q", got)
+		}
+	}
+}
+
 func TestFilesWithTheSameRewrittenNameKeepTheirOwnResults(t *testing.T) {
 	root := corpusRoot(t, map[string]map[string][]byte{
 		"ktf": {"a file.zip": {}, "a_file.zip": {}, "a_file.zip#01": {}},

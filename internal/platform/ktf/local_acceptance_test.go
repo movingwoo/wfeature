@@ -18,6 +18,7 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/jvm"
+	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
@@ -113,7 +114,7 @@ func TestLocalKTFArchivesParse(t *testing.T) {
 	// loop of `t.Errorf` says a number where the report needs a name.
 	found := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		found++
@@ -153,7 +154,7 @@ func TestLocalKTFArchivesInitialize(t *testing.T) {
 	}
 	executed := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
@@ -238,7 +239,7 @@ func TestLocalKTFArchivesLoadMainClass(t *testing.T) {
 	}
 	executed := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
@@ -297,7 +298,7 @@ func TestLocalKTFArchivesConstructMainClass(t *testing.T) {
 	}
 	executed := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
@@ -362,7 +363,7 @@ func TestLocalKTFArchivesStartMainClass(t *testing.T) {
 	}
 	executed := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		t.Run(entry.Name(), func(t *testing.T) {
@@ -447,7 +448,7 @@ func TestLocalKTFArchivesRenderFirstFrame(t *testing.T) {
 	attempted := 0
 	skipped := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		if only != "" && !strings.Contains(entry.Name(), only) {

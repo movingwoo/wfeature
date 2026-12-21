@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/detect"
 )
 
@@ -614,7 +615,7 @@ func corpusFiles(directory string) []string {
 func assignSubtests(entries []corpusEntry) {
 	seen := map[string]int{}
 	for i, entry := range entries {
-		if !strings.EqualFold(filepath.Ext(entry.name), ".zip") {
+		if !ladder.VisibleZIP(entry.name) {
 			continue
 		}
 		base := subtestName(entry.name)

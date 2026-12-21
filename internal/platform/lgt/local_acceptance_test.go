@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
+	"github.com/movingwoo/wfeature/internal/ladder"
 	"github.com/movingwoo/wfeature/internal/platform/lgt"
 	"github.com/movingwoo/wfeature/internal/testlocal"
 )
@@ -38,7 +38,7 @@ func TestLocalLGTArchivesBootAndPaint(t *testing.T) {
 	}
 	ran := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".zip") {
+		if entry.IsDir() || !ladder.VisibleZIP(entry.Name()) {
 			continue
 		}
 		name := entry.Name()
