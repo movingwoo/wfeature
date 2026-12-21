@@ -295,6 +295,12 @@ Rectangle outlines apply the operation once per border pixel, including corners.
 [WIPI-C graphics specification](https://mirusu400.github.io/wipi-wiki/c-api/graphics/).
 [Skill icons and map overlay](history/lgt.md#lgt-overlay-date-cli-2026-11-26).
 
+The callback shares two bytes with the last of the 65,536 import stubs.
+When that stub is in use, a v3 quick save keeps the original Thumb literal
+load and the full 32-bit slot on the copied code page so an older runtime can
+still call the import. The current loader reinstalls the callback and loads
+the slot from the saved import table.
+
 The panel image follows the supported flush path. A revision-specific
 initialization correction removes verified 24-row strip offsets for exact
 native-module fingerprints, including direct-pixel and image-path revisions.

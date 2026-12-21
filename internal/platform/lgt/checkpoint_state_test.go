@@ -93,6 +93,35 @@ func prepareFixtureCheckpoint(t *testing.T, archive []byte, checkpoint backend.C
 	return prepared
 }
 
+func TestCheckpointStoresLastImportForOlderRuntimes(t *testing.T) {
+	archive := fixtureArchive(t)
+	store, _ := backend.NewMemorySaveStore(nil)
+	source := checkpointFixtureSession(t, archive, store)
+	client := source.client
+	client.codeCurse = lastPlatformStub
+	const slot = 0xa1b2c3d4
+	if _, err := client.stub(svcCategoryJava, slot); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inspect the saved page before the current LGT loader installs its callbacks.
+	saved := decodeRuntime(t, roundTripCheckpoint(t, archive, source)).Client.Core
+	core, err := armcore.NewCoreFromState(saved, armcore.CoreOptions{MaxSteps: saved.MaxSteps, Quantum: cletQuantum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &Client{core: core}
+	if got, err := legacy.readHalfword(lastPlatformStub + 2); err != nil || got != 0x4c02 {
+		t.Errorf("saved slot load = %#x, %v; want ldr r4, [pc, #8]", got, err)
+	}
+	if got, err := legacy.readWord(lastPlatformStub + 12); err != nil || got != slot {
+		t.Errorf("saved slot literal = %#x, %v; want %#x", got, err, slot)
+	}
+	if got, err := client.call(t.Context(), lgtBuiltinAlphaOp, []uint32{0, 0xffff, 128}); err != nil || got != 0x8410 {
+		t.Fatalf("live blend after capture = %#x, %v; want 0x8410", got, err)
+	}
+}
+
 // Older checkpoints can hold the blend pointer in guest memory even though
 // the corresponding Thumb instruction was missing from the saved code page.
 func TestCheckpointRestoresCallableAlphaOperation(t *testing.T) {

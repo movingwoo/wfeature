@@ -492,6 +492,22 @@ func (client *Client) restoreSurface(saved surfaceState, screen bool) (*framebuf
 	return buffer, nil
 }
 
+// Older v3 readers execute the last import as saved. Restore its literal load
+// and full slot word on the copied page only. The live page shares the high
+// half of that word with the alpha callback.
+func saveLastPlatformStub(pages []armcore.PageState, slot uint32) error {
+	for _, page := range pages {
+		offset := lastPlatformStub - page.Address
+		if page.Address <= lastPlatformStub && uint64(offset)+platformStubSize <= uint64(len(page.Data)) {
+			stub := page.Data[offset:]
+			binary.LittleEndian.PutUint16(stub[2:], 0x4c02) // ldr r4, [pc, #8]
+			binary.LittleEndian.PutUint32(stub[12:], slot)
+			return nil
+		}
+	}
+	return fmt.Errorf("LGT checkpoint is missing the last platform stub page")
+}
+
 // captureClientState copies every table the client holds. The caller has
 // already established the boundary; this takes the client's own lock for the
 // fields a Host goroutine may read beside it.
@@ -538,7 +554,13 @@ func (client *Client) captureClientState() (clientState, error) {
 	saved.CodeCursor, saved.Clet, saved.Flushes, saved.NextHandle = client.codeCurse, client.clet, client.flushes, client.nextHandle
 	saved.NetGeneration = client.netGeneration
 	for _, key := range slices.Sorted(maps.Keys(client.stubs)) {
-		saved.Stubs = append(saved.Stubs, stubState{uint32(key >> 32), uint32(key), client.stubs[key]})
+		stub := stubState{uint32(key >> 32), uint32(key), client.stubs[key]}
+		if stub.Address == lastPlatformStub|1 {
+			if err := saveLastPlatformStub(saved.Core.Memory.Pages, stub.Slot); err != nil {
+				return clientState{}, err
+			}
+		}
+		saved.Stubs = append(saved.Stubs, stub)
 	}
 	if saved.Screen, err = client.captureSurface(client.screen, budget); err != nil {
 		return clientState{}, err
