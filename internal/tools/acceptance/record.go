@@ -296,28 +296,36 @@ func buildRecords(run runRecord, results []result, corpora []corpusDir,
 	// Every stage's rows, keyed by the corpus and archive they belong to.
 	type key struct{ corpus, archive string }
 	rows := map[key]map[string]stageOutcome{}
-	add := func(corpusName, archive, stage, outcome, why string) {
-		// The row a probe writes for a whole corpus in one test is not an
-		// archive and has no file behind it; the stage counts in the run
-		// record are where it is visible.
-		if archive == wholeCorpusRow {
-			return
-		}
-		at := key{corpusName, archive}
-		if rows[at] == nil {
-			rows[at] = map[string]stageOutcome{}
-		}
-		rows[at][stage] = stageOutcome{Outcome: outcome, Why: why}
-	}
 	for _, outcome := range results {
+		seen := make(map[string]bool, outcome.rowCount())
+		add := func(archive, answer, why string) {
+			// The row a probe writes for a whole corpus in one test is not an
+			// archive and has no file behind it; the stage counts in the run
+			// record are where it is visible.
+			if archive == wholeCorpusRow {
+				return
+			}
+			at := key{outcome.corpus.name, archive}
+			if seen[archive] {
+				// Keep the raw counts above. No answer for this ZIP and stage
+				// is unique enough to grade or reuse on the next run.
+				delete(rows[at], outcome.stage.name)
+				return
+			}
+			seen[archive] = true
+			if rows[at] == nil {
+				rows[at] = map[string]stageOutcome{}
+			}
+			rows[at][outcome.stage.name] = stageOutcome{Outcome: answer, Why: why}
+		}
 		for _, archive := range outcome.passed {
-			add(outcome.corpus.name, archive, outcome.stage.name, outcomePassed, "")
+			add(archive, outcomePassed, "")
 		}
 		for _, entry := range outcome.skipped {
-			add(outcome.corpus.name, entry.archive, outcome.stage.name, outcomeSkipped, entry.why)
+			add(entry.archive, outcomeSkipped, entry.why)
 		}
 		for _, entry := range outcome.failed {
-			add(outcome.corpus.name, entry.archive, outcome.stage.name, outcomeFailed, entry.why)
+			add(entry.archive, outcomeFailed, entry.why)
 		}
 	}
 

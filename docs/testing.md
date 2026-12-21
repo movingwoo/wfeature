@@ -417,6 +417,9 @@ also reached both play screens. The reports and paired final frames are in
   A timeout after an archive failure can leave a partial result. Check the
   stage error in the NDJSON header and the **Incomplete stage** warning in
   the report. Both files retain the results received before the interruption.
+  If a stage answers more than once for a ZIP, the stage totals include all
+  replies. The archive gets no grade from that stage and runs again next time.
+  Other archives with complete, unique results remain eligible for reuse.
 - **Carried rows.** A row is carried only when the file's SHA-256, the build
   identity (the commit, plus a digest of the diff and untracked files on a
   modified checkout), the operating system, the architecture and the Go version

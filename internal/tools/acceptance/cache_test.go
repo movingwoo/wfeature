@@ -57,6 +57,40 @@ func TestCacheDoesNotReuseAmbiguousSubtestNames(t *testing.T) {
 	}
 }
 
+func TestDuplicateStageAnswersCannotBeCarriedForward(t *testing.T) {
+	root := corpusRoot(t, map[string]map[string][]byte{"lgt": {
+		"twice.zip": {1}, "mixed.zip": {2}, "once.zip": {3},
+	}})
+	corpora := defaultCorpora([]string{"lgt"})
+	survey := surveyCorpus(root, corpora)
+	planned := map[string][]stage{"lgt": stagesOf("lgt")}
+	build := buildOf("a-commit", false)
+	var results []result
+	for _, step := range planned["lgt"] {
+		row := result{corpus: corpora[0], stage: step, passed: []string{"mixed.zip", "once.zip", "twice.zip"}}
+		if step.name == "interactive" {
+			row.passed = append(row.passed, "twice.zip")
+			row.skipped = []note{{"mixed.zip", "skipped"}}
+			row.failed = []note{{"mixed.zip", "failed"}}
+			row.err = row.coverageError([]string{"mixed.zip", "once.zip", "twice.zip"})
+		}
+		results = append(results, row)
+	}
+	run, records := buildRecords(build, results, corpora, survey, cachePlan{})
+	if last := run.Stages[len(run.Stages)-1]; last.Error == "" || last.Ran != 6 {
+		t.Fatalf("lost duplicate evidence: %+v", last)
+	}
+	plan := planCache(true, cacheSource{"before.ndjson", run, records}, survey, planned, build)
+	if got := strings.Join(plan.selection("lgt", survey["lgt"]), ","); got != "mixed.zip,twice.zip" {
+		t.Errorf("remeasure %q, want only the archives with duplicate results", got)
+	}
+	for _, record := range records {
+		if record.Archive != "once.zip" && record.Grade != "sustained" {
+			t.Errorf("%s grade = %s, want last unambiguous rung", record.Archive, record.Grade)
+		}
+	}
+}
+
 // The whole of what the cache is allowed to claim: the same bytes, read by the
 // same build, were already answered for. Anything else is measured again.
 func TestAnArchiveIsCarriedForwardOnlyWhenItsBytesAndTheBuildAreUnchanged(t *testing.T) {
