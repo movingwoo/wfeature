@@ -215,7 +215,7 @@ can resume the original game.
 There is no global game-count limit.
 
 A lost connection, logout or login expiry parks the controlling game. A timer
-closes a game still parked after 5 minutes and releases its slot and save
+closes a game still parked after five minutes and releases its slot and save
 claim. Resuming cancels that park's deadline. A later park gets a full new
 window. Guest memory can be lost when a park expires or the process stops.
 [Shared server setup and save ownership](running.md#shared-hosting)

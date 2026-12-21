@@ -557,6 +557,133 @@ exported their own ordinary saves. The same archive passed boot, sustained
 execution, interactive input and sound at the same stages as the previous
 run. [Shared hosting](running.md#shared-hosting) · [Session control](session.md#retention-and-control)
 
+### Shared hosting performance
+
+The [three-vendor performance audit](shared-host-performance.md) covers the
+619-archive shared library, mixed-account load, idle polling and the cost of
+holding a disconnected game for five minutes.
+
+PR #294 at `e01e1b7` was measured on an eight-core Apple M1 with 16 GiB,
+Go 1.27.4, the PGO release server, local SQLite and loopback HTTPS and WSS.
+`GOMAXPROCS` limited Go parallelism on this machine. A deployment's CPU
+quota, disk latency and mix of games need measurements on that host.
+
+#### Running and parked games
+
+Each row started a fresh server. Each player used a separate account, empty
+saves and the default handset. Protocol 2 clients requested WebP and drained
+picture and audio messages. Starting 1.6 seconds after the first pictures,
+each client tapped four times per second for 12 seconds, first Fire, then
+direction keys. The SKT run reached a map dialog and the KTF run reached a
+name-entry screen. Each client then parked its game and disconnected.
+CPU is the change in server process CPU time over wall time, with 100% equal
+to one core. Parked CPU and end-of-window resident memory (RSS) were taken
+over 5.2 seconds with all sockets closed.
+
+| Archive SHA-256 prefix | GOMAXPROCS | Players | Active CPU | Pictures/s per player | Parked CPU | Parked process RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SKT Java `0ed66634d3dc` | 8 | 1 | 90% | 7.3 | 103% | 49 MiB |
+| Same SKT archive | 8 | 4 | 354% | 7.4 | 409% | 107 MiB |
+| Same SKT archive | 2 | 4 | 181% | 5.4–5.9 | 200% | 137 MiB |
+| KTF `5f6037b8852b` | 8 | 4 | 58% | 13.8–13.9 | 0% | 133 MiB |
+
+All accounts resumed, stopped and started the same archive again over their
+own saves. The four-player processes measured 0% CPU after the games stopped.
+In a separate one-player SKT run, 4.25 of 4.52 sampled CPU seconds (94%)
+were under `VM.runGuestThread` while parked. The host stops ticking and calls
+the MIDlet's `pauseApp`. A Java worker started in its own Go goroutine can
+keep executing after that callback returns. [Host park](../internal/webhost/session.go) · [SKT lifecycle](../internal/platform/skt/runtime.go) · [JVM threads](../internal/jvm/builtins.go)
+
+Shared hosting retains one game per account for up to five minutes after
+disconnect, with no host-wide limit. An operator-set budget for starting,
+active and parked games would bound admission. Reserve capacity before
+opening the archive and allow a player to resume an already reserved slot.
+[Session retention](session.md#retention-and-control)
+
+##### Why the parked SKT game used a core
+
+On the same stationary map dialog, the release server used 103% CPU with
+the page attached and 104% after disconnect. The attached client received
+zero new pictures in five seconds. The earlier 90% active measurement
+included advancing through the opening screens.
+
+The guest's `d.run()` calls `Thread.yield()` on every pass. At bytecode
+offset 63, state 5 jumps directly to the redraw flag test at 2265. With the
+flag clear, the worker checks for exit and starts the loop again. Key events
+arrive through separate callbacks. The MIDlet's entire `pauseApp()` is a
+return instruction. SKT's yield implementation returns immediately, and the
+JVM continues granting instruction budgets in the paused state. [JVM yield](../internal/jvm/builtins.go#L277) · [SKT instruction budget](../internal/platform/skt/runtime.go#L282) · [CLDC thread API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.0/jsr030/java/lang/Thread.html)
+
+An instrumented build counted 2.92 million loop passes in five seconds
+attached to the stationary map, then 2.86 million in five seconds parked.
+Both windows stayed in state 5, with zero guest sleep calls and the redraw
+flag clear on every check. The nested JAR inspected with `javap` has SHA-256
+prefix `6367a15d206d`. The outer archive inventory is REA evidence
+`ev_45d165c95d997754a5d3c910b9fac734ae9f79e94e361638e90348a1aba557dc`.
+
+**Retention tradeoff.** With only the shared timeout shortened to five
+minutes, one abandoned session consumed 308–310 CPU seconds through expiry
+in two fresh runs.
+The process then measured 0% CPU and the same account could start again from
+its ordinary saves. At this steady rate a ten-minute window would cost about
+ten core-minutes while allowing five more minutes to recover the live scene.
+The deadline test passed at both durations, including
+last-moment resume, expiry, save-claim release and preservation of the
+ordinary save and manual quick slot. Player return times were unmeasured.
+
+A separate prototype parked the JVM workers at instruction boundaries after
+`pauseApp` returned and released them before resume or destroy. Parked CPU
+measured 0% over five seconds. Reconnecting restored the same map dialog,
+and the Clear key opened the in-game menu. This check covers one SKT Java
+archive. Replacement, shutdown and workers blocked inside other platform
+calls still need coverage before shipping this behavior. [JVM worker suspension](../internal/jvm/thread_checkpoint.go#L36)
+
+#### Login and game commands
+
+The server runs PBKDF2-HMAC-SHA256 outside the write transaction, with
+four hash slots per store. Registration and password verification use it.
+Subsequent requests use a 30-day token. Game commands look up its SHA-256
+digest in SQLite, and each open socket repeats the lookup every five seconds.
+The following valid HTTPS logins used 20 single requests and eight waves of
+eight distinct accounts, with the server otherwise idle. [Account store](../internal/accounts/store.go) · [Socket checks](../internal/webhost/account.go)
+
+| GOMAXPROCS | Single login p50 | Eight simultaneous logins p95 | Throughput during login waves |
+| ---: | ---: | ---: | ---: |
+| 8 | 68 ms | 146 ms | 55 logins/s |
+| 2 | 67 ms | 283 ms | 28 logins/s |
+
+With one SKT game running and `GOMAXPROCS=2`, eight other accounts signed
+in together. The active socket sent eight acknowledged game commands at
+40 ms intervals during each wave, alternating with a quiet control window.
+The command cancelled an unopened text editor and went through the same
+authorization and dispatch path as keys. Each build ran twice in opposite
+order, with 64 command samples per condition per run. The range below spans
+the two p95 measurements. A one-slot build changed only hash concurrency.
+
+| Concurrent password hashes | Quiet command p95 | Command p95 during sign-ins | Login p95 during play |
+| --- | ---: | ---: | ---: |
+| 4 (current) | 0.52–0.54 ms | 247–346 ms | 411–432 ms |
+| 1 (experiment) | 0.51–0.53 ms | 130–152 ms | 562–563 ms |
+
+On a small host, a configurable hash slot count can protect game response
+time at the cost of a longer login queue. The current 600,000 rounds match
+the work factor OWASP recommends for this PBKDF2 variant. [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)
+
+With eight concurrent readers and a warm local database, 5,000 token
+lookups had a p95 of 0.37 ms through the store's single connection. The
+authenticated game list rebuilt 619 entries and returned 92 kB per request.
+Its HTTPS p95 was 4.4 ms with one reader and 15 ms with eight. These
+measurements support keeping the per-command revocation check.
+
+#### Game startup
+
+An ordinary web launch calls `session.Inspect` before admitting the game,
+then `session.Start` inspects the same bytes again. Two runs of 40 inspections
+each, with the archive already in memory, cost 4.9–5.7 ms and 1.62 MiB of
+allocations per SKT inspection, 22.7–23.5 ms and 10.05 MiB per KTF
+inspection. Reusing the verified summary within a single launch would remove
+one inspection for every player starting a game. [Web launch](../internal/webhost/session.go) · [Session startup](../internal/session/session.go)
+
 ### Shared-host idle CPU
 
 The November 2026 comparison used the `-multi` release server, Go 1.27.4,
