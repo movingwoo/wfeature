@@ -150,26 +150,67 @@ func TestIncompleteStageKeepsTheRowsItReceived(t *testing.T) {
 	}
 }
 
-// A failed archive and a timeout after a failed archive both exit 1. Leave
-// the last row out deterministically so this test needs no timer or sleeps.
-func TestStageRequiresAllResultsEvenAfterAnArchiveFails(t *testing.T) {
+func probeModule(t *testing.T, source string) string {
+	t.Helper()
 	root := t.TempDir()
 	for name, contents := range map[string]string{
-		"go.mod": "module example.org/probe\n\ngo 1.26.0\n",
-		"probe_test.go": `package probe
-import "testing"
-func TestArchives(t *testing.T) {
-	t.Run("a file.zip", func(t *testing.T) { t.Error("bad header") })
-	t.Run("a_file.zip", func(t *testing.T) { t.Skip("unsupported") })
-	t.Run("c.zip", func(t *testing.T) {})
-}
-`,
+		"go.mod":        "module example.org/probe\n\ngo 1.26.0\n",
+		"probe_test.go": source,
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("GOWORK", "off")
+	return root
+}
+
+func TestKTFStageIgnoresStandaloneFilterBeforeNumbering(t *testing.T) {
+	root := probeModule(t, `package probe
+import (
+	"os"
+	"strings"
+	"testing"
+)
+func TestArchives(t *testing.T) {
+	for _, name := range []string{"a file.zip", "a_file.zip"} {
+		if !strings.Contains(name, os.Getenv("WFEATURE_KTF_ONLY")) {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			if name == "a file.zip" { t.Error("bad header") }
+		})
+	}
+}
+`)
+	t.Setenv("WFEATURE_KTF_ONLY", "a_file")
+	probe := stage{platform: "ktf", pkg: ".", test: "TestArchives", env: "WFEATURE_TEST_PROBE"}
+	names := []string{"a_file.zip", "a_file.zip#01"}
+	got := run(root, probe, "30s", names, 0)
+	if got.err != "" || len(got.failed) != 1 || got.failed[0].archive != names[0] ||
+		len(got.passed) != 1 || got.passed[0] != names[1] {
+		t.Errorf("full run attributed results to the wrong files: %+v", got)
+	}
+	got = run(root, probe, "30s", names[1:], 1)
+	if got.err != "" || len(got.passed) != 1 || got.passed[0] != names[1] {
+		t.Errorf("filtered run lost the second file: %+v", got)
+	}
+	if os.Getenv("WFEATURE_KTF_ONLY") != "a_file" {
+		t.Error("the stage changed the caller's environment")
+	}
+}
+
+// A failed archive and a timeout after a failed archive both exit 1. Leave
+// the last row out deterministically so this test needs no timer or sleeps.
+func TestStageRequiresAllResultsEvenAfterAnArchiveFails(t *testing.T) {
+	root := probeModule(t, `package probe
+import "testing"
+func TestArchives(t *testing.T) {
+	t.Run("a file.zip", func(t *testing.T) { t.Error("bad header") })
+	t.Run("a_file.zip", func(t *testing.T) { t.Skip("unsupported") })
+	t.Run("c.zip", func(t *testing.T) {})
+}
+`)
 	probe := stage{pkg: ".", test: "TestArchives", env: "WFEATURE_TEST_PROBE"}
 	names := []string{"a_file.zip", "a_file.zip#01", "c.zip", "d.zip"}
 	for _, tc := range []struct {

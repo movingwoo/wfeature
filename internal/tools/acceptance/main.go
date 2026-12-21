@@ -45,6 +45,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -422,6 +423,14 @@ func run(directory string, current stage, timeout string, expected []string, cac
 		"-timeout", timeout, "-run", runPattern(current.test, selection), current.pkg)
 	command.Dir = directory
 	command.Env = append(os.Environ(), current.env+"=1")
+	if current.platform == "ktf" {
+		// The standalone probes filter before t.Run, which can renumber
+		// colliding names. Only the runner's -run selection applies here.
+		command.Env = slices.DeleteFunc(command.Env, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(name, "WFEATURE_KTF_ONLY")
+		})
+	}
 	pipe, err := command.StdoutPipe()
 	if err != nil {
 		outcome.err = err.Error()

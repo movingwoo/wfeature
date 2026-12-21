@@ -414,6 +414,8 @@ also reached both play screens. The reports and paired final frames are in
   Go replaces spaces with underscores and numbers repeated subtest names
   in filename order. The runner matches those suffixes to the original ZIPs
   and remeasures files whose base subtest name was ambiguous in either run.
+  The runner removes `WFEATURE_KTF_ONLY` from KTF probe processes so the
+  numbering stays consistent. Direct `go test` runs still honor that filter.
   A timeout after an archive failure can leave a partial result. Check the
   stage error in the NDJSON header and the **Incomplete stage** warning in
   the report. Both files retain the results received before the interruption.
