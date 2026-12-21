@@ -205,7 +205,7 @@ const (
 // reading them once is what keeps those three from disagreeing.
 type corpusEntry struct {
 	name    string // the file name on disk
-	subtest string // the name `go test` gives the subtest for it
+	subtest string // the unique name printed by go test, empty for non-ZIPs
 	path    string
 	facts   fileFacts
 }
@@ -229,19 +229,11 @@ func surveyCorpus(root string, corpora []corpusDir) map[string][]corpusEntry {
 		}
 		var entries []corpusEntry
 		for _, name := range corpusFiles(directory) {
-			entry := corpusEntry{
-				name: name,
-				// A subtest is named after the archive, but `go test` rewrites
-				// that name before it prints it or matches it: a space becomes
-				// an underscore. Rows come back under the rewritten name and
-				// the file is on disk under the original, so every join and
-				// every selection is made on the rewritten one.
-				subtest: subtestName(name),
-				path:    filepath.Join(directory, name),
-			}
+			entry := corpusEntry{name: name, path: filepath.Join(directory, name)}
 			entry.facts = readFacts(entry.path)
 			entries = append(entries, entry)
 		}
+		assignSubtests(entries)
 		survey[at.name] = entries
 	}
 	return survey
@@ -290,7 +282,7 @@ func buildRecords(run runRecord, results []result, corpora []corpusDir,
 			Platform: outcome.stage.platform,
 			Stage:    outcome.stage.name,
 			Rung:     outcome.stage.rung,
-			Ran:      len(outcome.passed) + len(outcome.skipped) + len(outcome.failed),
+			Ran:      outcome.rowCount(),
 			Passed:   len(outcome.passed),
 			Skipped:  len(outcome.skipped),
 			Failed:   len(outcome.failed),
@@ -608,7 +600,25 @@ func corpusFiles(directory string) []string {
 	return names
 }
 
-// subtestName is what `go test` calls a subtest named after an archive. It
+// assignSubtests follows the probes' filename order. Go numbers repeated
+// names before applying -run, so even a filtered run uses the full list.
+// Only ZIPs get subtests. A ZIP name cannot itself end in a #NN suffix.
+func assignSubtests(entries []corpusEntry) {
+	seen := map[string]int{}
+	for i, entry := range entries {
+		if !strings.EqualFold(filepath.Ext(entry.name), ".zip") {
+			continue
+		}
+		base := subtestName(entry.name)
+		entries[i].subtest = base
+		if n := seen[base]; n > 0 {
+			entries[i].subtest = fmt.Sprintf("%s#%02d", base, n)
+		}
+		seen[base]++
+	}
+}
+
+// subtestName is the base name of a subtest named after an archive. Go
 // rewrites the name it is given: a space becomes an underscore, and anything
 // unprintable becomes its escape. Matching a row back to a file means applying
 // the same rule rather than hoping the two agree.

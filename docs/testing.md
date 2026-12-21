@@ -404,8 +404,19 @@ one guest `showNotify` exception on each launch. The release Chromium client
 also reached both play screens. The reports and paired final frames are in
 `var/acceptance/ktf-launch-20261123/`.
 
-- **Exit status.** 0 when every stage ran, even if archives failed; 1 when a
-  stage could not run; 2 when the run could not start or write its files.
+- **Exit status.** The acceptance tool returns 0 when every stage is complete,
+  even if individual archives failed. It returns 1 when a stage could not run
+  or returned incomplete results, and 2 for setup or report-writing errors.
+  The `make` and `go run` wrappers can use different nonzero exit codes.
+- **Stage coverage.** Each probe must return exactly one pass, skip or failure
+  for each uncached ZIP in its corpus. The runner checks subtest names even on
+  a full run without a filter. Other surveyed files remain in the records.
+  Go replaces spaces with underscores and numbers repeated subtest names
+  in filename order. The runner matches those suffixes to the original ZIPs
+  and remeasures files whose base subtest name was ambiguous in either run.
+  A timeout after an archive failure can leave a partial result. Check the
+  stage error in the NDJSON header and the **Incomplete stage** warning in
+  the report. Both files retain the results received before the interruption.
 - **Carried rows.** A row is carried only when the file's SHA-256, the build
   identity (the commit, plus a digest of the diff and untracked files on a
   modified checkout), the operating system, the architecture and the Go version

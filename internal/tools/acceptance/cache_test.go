@@ -9,6 +9,54 @@ import (
 	"time"
 )
 
+func TestSelectionIncludesEveryUncachedZIPEvenWithoutAFilter(t *testing.T) {
+	root := corpusRoot(t, map[string]map[string][]byte{"lgt": {
+		"a file.zip": {}, "b.ZIP": {}, "notes.txt": {}, "unused.jad": {}, "partial.zip.part": {},
+	}})
+	entries := surveyCorpus(root, defaultCorpora([]string{"lgt"}))["lgt"]
+	plan := cachePlan{carried: map[cacheKey]archiveRecord{}}
+	if got := strings.Join(plan.selection("lgt", entries), ","); got != "a_file.zip,b.ZIP" {
+		t.Errorf("full run expects %q", got)
+	}
+	plan.carried[cacheKey{"lgt", "a_file.zip"}] = archiveRecord{}
+	if got := strings.Join(plan.selection("lgt", entries), ","); got != "b.ZIP" {
+		t.Errorf("partial run expects %q", got)
+	}
+}
+
+func TestCacheDoesNotReuseAmbiguousSubtestNames(t *testing.T) {
+	data := []byte("unchanged")
+	root := corpusRoot(t, map[string]map[string][]byte{"lgt": {
+		"a file.zip": data, "a_file.zip": []byte("new archive"),
+	}})
+	entries := surveyCorpus(root, defaultCorpora([]string{"lgt"}))["lgt"]
+	if got := strings.Join((cachePlan{}).selection("lgt", entries), ","); got != "a_file.zip,a_file.zip#01" {
+		t.Errorf("wrong subtest names for two ZIPs: %q", got)
+	}
+	build := buildOf("a-commit", false)
+	rows := []archiveRecord{
+		answered("lgt", "a_file.zip", digestOf([]byte("new archive")), build.Run),
+		answered("lgt", "a file.zip", digestOf(data), build.Run),
+	}
+	for _, tc := range []struct {
+		name    string
+		before  []archiveRecord
+		current []corpusEntry
+	}{
+		{"current", rows[1:], entries},
+		{"previous", rows, entries[:1]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := cacheSource{"previous.ndjson", build, tc.before}
+			plan := planCache(true, source, map[string][]corpusEntry{"lgt": tc.current},
+				map[string][]stage{"lgt": stagesOf("lgt")}, build)
+			if got := plan.carriedCount("lgt", tc.current); got != 0 {
+				t.Fatalf("counted %d cached archives for an ambiguous name", got)
+			}
+		})
+	}
+}
+
 // The whole of what the cache is allowed to claim: the same bytes, read by the
 // same build, were already answered for. Anything else is measured again.
 func TestAnArchiveIsCarriedForwardOnlyWhenItsBytesAndTheBuildAreUnchanged(t *testing.T) {

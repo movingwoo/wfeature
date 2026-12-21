@@ -76,13 +76,14 @@ func planCache(enabled bool, source cacheSource,
 			previousFile, previous.GOOS, previous.GOARCH, previous.Go)}
 	}
 
-	before := map[cacheKey]archiveRecord{}
+	before := map[cacheKey][]archiveRecord{}
 	for _, record := range rows {
 		// Under the name `go test` gives the subtest, not the name on disk: a
 		// record carries the file name and a selection has to be written in
 		// the rewritten one, so a key that mixed the two would quietly refuse
 		// to carry every archive with a space in its name.
-		before[cacheKey{record.Corpus, subtestName(record.Archive)}] = record
+		at := cacheKey{record.Corpus, subtestName(record.Archive)}
+		before[at] = append(before[at], record)
 	}
 	plan := cachePlan{from: previousFile, carried: map[cacheKey]archiveRecord{}}
 	for corpusName, entries := range survey {
@@ -96,10 +97,19 @@ func planCache(enabled bool, source cacheSource,
 				rungs++
 			}
 		}
+		// Spaces become underscores in subtest names. Only reuse a result
+		// if its name identifies exactly one file in both runs.
+		names := make(map[string]int, len(entries))
+		for _, entry := range entries {
+			names[subtestName(entry.name)]++
+		}
 		for _, entry := range entries {
 			at := cacheKey{corpusName, entry.subtest}
-			was, ok := before[at]
-			if !ok || was.SHA256 == "" || was.SHA256 != entry.facts.sha256 {
+			if entry.subtest == "" || names[subtestName(entry.name)] != 1 || len(before[at]) != 1 {
+				continue
+			}
+			was := before[at][0]
+			if was.SHA256 == "" || was.SHA256 != entry.facts.sha256 {
 				continue
 			}
 			// A ladder of a different length is a different measurement, even
@@ -130,17 +140,17 @@ func planCache(enabled bool, source cacheSource,
 	return plan
 }
 
-// selection is the subtest names a stage has to actually run, and whether that
-// is all of them. A nil selection means "everything", which is what the probe
-// gets when nothing on its platform was carried; an empty non-nil one means
-// the stage has nothing left to measure and is not run at all.
+// selection lists the subtests a stage must answer for, including a run
+// without a filter. The probes enumerate ZIPs. Other files in the survey
+// still get records, but a probe will never start a subtest for them.
+// Only a partially cached run needs these names in its go test filter.
+// An empty selection when every archive was carried skips the stage.
 func (plan cachePlan) selection(corpusName string, entries []corpusEntry) []string {
-	carried := plan.carriedCount(corpusName, entries)
-	if carried == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(entries)-carried)
+	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
+		if entry.subtest == "" {
+			continue
+		}
 		if _, ok := plan.carried[cacheKey{corpusName, entry.subtest}]; !ok {
 			names = append(names, entry.subtest)
 		}

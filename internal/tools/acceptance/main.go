@@ -251,16 +251,20 @@ func command() int {
 				return 2
 			}
 		}
+		expected := plan.selection(at.name, entries)
+		cached := plan.carriedCount(at.name, entries)
 		for _, current := range want {
-			selection := plan.selection(at.name, entries)
 			fmt.Fprintf(os.Stderr, "%s %s: ", at.name, current.name)
-			outcome := run(shadow.dirOf(root, at), current, *timeout, selection)
+			outcome := run(shadow.dirOf(root, at), current, *timeout, expected, cached)
 			outcome.corpus = at
-			outcome.cached = plan.carriedCount(at.name, entries)
+			outcome.cached = cached
 			results = append(results, outcome)
 			fmt.Fprintf(os.Stderr, "%d passed, %d skipped, %d failed, %d carried forward (%s)\n",
 				len(outcome.passed), len(outcome.skipped), len(outcome.failed), outcome.cached,
 				outcome.elapsed.Round(time.Second))
+			if outcome.err != "" {
+				fmt.Fprintf(os.Stderr, "%s %s incomplete: %s\n", at.name, current.name, outcome.err)
+			}
 		}
 	}
 
@@ -279,7 +283,7 @@ func command() int {
 	fmt.Println(records)
 
 	// A failing archive is a finding rather than a broken run, so the exit
-	// code says whether a stage could not be run at all. A report that lists
+	// code says whether a stage could not start or finish. A report that lists
 	// eleven failures is a successful run of this command.
 	for _, outcome := range results {
 		if outcome.err != "" {
@@ -372,7 +376,7 @@ type result struct {
 	skipped []note
 	failed  []note
 	elapsed time.Duration
-	err     string // the stage could not be run at all
+	err     string // the stage could not start or its results were incomplete
 	// cached is how many of this stage's archives were not measured here at
 	// all, because an earlier run already answered for the same bytes under
 	// the same build. See cache.go.
@@ -386,6 +390,10 @@ type result struct {
 // left for it to measure.
 func (outcome result) ranNothing() bool { return outcome.notRun }
 
+func (outcome result) rowCount() int {
+	return len(outcome.passed) + len(outcome.skipped) + len(outcome.failed)
+}
+
 type note struct {
 	archive string
 	why     string
@@ -395,16 +403,18 @@ type note struct {
 // than out of its printed output, which is what keeps a subtest's name and its
 // reason together when several of them fail.
 //
-// A selection names the archives this run still has to measure; nil means all
-// of them, and an empty one means the stage has nothing left to ask and is not
-// started. The selection reaches the probe as `go test`'s own subtest filter,
-// because a subtest here is an archive and `go test` already knows how to pick
-// them — a flag on the probe would be a second way of saying the same thing.
-func run(directory string, current stage, timeout string, selection []string) result {
+// The sorted expected names cover all uncached ZIPs. A full run needs them
+// only to verify the results. A partially cached run also passes them to
+// `go test` as a subtest filter. A fully cached stage needs no probe.
+func run(directory string, current stage, timeout string, expected []string, cached int) result {
 	outcome := result{stage: current}
-	if selection != nil && len(selection) == 0 {
-		outcome.notRun = true
-		return outcome
+	var selection []string
+	if cached > 0 {
+		if len(expected) == 0 {
+			outcome.notRun = true
+			return outcome
+		}
+		selection = expected
 	}
 	started := time.Now()
 
@@ -423,10 +433,10 @@ func run(directory string, current stage, timeout string, selection []string) re
 		return outcome
 	}
 
-	outcome, readErr := collect(pipe, current, selection != nil)
+	outcome, readErr := collect(pipe, current, len(expected) > 0)
 	err = command.Wait()
 	outcome.elapsed = time.Since(started)
-	rows := len(outcome.passed) + len(outcome.skipped) + len(outcome.failed)
+	rows := outcome.rowCount()
 	switch {
 	case readErr != nil:
 		outcome.err = readErr.Error()
@@ -440,14 +450,38 @@ func run(directory string, current stage, timeout string, selection []string) re
 		// only when no rows arrived is how a stage that answered for a quarter
 		// of its corpus is written down as a smaller but successful one.
 		outcome.err = fmt.Sprintf("the probe ended with %v after answering for %d archive(s)", err, rows)
-	case selection != nil && rows != len(selection):
-		// A selection names exactly the archives this stage still has to ask
-		// about, so the rows are countable in advance. Fewer means the stream
-		// was cut, and there is no reading of the difference that is not a
-		// gap in the record.
-		outcome.err = fmt.Sprintf("asked about %d archive(s) and heard back about %d", len(selection), rows)
+	case len(expected) > 0:
+		// A timeout after one failed archive also produces exit status 1.
+		// Check the results even when the exit looked like an ordinary failure.
+		outcome.err = outcome.coverageError(expected)
 	}
 	return outcome
+}
+
+// Each expected subtest must finish exactly once. A duplicate or a result
+// from outside the selection can hide a missing row in the totals.
+func (outcome result) coverageError(expected []string) string {
+	rows := outcome.rowCount()
+	if rows != len(expected) {
+		return fmt.Sprintf("asked about %d archive(s) and heard back about %d", len(expected), rows)
+	}
+	names := make([]string, 0, rows)
+	names = append(names, outcome.passed...)
+	for _, group := range [][]note{outcome.skipped, outcome.failed} {
+		for _, row := range group {
+			names = append(names, row.archive)
+		}
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		if i > 0 && name == names[i-1] {
+			return fmt.Sprintf("received more than one result for %q", name)
+		}
+		if name != expected[i] {
+			return fmt.Sprintf("archive results differ from the selection at row %d: expected %q, got %q", i+1, expected[i], name)
+		}
+	}
+	return ""
 }
 
 // ordinaryTestFailure reports whether `go test`'s exit is the one a failing
@@ -466,7 +500,7 @@ func ordinaryTestFailure(err error, outcome result) bool {
 // stream rather than the printed output because that is what keeps a subtest's
 // name and its reason together when several of them fail at once — printed
 // output interleaves, and the archive a line belongs to is not in the line.
-func collect(stream io.Reader, current stage, filtered bool) (result, error) {
+func collect(stream io.Reader, current stage, expectSubtests bool) (result, error) {
 	outcome := result{stage: current}
 	// The last line a subtest printed before it ended. A failure's is the
 	// `t.Fatalf` that ended it and a skip's is the `t.Skip` reason, which is
@@ -520,11 +554,11 @@ func collect(stream io.Reader, current stage, filtered bool) (result, error) {
 		// and sixty that stopped being read.
 		return outcome, fmt.Errorf("read the probe's output: %w", err)
 	}
-	if len(outcome.passed)+len(outcome.skipped)+len(outcome.failed) == 0 && !filtered {
+	if outcome.rowCount() == 0 && !expectSubtests {
 		// A probe that checks the whole corpus in one test — its rows are the
 		// lines it logged, and what the report can say is whether it passed.
 		//
-		// Not when a selection was in force: a filter that matched no subtest
+		// Never when subtests were expected. A filter that matched no subtest
 		// leaves the parent test passing with nothing under it, and reading
 		// that as "the whole corpus passed" would invent a row out of the
 		// absence of one.
@@ -604,7 +638,7 @@ func write(root string, corpora []corpusDir, survey map[string][]corpusEntry,
 	report.WriteString(plan.describe(results))
 	report.WriteString("| corpus | platform | stage | ran | passed | skipped | failed | carried forward |\n|---|---|---|---|---|---|---|---|\n")
 	for _, outcome := range results {
-		ran := len(outcome.passed) + len(outcome.skipped) + len(outcome.failed)
+		ran := outcome.rowCount()
 		fmt.Fprintf(report, "| %s | %s | %s | %d | %d | %d | %d | %d |\n",
 			outcome.corpus.name, strings.ToUpper(outcome.stage.platform), outcome.stage.name,
 			ran, len(outcome.passed), len(outcome.skipped), len(outcome.failed), outcome.cached)
@@ -616,8 +650,11 @@ func write(root string, corpora []corpusDir, survey map[string][]corpusEntry,
 			outcome.corpus.name, strings.ToUpper(outcome.stage.platform), outcome.stage.name,
 			upperFirst(outcome.stage.what), outcome.stage.env, outcome.stage.test, outcome.stage.pkg)
 		if outcome.err != "" {
-			fmt.Fprintf(report, "**This stage did not run**: %s\n\n", outcome.err)
-			continue
+			if outcome.rowCount() == 0 {
+				fmt.Fprintf(report, "**This stage did not run**: %s\n\n", outcome.err)
+				continue
+			}
+			fmt.Fprintf(report, "**Incomplete stage**: %s\n\n", outcome.err)
 		}
 		if outcome.ranNothing() {
 			fmt.Fprintf(report, "Not run: all %d archives were carried forward from an earlier run.\n\n", outcome.cached)
@@ -626,7 +663,7 @@ func write(root string, corpora []corpusDir, survey map[string][]corpusEntry,
 		fmt.Fprintf(report, "Took %s.\n\n", outcome.elapsed.Round(time.Second))
 		writeNotes(report, "Failed", outcome.failed)
 		writeNotes(report, "Skipped", outcome.skipped)
-		if len(outcome.failed) == 0 && len(outcome.skipped) == 0 {
+		if outcome.err == "" && len(outcome.failed) == 0 && len(outcome.skipped) == 0 {
 			fmt.Fprintf(report, "All %d archives passed.\n\n", len(outcome.passed))
 		}
 	}
