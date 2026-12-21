@@ -55,6 +55,7 @@ the page screenshots the root `README.md` shows.
 | [TEST archive QA, 2026-12-12](history/test-corpus-2026-12-12.md) | Eight archives reached play after repairs to SGS execution and input, offline dialing, keypad editing and automatic screen selection. |
 | [TEST archive QA, 2026-12-07](history/test-corpus-2026-12-07.md) | Five runtime repairs, first-launch and relaunch play, automatic handset corrections for BREW and an SKT map. |
 | [TEST archive QA, 2026-12-04](history/test-corpus-2026-12-04.md) | Launch and first-play results for 16 archives, with repair evidence, offline retry instructions and browser handset comparisons. |
+| [TEST archive QA, 2026-12-01](history/test-corpus-2026-12-01.md) | Playability results for 94 new archives, reproducible failures and the prioritized compatibility work plan. |
 | [KTF](history/ktf.md), [LGT](history/lgt.md), [SKT](history/skt.md) | Detailed layouts, original investigations, routes, compatibility follow-up, and the dated QA and new-archive records from 2026-09-19 on. |
 | [ARM](history/armcore.md) | Interpreter optimizations, benchmarks, and profile evidence. |
 | [Guest execution and picture encoding](history/emulator-performance.md) | Input waits, JVM allocation, ARM and Thumb execution, and lossless frame traffic under shared play. |
