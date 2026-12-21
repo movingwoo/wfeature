@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+// A virtual slot uses high bits that share the final import's literal with
+// the built-in alpha entry.
+func TestJavaVirtualSlotInFinalPlatformStub(t *testing.T) {
+	client := fixtureClient(t)
+	client.codeCurse = lastPlatformStub
+	slot := javaVirtualSlot(javaObjectClass, javaEqualsSlot)
+	entry, err := client.stub(svcCategoryJava, slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := client.javaStubSlot(entry); !ok || got != slot {
+		t.Fatalf("last virtual slot = %#x, %t; want %#x", got, ok, slot)
+	}
+}
+
 // Preparing a class builds the two things the compiled code reaches for: the
 // class object the resolve call answers, and the vtable an instance's first
 // word points at. Both shapes are the module's, so both are checked by reading

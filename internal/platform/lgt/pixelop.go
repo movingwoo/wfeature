@@ -47,6 +47,34 @@ type pixelOp struct {
 
 func (op pixelOp) active() bool { return op.function != 0 }
 
+// The last byte of the stub region identifies the handset's built-in blend.
+// No import stub starts there. A copied context carries the same operation.
+// Quick saves hold this Thumb pointer, leaving one halfword for its entry.
+const (
+	lgtAlphaStubAddress = platformCodeBase + uint32(platformCodeSize) - 2
+	lgtBuiltinAlphaOp   = lgtAlphaStubAddress | 1
+)
+
+func installAlphaStub(memory *armcore.Memory) error {
+	return memory.Load(lgtAlphaStubAddress, []byte{byte(svcBuiltinAlpha), 0xdf}) // svc #svcBuiltinAlpha
+}
+
+func blendAlpha(existing, incoming uint16, param uint32) uint16 {
+	return wipicrt.Blend565(existing, incoming, uint8(min(param, 255)))
+}
+
+func handleAlphaStub(thread *armcore.Thread) error {
+	guest := thread.Context()
+	regs := &guest.Registers
+	regs[0] = uint32(blendAlpha(uint16(regs[0]), uint16(regs[1]), regs[2]))
+	// There is no room after the SVC for bx lr. Return to the caller in its
+	// original instruction set as part of the call.
+	if err := guest.SetPC(regs[armcore.RegisterLR]); err != nil {
+		return err
+	}
+	return thread.SetContext(guest)
+}
+
 // readContextPixelOp validates the two words MC_grpSetContext writes for the
 // operation and its parameter. A field this platform did not write is not
 // trusted to be a function: only a Thumb address inside the loaded module
@@ -165,7 +193,7 @@ func (client *Client) applyPixelOp(
 		return incoming, nil
 	}
 	if op.function == lgtBuiltinAlphaOp {
-		return wipicrt.Blend565(existing, incoming, uint8(min(op.param, 255))), nil
+		return blendAlpha(existing, incoming, op.param), nil
 	}
 	key := uint32(existing)<<16 | uint32(incoming)
 	identity := uint64(op.function)<<32 | uint64(op.param)

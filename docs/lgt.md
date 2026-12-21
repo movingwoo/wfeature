@@ -284,9 +284,15 @@ ends. Arbitrary mixed compact/direct contexts and the previously proposed
 alternate 52-byte layout remain unverified.
 
 In both layouts, setting `MC_GRP_CONTEXT_ALPHA_IDX` also selects the built-in
-RGB565 blend and sets `PIXEL_PARAM1` to the supplied alpha. A later write to
+RGB565 blend and sets `PIXEL_PARAM1` to the supplied alpha. In the 56-byte
+layout it also clears XOR mode. The `PIXELOP` pointer returned by
+`MC_grpGetContext` takes the existing pixel, the incoming pixel and the alpha,
+and returns the same RGB565 value as a draw. Its Thumb address, `0x330fffff`,
+also works when restored from an older quick save. A later write to
 `PIXEL_PARAM1` changes the blend strength. Installing a guest pixel operation
 replaces the blend, and clearing the operation restores plain drawing.
+Rectangle outlines apply the operation once per border pixel, including corners.
+[WIPI-C graphics specification](https://mirusu400.github.io/wipi-wiki/c-api/graphics/).
 [Skill icons and map overlay](history/lgt.md#lgt-overlay-date-cli-2026-11-26).
 
 The panel image follows the supported flush path. A revision-specific

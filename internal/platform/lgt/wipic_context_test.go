@@ -46,14 +46,30 @@ func TestSettingAlphaInstallsThePixelBlend(t *testing.T) {
 				}
 			}
 			set(grpFieldForeground, uint32(incoming))
+			if layout == "wide" {
+				set(grpFieldXorMode, 1)
+			}
+			caller := installThumb(t, client,
+				0xb510, // push {r4, lr}
+				0x4798, // blx r3 (the operation returned by MC_grpGetContext)
+				0xbd10, // pop {r4, pc}
+			)
 			for _, sample := range []struct {
 				alpha uint32
 				pixel uint16
-			}{{0, existing}, {100, 0x64d3}, {120, 0x7c30}, {255, incoming}} {
+			}{{0, existing}, {100, 0x64d3}, {120, 0x7c30}, {255, incoming}, {256, incoming}} {
 				set(grpFieldAlpha, sample.alpha)
 				fill(sample.pixel)
+				if layout == "wide" && get(grpFieldXorMode) != 0 {
+					t.Fatal("setting alpha left XOR enabled")
+				}
 				if get(grpFieldAlpha) != sample.alpha || get(grpFieldParam1) != sample.alpha {
 					t.Fatalf("alpha and parameter must both read back as %d", sample.alpha)
+				}
+				args := []uint32{uint32(existing), uint32(incoming), sample.alpha, get(grpFieldPixelOp)}
+				got, err := client.call(t.Context(), caller, args)
+				if err != nil || got != uint32(sample.pixel) {
+					t.Fatalf("guest blend at alpha %d = %#x, %v; want %#x", sample.alpha, got, err, sample.pixel)
 				}
 			}
 

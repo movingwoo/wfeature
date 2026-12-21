@@ -1157,23 +1157,24 @@ func (client *Client) initContext(pointer uint32) int32 {
 	return wipiSuccess
 }
 
-// The last byte of the stub region identifies the handset's built-in blend.
-// No import stub starts there. A copied context carries the same operation.
-const lgtBuiltinAlphaOp = platformCodeBase + uint32(platformCodeSize) - 1
-
 func (client *Client) setContextAlpha(pointer, value uint32) int32 {
 	opOffset := uint32(grpContextPixelOp)
+	end := opOffset + 8
 	if client.wideGraphicsContexts {
-		opOffset = 28
+		opOffset = wideContextPixelOp
+		end = wideContextXorMode + 4
 	}
-	// Validate all three writes first. In the compact ABI the translation
+	// Validate all writes first. In the compact ABI the translation
 	// word between the alpha and the operation belongs to the title.
-	if client.core.Memory().ValidateRange(pointer, uint64(opOffset+8), armcore.PermissionWrite) != nil {
+	if client.core.Memory().ValidateRange(pointer, uint64(end), armcore.PermissionWrite) != nil {
 		return wipiError
 	}
 	if client.writeWord(pointer+grpContextAlpha, value) != nil ||
 		client.writeWord(pointer+opOffset, lgtBuiltinAlphaOp) != nil ||
 		client.writeWord(pointer+opOffset+4, value) != nil {
+		return wipiError
+	}
+	if client.wideGraphicsContexts && client.writeWord(pointer+wideContextXorMode, 0) != nil {
 		return wipiError
 	}
 	return wipiSuccess

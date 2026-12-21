@@ -269,6 +269,9 @@ func (client *Client) javaStubSlot(entry uint32) (uint32, bool) {
 		return 0, false
 	}
 	slot := binary.LittleEndian.Uint32(code[12:])
+	if address == lastPlatformStub {
+		slot = client.lastStubSlot.Load()
+	}
 	if slot&javaSlotVirtual == 0 {
 		return 0, false
 	}

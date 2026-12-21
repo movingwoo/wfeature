@@ -965,6 +965,10 @@ func restoreClientState(load *moduleLoad, saved clientState, options Options) (*
 	if err != nil {
 		return nil, err
 	}
+	// Earlier checkpoints stored the Thumb pointer without its instruction.
+	if err := installAlphaStub(core.Memory()); err != nil {
+		return nil, err
+	}
 	thread, err := core.RestoreRootThread(saved.Thread, 0)
 	if err != nil {
 		return nil, err
@@ -991,6 +995,12 @@ func restoreClientState(load *moduleLoad, saved clientState, options Options) (*
 	client.stubs = make(map[uint64]uint32, len(saved.Stubs))
 	for _, stub := range saved.Stubs {
 		client.stubs[uint64(stub.Category)<<32|uint64(stub.Slot)] = stub.Address
+		if stub.Address == lastPlatformStub|1 {
+			client.lastStubSlot.Store(stub.Slot)
+			if err := client.writeHalfword(lastPlatformStub+2, loadLastStubSlot); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if client.screen, err = client.restoreSurface(saved.Screen, true); err != nil {
 		return nil, err

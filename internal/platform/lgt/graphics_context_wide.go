@@ -3,7 +3,11 @@ package lgt
 // The wide ABI has four signed clip words and independent signed translations.
 // Select it by verified code revision, never by treating a coordinate as a code
 // pointer. Compact contexts remain unchanged. See docs/history/lgt.md#lgt-qa-2026-09-20.
-const wideContextSize = 56
+const (
+	wideContextPixelOp = 28
+	wideContextXorMode = 44
+	wideContextSize    = 56
+)
 
 func (client *Client) initWideContext(pointer uint32) int32 {
 	if pointer == 0 {
@@ -34,7 +38,7 @@ func (client *Client) transferWideContext(pointer, field, value, slot uint32) in
 	case grpFieldAlpha:
 		offset, count = 24, 1
 	case grpFieldPixelOp:
-		offset, count = 28, 1
+		offset, count = wideContextPixelOp, 1
 	case grpFieldParam1:
 		offset, count = 32, 1
 	case grpFieldFont:
@@ -42,7 +46,7 @@ func (client *Client) transferWideContext(pointer, field, value, slot uint32) in
 	case grpFieldStyle:
 		offset, count = 40, 1
 	case grpFieldXorMode:
-		offset, count = 44, 1
+		offset, count = wideContextXorMode, 1
 	case grpFieldOffset:
 		offset, count = 48, 2
 	default:

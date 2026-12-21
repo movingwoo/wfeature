@@ -666,10 +666,14 @@ func (context *graphicsContext) rect(x, y, width, height int, color uint16) {
 	if width <= 0 || height <= 0 {
 		return
 	}
-	context.line(x, y, x+width-1, y, color)
-	context.line(x, y+height-1, x+width-1, y+height-1, color)
-	context.line(x, y, x, y+height-1, color)
-	context.line(x+width-1, y, x+width-1, y+height-1, color)
+	if width <= 2 || height <= 2 {
+		context.fill(x, y, width, height, color)
+		return
+	}
+	context.fill(x, y, width, 1, color)
+	context.fill(x, y+height-1, width, 1, color)
+	context.fill(x, y+1, 1, height-2, color)
+	context.fill(x+width-1, y+1, 1, height-2, color)
 }
 
 // polygon outlines or fills a closed polygon given as the parallel coordinate

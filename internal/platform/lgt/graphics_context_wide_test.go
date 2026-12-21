@@ -7,6 +7,22 @@ import (
 	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 )
 
+// The XOR word lies beyond the alpha and pixel operation. An incomplete
+// context must fail the mode change before any of those fields are written.
+func TestWideAlphaRequiresAWritableXorField(t *testing.T) {
+	client := fixtureClient(t)
+	client.wideGraphicsContexts = true
+	pointer := stackBase + uint32(stackSize) - 44
+	if got := client.transferContextFieldFor(t, pointer, grpFieldAlpha, 128); got != wipiError {
+		t.Fatalf("setting alpha on a truncated context returned %d", got)
+	}
+	for _, offset := range []uint32{24, 28, 32} {
+		if got, err := client.readWord(pointer + offset); err != nil || got != 0 {
+			t.Fatalf("context word %d = %#x, %v; want zero", offset, got, err)
+		}
+	}
+}
+
 func TestWideContextKeepsSignedOffsetsAndDirectCallbackSeparate(t *testing.T) {
 	client := fixtureClient(t)
 	client.wideGraphicsContexts = true
