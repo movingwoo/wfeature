@@ -816,3 +816,61 @@ test("a register-controlled hat damps only its own lane even when the MIDI key d
   assert.ok(target.ended.includes(1));
   assert.ok(!target.ended.includes(2));
 });
+
+test("high FM sidebands are filtered before returning to the output rate", () => {
+  for (const rate of [44100, 48000]) {
+    const target = new FMSynth(rate);
+    // At 48 kHz the 12 kHz carrier and 18 kHz modulator produce a
+    // 6 kHz sideband and a 30 kHz one that would fold back to 18 kHz.
+    define(target, encode(0, [operator({ multiple: 15, totalLevel: 42 }), operator({ multiple: 10 })]));
+    target.handle({ op: "lane", lane: 0, ratio: rate / (40 * 440) });
+    on(target);
+    const out = new Float32Array(4096);
+    target.render([out], out.length, 0);
+    const body = out.subarray(256);
+    const low = toneLevel(body, 5 / 40), folded = toneLevel(body, 15 / 40);
+    assert.ok(low > 0.06 && low < 0.09, `sideband level ${low}`);
+    assert.ok(folded < low / 10, `folded sideband ${folded} at ${rate}`);
+    assert.ok(toneLevel(body, 10 / 40) > 0.20);
+  }
+});
+
+test("oversampled FM preserves output timing across calls, bends and a cut", () => {
+  const play = split => {
+    const target = synth();
+    define(target, encode(1, [operator({ multiple: 15 }), operator()]));
+    on(target);
+    target.handle({ op: "bend", lane: 0, ratio: 2000 / 440, at: 64 / RATE });
+    target.handle({ op: "cut", id: 1, at: 960 / RATE, fade: 32 / RATE });
+    const out = new Float32Array(1024);
+    target.render([out], split, 0);
+    target.render([out.subarray(split)], out.length - split, split / RATE);
+    assert.deepEqual(target.ended, [1]);
+    return out;
+  };
+  const out = play(1024);
+  assert.deepEqual(play(163), out);
+  assert.ok(peak(out.subarray(976, 989)) > 0);
+  assert.equal(peak(out.subarray(992)), 0);
+  const body = out.subarray(192, 960);
+  assert.ok(Math.abs(toneLevel(body, 1 / 24) - 0.25) < 0.003);
+  assert.ok(toneLevel(body, 3 / 8) < 0.025);
+});
+
+test("oversampling selects high harmonics and strong modulation and resets on reuse", () => {
+  const target = synth();
+  const play = (data, pitch) => {
+    define(target, data);
+    on(target, { pitch, at: target.time });
+    render(target, BLOCK / RATE, target.time);
+    const oversampled = target.findVoice(1).oversample;
+    target.handle({ op: "cut", id: 1, at: target.time, fade: 0 });
+    render(target, BLOCK / RATE, target.time);
+    return oversampled;
+  };
+  assert.ok(play(sine({ multiple: 8, wave: 6 }), 69));
+  assert.ok(!play(sine({ multiple: 8 }), 69));
+  assert.ok(play(encode(0, [operator({ multiple: 3 }), operator()]), 69));
+  assert.ok(!play(encode(0, [operator({ multiple: 3, totalLevel: 42 }), operator()]), 69));
+  assert.ok(!play(sine({ wave: 6 }), 60));
+});

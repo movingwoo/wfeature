@@ -56,6 +56,18 @@ const CARRIERS = [[1], [0, 1], [0, 1, 2, 3], [3], [3], [1, 3], [0, 3], [0, 2, 3]
 // Envelopes, LFOs and pitch modulation move this many samples at a time, the
 // gain ramping linearly between; only phase and waveform run every sample.
 const CONTROL_SAMPLES = 8;
+// At twice the output rate the low-pass cutoff is a quarter cycle per
+// sample. The 33-tap Blackman-windowed sinc has zero even taps except
+// the centre. Store just one side and normalise for unity gain at DC.
+const halfBand = new Float64Array(8);
+let halfSum = 0;
+for (let i = 0; i < halfBand.length; i++) {
+  const n = 2 * i + 1, angle = Math.PI * n / 16;
+  const window = 0.42 + 0.5 * Math.cos(angle) + 0.08 * Math.cos(2 * angle);
+  halfBand[i] = Math.sin(Math.PI * n / 2) * window / (Math.PI * n);
+  halfSum += halfBand[i];
+}
+for (let i = 0; i < halfBand.length; i++) halfBand[i] *= 0.25 / halfSum;
 // A voice whose every carrier is this far below full scale, envelope and
 // total level together, is over: about -92 dBFS at the page's output level.
 // Rendering a long release tail below it costs as much as an audible note.
@@ -404,6 +416,7 @@ class Voice {
     // The last two outputs of each operator, for feedback.
     this.out1 = new Float64Array(4);
     this.out2 = new Float64Array(4);
+    this.history = new Float64Array(32);
     this.active = false;
     this.sampled = false;
     this.looping = false;
@@ -425,7 +438,7 @@ export class FMSynth {
     this.onEnded = () => {};
     this.time = 0;
     // Working buffers for one control period of each operator.
-    this.scratch = Array.from({ length: 4 }, () => new Float64Array(CONTROL_SAMPLES));
+    this.scratch = Array.from({ length: 4 }, () => new Float64Array(2 * CONTROL_SAMPLES));
   }
 
   // handle applies an immediate command or queues a timed one. A note-on
@@ -631,7 +644,8 @@ export class FMSynth {
         operator.stage = operator.sustainDb === 0 ? SUSTAIN : DECAY;
       }
     }
-    this.tune(voice);
+    voice.oversample = false;
+    this.tune(voice, true);
     const age = (command.age ?? 0) + Math.max(0, lateSeconds);
     if (patch.samples) {
       // EP is exclusive. Some kits leave only a frame or two after LP.
@@ -645,12 +659,28 @@ export class FMSynth {
     if (age > 0) for (let index = 0; index < voice.count; index++) this.advance(voice.operators[index], age * rate);
   }
 
-  tune(voice) {
+  tune(voice, starting = false) {
     const lane = this.lanes[voice.lane];
     const ratio = voice.drum ? 1 : lane.ratio;
     for (let index = 0; index < voice.count; index++) {
       const operator = voice.operators[index];
       operator.increment = voice.frequency * operator.multiple * ratio / this.sampleRate;
+      // Estimate the upper sidebands of a sine modulator from its peak
+      // phase deviation in radians. Rich waves and strong feedback can
+      // cross Nyquist at much lower fundamentals. Leave noise kits alone.
+      if (voice.oversample || voice.sampled || voice.patch.drum || operator.stage === OFF) continue;
+      const source = voice.patch.operators[index];
+      const rich = source.wave !== 0 || (index % 2 === 0 && source.feedback >= 4);
+      const width = CARRIERS[voice.algorithm].includes(index) ? 1 :
+        1 + 2 * Math.PI * MODULATION_CYCLES * GAIN[Math.round(operator.staticDb * GAIN_STEPS)];
+      if (operator.increment * width >= 0.45 || (rich && operator.increment >= 1 / 16)) {
+        // Keep the higher rate for this note. A bend can cross the
+        // threshold repeatedly. Fade in the FIR delay on the first one.
+        voice.oversample = true;
+        voice.history.fill(0);
+        voice.head = 0;
+        voice.blend = starting ? 0 : 32;
+      }
     }
   }
 
@@ -801,7 +831,8 @@ export class FMSynth {
   // carrier reads them. This saves a separate pass over each control period.
   runOperator(voice, index, count, modulation, output) {
     const operator = voice.operators[index];
-    const step = operator.step, gainStep = operator.gainStep;
+    const scale = voice.oversample ? 0.5 : 1;
+    const step = operator.step * scale, gainStep = operator.gainStep * scale;
     const { samples, shift } = operator.wave;
     const mask = samples.length - 1;
     const feedback = index === 0 || index === 2 ? operator.feedback * 0.5 : 0;
@@ -879,10 +910,36 @@ export class FMSynth {
     return !voice.looping && position >= samples.length;
   }
 
+  // Sum carriers before filtering. Each pair produces one output in
+  // place. Keep the history across control periods and render calls.
+  decimate(voice, count, first, second, third, fourth) {
+    const history = voice.history;
+    let head = voice.head;
+    for (let i = 0; i < count; i++) {
+      let value = first[i];
+      if (second !== null) value += second[i];
+      if (third !== null) value += third[i];
+      if (fourth !== null) value += fourth[i];
+      head = (head + 1) & 31;
+      history[head] = value;
+      if (!(i & 1)) continue;
+      const centre = head - 16;
+      let filtered = 0.5 * history[centre & 31];
+      for (let j = 0; j < halfBand.length; j++) {
+        const n = 2 * j + 1;
+        filtered += halfBand[j] * (history[(centre - n) & 31] + history[(centre + n) & 31]);
+      }
+      if (voice.blend) filtered += (value - filtered) * (voice.blend-- / 32);
+      first[i >> 1] = filtered;
+    }
+    voice.head = head;
+  }
+
   // renderChunk renders count samples of a voice into its lane through the
   // algorithm's connections and the voice's level and fade. It answers true
   // when a fade has finished the voice.
   renderChunk(voice, lane, offset, count) {
+    if (voice.oversample) count *= 2;
     const a = this.scratch[0], b = this.scratch[1], c = this.scratch[2], d = this.scratch[3];
     let first = null, second = null, third = null, fourth = null;
     if (voice.operators[0].wave === WAVES[WAVE_BRIGHT_NOISE]) this.renderBrightNoise(voice.operators[0], count, a);
@@ -933,6 +990,11 @@ export class FMSynth {
         this.runOperator(voice, 2, count, b, c);
         this.runOperator(voice, 3, count, null, d);
         first = a; second = c; third = d;
+    }
+    if (voice.oversample) {
+      this.decimate(voice, count, first, second, third, fourth);
+      count /= 2;
+      second = third = fourth = null;
     }
     const level = voice.level;
     const envelope = voice.patch.rateRatio ? voice.operators[2] : null;
