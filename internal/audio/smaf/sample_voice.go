@@ -8,6 +8,7 @@ const (
 	romVoiceVersion       = 4
 	romVoiceBytes         = 10
 	ignoreKeyOff          = 1 << 3
+	sustainWithPedal      = 1 << 1
 	sampleHeaderBytes     = 13
 	maxSampleBlockBytes   = 8 << 10
 	// MaxSampleVoiceBytes bounds all compressed instruments in one sound,
@@ -42,6 +43,17 @@ func DrumUsesKeyOff(data []byte) bool {
 		return data[1]&ignoreKeyOff == 0
 	}
 	return false
+}
+
+// SampleIgnoresPedal reports whether this melodic loop lacks SUS. The
+// renderer treats the last two frames or fewer as a one-shot instead.
+func SampleIgnoresPedal(data []byte) bool {
+	if !IsSampleVoice(data) || !ValidVoiceEncoding(data) || data[4]&sustainWithPedal != 0 {
+		return false
+	}
+	loop := binary.BigEndian.Uint16(data[9:])
+	end := binary.BigEndian.Uint16(data[11:])
+	return end-loop > 2
 }
 
 func validSampleRegisters(data []byte) bool {

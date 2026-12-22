@@ -14,6 +14,7 @@
 // of the synthesizer through its volume, pan and sound gain.
 
 import { FMHost } from "./fm-host.js";
+import { sampleIgnoresPedal } from "./fm-synth.js";
 
 // Held notes that sound together; the server's output budget matches it.
 export const MAX_VOICES = 32;
@@ -141,6 +142,7 @@ export class PageAudio {
     this.fm = null;
     this.fmSources = new Map();
     this.drumKeys = new Map();
+    this.loopsWithoutSustain = new Map();
     this.nextVoiceId = 0;
     this.timing = null;
     this.activationCheck = null;
@@ -846,6 +848,14 @@ export class PageAudio {
   defineVoice(slot, data, sound = 0) {
     if (!Number.isInteger(slot) || slot < 1 || slot > 255 || !data) return;
     if (!this.ensure()) return;
+    let slots = this.loopsWithoutSustain.get(sound);
+    if (sampleIgnoresPedal(data)) {
+      if (!slots) this.loopsWithoutSustain.set(sound, slots = new Set());
+      slots.add(slot);
+    } else if (slots) {
+      slots.delete(slot);
+      if (!slots.size) this.loopsWithoutSustain.delete(sound);
+    }
     this.synthesizer()?.post({ op: "define", sound, slot, data });
   }
 
@@ -894,6 +904,7 @@ export class PageAudio {
     output.voices++;
     output.lastUsed = now;
     if (drum) held.slotEnd = now + DRUM_SLOT - age;
+    else if (own && this.loopsWithoutSustain.get(sound)?.has(voice)) held.ignorePedal = true;
     this.voices.set(key, held);
     this.sources.set(source, held);
     this.fmSources.set(id, source);
@@ -927,7 +938,7 @@ export class PageAudio {
     }
     const voice = this.voices.get(key);
     if (!voice) return;
-    if (this.channelsFor(sound)[channel].sustain >= 64) {
+    if (!voice.ignorePedal && this.channelsFor(sound)[channel].sustain >= 64) {
       voice.deferred = true;
       return;
     }
@@ -1236,6 +1247,7 @@ export class PageAudio {
     // Notes already scheduled keep the voices they resolved; later notes of
     // this owner name voices it defines again.
     this.fm?.post({ op: "forget", sound });
+    this.loopsWithoutSustain.delete(sound);
     for (const [key, source] of this.drumKeys) {
       if (this.sources.get(source)?.sound === sound) this.drumKeys.delete(key);
     }
@@ -1290,6 +1302,7 @@ export class PageAudio {
     this.scheduledTime = null;
     this.voices.clear();
     this.drumKeys.clear();
+    this.loopsWithoutSustain.clear();
     this.fm?.post({ op: "reset" });
     for (const [source, voice] of this.sources) {
       try { source.stop(); } catch { /* The source may already have ended. */ }

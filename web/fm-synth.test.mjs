@@ -874,3 +874,27 @@ test("oversampling selects high harmonics and strong modulation and resets on re
   assert.ok(!play(encode(0, [operator({ multiple: 3, totalLevel: 42 }), operator()]), 69));
   assert.ok(!play(sine({ wave: 6 }), 60));
 });
+
+test("XOF lets a fading sample loop finish but a stationary loop still releases", () => {
+  const play = ({ flags = 0xba, decay = 11, level = 3, gate = true, age = 0, all = false } = {}) => {
+    const target = synth();
+    const data = sampleVoice([0x77, 0x77, 0x77, 0x77], { rate: RATE, loop: 0, flags });
+    data[5] |= decay;
+    data[6] |= level;
+    define(target, data);
+    on(target, { pitch: 60, age });
+    if (gate) target.handle({ op: "off", at: 0.002, id: 1, allNotesOff: all });
+    const out = render(target, 0.08);
+    assert.deepEqual(target.ended, [1]);
+    assert.equal(peak(out.subarray(-BLOCK)), 0);
+    return out;
+  };
+  const held = play({ gate: false });
+  assert.ok(peak(held.subarray(320, 480)) > 0.001);
+  assert.equal(peak(play({ flags: 0xb2 }).subarray(320)), 0);
+  assert.equal(peak(play({ all: true }).subarray(320)), 0);
+  assert.equal(peak(play({ decay: 0 }).subarray(320)), 0);
+  assert.equal(peak(play({ age: 1 })), 0);
+  assert.deepEqual(play(), held);
+  assert.deepEqual(play({ decay: 0, level: 0 }), play({ decay: 0, level: 0, gate: false }));
+});

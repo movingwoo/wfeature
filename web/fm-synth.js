@@ -199,12 +199,27 @@ const sampleOperator = data => op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, d
 // All notes using a patch read the same signed 16-bit frames.
 const ADPCM_SCALE = [230, 230, 230, 230, 307, 409, 512, 614];
 const SAMPLE_HEADER = 13;
-const decodeSampleVoice = data => {
+const sampleHeader = data => {
   if (data.length <= SAMPLE_HEADER || data.length > SAMPLE_HEADER + 8192) return null;
   const rate = data[1] << 8 | data[2];
   const loop = data[9] << 8 | data[10], end = data[11] << 8 | data[12];
   if (!validSampleRegisters(data, rate) ||
       loop > end || !end || end > 2 * (data.length - SAMPLE_HEADER)) return null;
+  return { rate, loop, end };
+};
+
+// PageAudio needs the loop's SUS bit when deciding which keys to hold.
+// Validate just the header here, leaving ADPCM decoding to the renderer.
+export const sampleIgnoresPedal = data => {
+  if (data?.[0] !== 2 || data[4] & 2) return false;
+  const header = sampleHeader(data);
+  return !!header && header.end - header.loop > 2;
+};
+
+const decodeSampleVoice = data => {
+  const header = sampleHeader(data);
+  if (!header) return null;
+  const { rate, loop, end } = header;
   const samples = new Int16Array(end);
   let step = 127, level = 0;
   for (let i = 0; i < end; i++) {
@@ -652,9 +667,14 @@ export class FMSynth {
       // Repeating a constant or alternating pair would introduce DC or a
       // whistle. Treat those tails and percussion as single strikes.
       voice.looping = !voice.drum && patch.samples.length - patch.loop > 2;
-      if (voice.looping) voice.operators[0].ignoreKeyOff = false;
+      // XOF lets the envelope run after key-off. A stalled decay or a
+      // sustained audible level would leave the loop running forever.
+      const carrier = voice.operators[0];
+      const reachesSustain = carrier.sustainDb === 0 || carrier.decayStep > 0;
+      const fades = carrier.sustainStep > 0 || carrier.sustainDb + carrier.staticDb >= AUDIBLE_DB;
+      if (voice.looping && !(reachesSustain && fades)) carrier.ignoreKeyOff = false;
       voice.wrapped = false;
-      voice.position = age * rate * voice.operators[0].increment;
+      voice.position = age * rate * carrier.increment;
     }
     if (age > 0) for (let index = 0; index < voice.count; index++) this.advance(voice.operators[index], age * rate);
   }

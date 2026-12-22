@@ -383,3 +383,51 @@ func TestRemappedDrumsStaySeparateUntilMIDIFallback(t *testing.T) {
 		t.Fatalf("ordinary MIDI calls %v", legacy.calls)
 	}
 }
+
+func TestSampleLoopSustainAcrossReconstruction(t *testing.T) {
+	patch := func(flags byte) []byte {
+		return []byte{2, 0x1f, 0x40, 0, flags, 0xf0, 0xf0, 0, 0, 0, 0, 0, 6, 1, 2, 3}
+	}
+	for _, name := range []string{"note off", "all notes off"} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(10, 0)
+			clock := func() time.Time { return now }
+			audio := NewAudioWithClock(&voiceResumeProbe{}, clock)
+			events := []smaf.Event{
+				{Type: smaf.EventVoice, Program: 1, SysEx: patch(0)},
+				{Type: smaf.EventVoice, Program: 2, SysEx: patch(2)},
+				{Type: smaf.EventControlChange, Control: 64, Value: 127},
+				{Type: smaf.EventNoteOn, Note: 60, Program: 1, Value: 60, Velocity: 100},
+				{Type: smaf.EventNoteOn, Note: 62, Program: 2, Value: 62, Velocity: 100},
+			}
+			if name == "note off" {
+				events = append(events, smaf.Event{Time: 20, Type: smaf.EventNoteOff, Note: 60}, smaf.Event{Time: 20, Type: smaf.EventNoteOff, Note: 62})
+			} else {
+				events = append(events, smaf.Event{Time: 20, Type: smaf.EventControlChange, Control: 123})
+			}
+			loadOwnedAudio(t, audio, append(events, smaf.Event{Time: 200, Type: smaf.EventControlChange, Control: 64}, smaf.Event{Time: 500, Type: smaf.EventEnd}))
+			audio.Advance(0)
+			now = now.Add(100 * time.Millisecond)
+			audio.Advance(100 * time.Millisecond)
+			saved := captureOwnedAudio(t, audio)
+			if notes := saved.Output.Notes; len(notes) != 1 || notes[0].Voice != 2 || !notes[0].Released {
+				t.Fatalf("pedal held the wrong notes: %+v", notes)
+			}
+			sink := &voiceResumeProbe{}
+			restored, err := NewAudioFromStateWithClock(saved, sink, clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored.ActivateOutputClock()
+			restored.ResumeOutput()
+			if len(sink.resumed) != 1 || sink.resumed[0].Voice != 2 || sink.resumed[0].Age != 100*time.Millisecond {
+				t.Fatalf("restored the wrong notes: %+v", sink.resumed)
+			}
+			now = now.Add(100 * time.Millisecond)
+			restored.Advance(200 * time.Millisecond)
+			if notes := captureOwnedAudio(t, restored).Output.Notes; len(notes) != 0 {
+				t.Fatalf("pedal up kept notes: %+v", notes)
+			}
+		})
+	}
+}

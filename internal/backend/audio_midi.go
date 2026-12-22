@@ -73,6 +73,10 @@ func (output *audioOutput) releaseNote(channel, note uint8) {
 	for index := range output.notes {
 		current := &output.notes[index]
 		if current.Sound == output.sound && current.Channel == channel && current.Note == note {
+			if smaf.SampleIgnoresPedal(output.voices[current.Sound][current.Voice]) {
+				output.removeNote(channel, note)
+				return
+			}
 			current.Released = true
 		}
 	}
@@ -87,7 +91,8 @@ func (output *audioOutput) releaseSustained(channel uint8) {
 func (output *audioOutput) stopChannel(channel uint8, immediate bool) {
 	deferRelease := !immediate && channel != 9 && output.currentChannels()[channel].Sustain >= 64
 	output.notes = slices.DeleteFunc(output.notes, func(note audioOutputNote) bool {
-		return note.Sound == output.sound && note.Channel == channel && !deferRelease
+		return note.Sound == output.sound && note.Channel == channel &&
+			(!deferRelease || smaf.SampleIgnoresPedal(output.voices[note.Sound][note.Voice]))
 	})
 	if deferRelease {
 		for index := range output.notes {
