@@ -6,6 +6,7 @@
 // in its canonical encoding); this file plays them, and plays its own small set
 // of FM stand-ins for the programs and drum keys a file leaves to the chip's
 // built-in bank.
+// A score's sampled instruments share these lanes and the same note budget.
 //
 // One synthesizer renders every note into one of FM_LANES mono outputs, one per
 // sound channel the page has open. The page keeps routing each lane through
@@ -50,8 +51,8 @@ const BASIC_OCTAVE_SEMITONES = [12, 0, -12, -24];
 const MODULATION_WHEEL_CENTS = 50;
 const OUTPUT_LEVEL = 0.25;
 // The stand-in drums use noise, which no file voice can name.
-const WAVE_NOISE = 32;
-const CARRIERS = [[1], [0, 1], [0, 1, 2, 3], [3], [3], [1, 3], [0, 3], [0, 2, 3]];
+const WAVE_NOISE = 32, WAVE_BRIGHT_NOISE = 33;
+const CARRIERS = [[1], [0, 1], [0, 1, 2, 3], [3], [3], [1, 3], [0, 3], [0, 2, 3], [0]];
 // Envelopes, LFOs and pitch modulation move this many samples at a time, the
 // gain ramping linearly between; only phase and waveform run every sample.
 const CONTROL_SAMPLES = 8;
@@ -116,6 +117,7 @@ const waveAt = (wave, phase) => {
 const WAVES = [];
 WAVES[0] = { samples: SINE, shift: 0 };
 WAVES[WAVE_NOISE] = { samples: new Float32Array(0), shift: 0 };
+WAVES[WAVE_BRIGHT_NOISE] = { samples: new Float32Array(0), shift: 0 };
 const prepareWave = wave => {
   if (WAVES[wave]) return;
   // The three user slots share wave 7 until their sample data is supported.
@@ -136,7 +138,11 @@ const prepareWave = wave => {
 // decodeVoice reads the canonical encoding the server sends: a version byte,
 // algorithm, LFO and basic octave, then seventeen bytes per operator. Anything
 // out of range is refused, so a voice that would misbehave never plays.
+// That FM layout is version 1. Versions 2 and 3 select a compressed sample
+// and a substitute drum respectively.
 export const decodeVoice = data => {
+  if (data?.[0] === 2) return decodeSampleVoice(data);
+  if (data?.length === 2 && data[0] === 3) return ROM_DRUMS[data[1]] ?? null;
   if (!data || data.length < 4 || data[0] !== 1 || data[1] > 7 || data[2] > 3 || data[3] > 3) return null;
   const algorithm = data[1];
   const count = algorithm < 2 ? 2 : 4;
@@ -159,6 +165,7 @@ export const decodeVoice = data => {
 // Stand-in voices for what a file leaves to the chip's own bank. Built here,
 // in the same terms as a file's voices, and only ever an approximation: one
 // voice per General MIDI family and one per drum group.
+// Individual programs can override their family default.
 const op = (multiple, totalLevel, attack, decay, sustainLevel, sustainRate, release, extra = {}) => ({
   multiple, detune: 0, totalLevel, attack, decay, sustainRate, release, sustainLevel, keyScaleLevel: 0,
   keyScaleRate: false, wave: 0, feedback: 0, tremolo: false, tremoloDepth: 0, vibrato: false, vibratoDepth: 0,
@@ -166,6 +173,38 @@ const op = (multiple, totalLevel, attack, decay, sustainLevel, sustainRate, rele
 });
 const voice = (algorithm, operators, extra = {}) => ({ algorithm, lfo: 2, basicOctave: 1, operators, ...extra });
 const vibrato = { vibrato: true, vibratoDepth: 1 };
+
+// Compressed mono ADPCM-B in a voice slot. Match smaf.DecodeADPCM:
+// low nibble first, rounding each contribution to the difference separately.
+// All notes using a patch read the same signed 16-bit frames.
+const ADPCM_SCALE = [230, 230, 230, 230, 307, 409, 512, 614];
+const SAMPLE_HEADER = 13;
+const decodeSampleVoice = data => {
+  if (data.length <= SAMPLE_HEADER || data.length > SAMPLE_HEADER + 8192) return null;
+  const rate = data[1] << 8 | data[2];
+  const loop = data[9] << 8 | data[10], end = data[11] << 8 | data[12];
+  if (!rate || rate > 48000 || data[3] > 3 || !(data[6] >> 4) ||
+      loop > end || !end || end > 2 * (data.length - SAMPLE_HEADER)) return null;
+  const samples = new Int16Array(end);
+  let step = 127, level = 0;
+  for (let i = 0; i < end; i++) {
+    const nibble = (data[SAMPLE_HEADER + (i >> 1)] >> (4 * (i & 1))) & 15;
+    let delta = step >> 3;
+    if (nibble & 1) delta += step >> 2;
+    if (nibble & 2) delta += step >> 1;
+    if (nibble & 4) delta += step;
+    level = Math.max(-32768, Math.min(32767, level + (nibble & 8 ? -delta : delta)));
+    step = Math.max(127, Math.min(24576, (ADPCM_SCALE[nibble & 7] * step) >> 8));
+    samples[i] = level;
+  }
+  // A single carrier uses the existing envelope, modulation and gain path.
+  const carrier = op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, data[6] & 15, data[4] >> 4, data[5] >> 4, {
+    keyScaleLevel: data[7] & 3, keyScaleRate: !!(data[4] & 1), ignoreKeyOff: !!(data[4] & 8),
+    tremolo: !!(data[8] & 16), tremoloDepth: (data[8] >> 5) & 3,
+    vibrato: !!(data[8] & 1), vibratoDepth: (data[8] >> 1) & 3,
+  });
+  return voice(8, [carrier], { rate, samples, loop, lfo: data[3] });
+};
 
 const FAMILY_VOICES = [
   voice(0, [op(1, 30, 15, 5, 6, 3, 6, { feedback: 3, keyScaleRate: true }), op(1, 0, 15, 3, 9, 2, 6, { keyScaleRate: true })]), // piano
@@ -186,37 +225,99 @@ const FAMILY_VOICES = [
   voice(0, [op(1, 10, 12, 0, 0, 0, 6, { feedback: 7, wave: WAVE_NOISE }), op(1, 0, 12, 0, 0, 0, 6)]), // sound effects
 ];
 
+// Program-specific alternatives keep the same two-operator budget. For
+// struck and plucked sounds the hammer or pick excites fewer overtones on a
+// soft attack. The carrier still follows the ordinary velocity curve.
+const struck = (modulator, carrier) => voice(0, [modulator, carrier], { touch: true });
+const strings = (attack, brightness) => voice(0, [
+  op(1, brightness, attack, 3, 2, 0, 7, { feedback: 6, keyScaleLevel: 2 }),
+  op(1, 1, attack, 0, 0, 0, 7, vibrato),
+]);
+const lead = wave => voice(1, [
+  op(1, wave === 6 ? 6 : 1, 14, 0, 0, 0, 9, { wave }),
+  op(1, 18, 15, 9, 15, 9, 9),
+]);
+const PROGRAM_VOICES = {
+  0: struck(op(1, 29, 15, 6, 5, 3, 7, { feedback: 3, keyScaleLevel: 2 }), op(1, 0, 15, 3, 8, 2, 7, { keyScaleRate: true })), // acoustic piano
+  1: struck(op(3, 30, 15, 6, 6, 3, 7, { keyScaleLevel: 1 }), op(1, 0, 15, 3, 9, 2, 7, { keyScaleRate: true })), // bright piano
+  4: struck(op(7, 32, 15, 7, 9, 4, 7, { keyScaleLevel: 1 }), op(1, 0, 15, 4, 6, 2, 7)), // electric piano
+  5: struck(op(2, 30, 15, 6, 6, 3, 7), op(1, 1, 15, 4, 7, 2, 7, { tremolo: true })), // chorused piano
+  10: struck(op(6, 35, 15, 6, 9, 5, 6), op(1, 1, 15, 5, 6, 3, 6)), // music box
+  11: voice(0, [op(4, 39, 15, 6, 8, 5, 7), op(1, 1, 15, 4, 8, 2, 6, { tremolo: true, tremoloDepth: 2 })]), // vibraphone
+  12: struck(op(4, 26, 15, 9, 15, 8, 9), op(1, 0, 15, 6, 12, 5, 8)), // marimba
+  13: struck(op(3, 24, 15, 10, 15, 9, 9), op(1, 0, 15, 7, 15, 7, 9)), // xylophone
+  24: struck(op(2, 32, 15, 8, 9, 5, 8), op(1, 0, 15, 4, 7, 3, 7)), // nylon guitar
+  25: struck(op(3, 25, 15, 7, 6, 4, 8, { feedback: 3, keyScaleLevel: 1 }), op(1, 1, 15, 4, 6, 3, 7)), // steel guitar
+  26: struck(op(1, 32, 15, 6, 4, 4, 8), op(1, 1, 14, 4, 9, 3, 8, { wave: 16 })), // jazz guitar
+  27: struck(op(2, 28, 15, 7, 4, 3, 7, { feedback: 2 }), op(1, 1, 15, 4, 5, 2, 7)), // clean guitar
+  29: voice(0, [op(1, 27, 14, 5, 2, 1, 8, { feedback: 5 }), op(1, 2, 15, 3, 4, 2, 8, { wave: 8 })]), // overdrive
+  30: voice(0, [op(2, 30, 15, 5, 1, 1, 8, { feedback: 5 }), op(1, 3, 15, 3, 3, 1, 8, { wave: 24 })]), // distortion
+  33: struck(op(2, 27, 15, 7, 5, 4, 8, { feedback: 3 }), op(1, 0, 15, 4, 5, 3, 9)), // finger bass
+  38: voice(0, [op(1, 28, 15, 6, 3, 2, 9, { feedback: 5 }), op(1, 0, 15, 4, 2, 1, 9, { wave: 16 })]), // synth bass
+  46: struck(op(2, 33, 15, 7, 6, 4, 6), op(1, 0, 15, 4, 9, 3, 6, { keyScaleRate: true })), // harp
+  48: strings(8, 30),
+  49: strings(5, 34),
+  52: voice(1, [op(1, 3, 6, 0, 0, 0, 6, vibrato), op(2, 15, 5, 0, 0, 0, 6, { detune: 6, wave: 16 })]), // choir
+  57: voice(0, [op(1, 27, 9, 4, 2, 0, 8, { feedback: 5 }), op(1, 1, 10, 0, 0, 0, 8, vibrato)]), // trombone
+  58: voice(0, [op(1, 32, 9, 4, 3, 0, 7, { feedback: 4 }), op(1, 0, 9, 0, 0, 0, 8, { wave: 16 })]), // tuba
+  74: voice(0, [op(2, 38, 12, 7, 5, 0, 8), op(1, 0, 9, 0, 0, 0, 8, vibrato)]), // recorder
+  80: lead(6), // square
+  81: lead(24), // saw
+  87: voice(1, [op(0, 6, 15, 0, 0, 0, 9), op(1, 5, 15, 0, 0, 0, 9, { wave: 24 })]), // bass and lead
+  105: struck(op(3, 25, 15, 8, 10, 6, 8, { feedback: 4 }), op(1, 0, 15, 6, 10, 5, 8)), // banjo
+};
+
 const drum = (algorithm, operators, octave = 1) => voice(algorithm, operators, { basicOctave: octave, drum: true });
+// A brief modulator gives the beater a sharp strike. Its pitch fluctuation
+// dies well before the drum head. Hats pair high-passed noise with a short
+// metallic partial. The pedal leaves more ring than the closed stick hit.
+const hat = (level, decay, partial) => drum(1, [
+  op(1, level, 15, decay, 15, decay, decay, { wave: WAVE_BRIGHT_NOISE }),
+  op(partial, level + 7, 15, decay + 1, 15, 12, 12, { wave: 7 }),
+], 0);
 const DRUM_VOICES = {
-  kick: drum(0, [op(0, 10, 15, 9, 15, 9, 9), op(1, 0, 15, 7, 15, 7, 8)]),
-  snare: drum(1, [op(1, 6, 15, 10, 15, 9, 9, { wave: WAVE_NOISE }), op(2, 10, 15, 9, 15, 9, 9)]),
-  clap: drum(1, [op(1, 4, 15, 9, 15, 8, 9, { wave: WAVE_NOISE }), op(1, 63, 15, 15, 15, 15, 15)]),
-  closedHat: drum(1, [op(1, 10, 15, 12, 15, 12, 12, { wave: WAVE_NOISE }), op(1, 63, 15, 15, 15, 15, 15)]),
-  openHat: drum(1, [op(1, 12, 15, 8, 15, 7, 9, { wave: WAVE_NOISE }), op(1, 63, 15, 15, 15, 15, 15)]),
-  tom: drum(0, [op(1, 24, 15, 9, 15, 9, 9), op(2, 0, 15, 6, 15, 6, 8)]),
-  cymbal: drum(1, [op(1, 14, 15, 5, 15, 5, 6, { wave: WAVE_NOISE }), op(7, 20, 15, 5, 15, 5, 6, { feedback: 7 })]),
+  kick: drum(0, [op(3, 15, 15, 11, 15, 11, 11), op(1, 1, 15, 7, 12, 8, 9)]),
+  snare: drum(1, [op(1, 5, 15, 9, 15, 9, 9, { wave: WAVE_NOISE }), op(2, 7, 15, 10, 15, 10, 10, { wave: 16 })]),
+  electricSnare: drum(1, [op(1, 6, 15, 9, 15, 9, 9, { wave: WAVE_BRIGHT_NOISE }), op(3, 8, 15, 10, 15, 10, 10)]),
+  clap: drum(1, [op(1, 8, 15, 11, 15, 11, 11, { wave: WAVE_BRIGHT_NOISE }), op(1, 5, 15, 9, 15, 8, 9, { wave: WAVE_NOISE })]),
+  closedHat: hat(8, 11, 14),
+  pedalHat: hat(11, 10, 12),
+  openHat: hat(10, 8, 14),
+  shaker: hat(12, 10, 7),
+  tom: drum(0, [op(1, 24, 15, 10, 15, 10, 9), op(1, 1, 15, 7, 15, 7, 8)]),
+  cymbal: drum(1, [op(1, 13, 15, 6, 15, 6, 7, { wave: WAVE_BRIGHT_NOISE }), op(9, 19, 15, 8, 15, 8, 8, { feedback: 7, wave: 7 })]),
+  ride: drum(1, [op(1, 16, 15, 7, 15, 7, 8, { wave: WAVE_BRIGHT_NOISE }), op(12, 18, 15, 7, 15, 7, 8, { wave: 7 })]),
   metal: drum(0, [op(7, 18, 15, 8, 15, 8, 8, { feedback: 5 }), op(3, 0, 15, 8, 15, 8, 8)]),
   wood: drum(0, [op(3, 26, 15, 11, 15, 11, 11), op(1, 0, 15, 10, 15, 10, 10)], 0),
 };
 const drumGroup = key => {
   if (key === 35 || key === 36) return "kick";
-  if (key === 38 || key === 40) return "snare";
+  if (key === 38) return "snare";
+  if (key === 40) return "electricSnare";
   if (key === 39) return "clap";
-  if (key === 42 || key === 44) return "closedHat";
+  if (key === 42) return "closedHat";
+  if (key === 44) return "pedalHat";
+  if (key === 69 || key === 70 || key === 82) return "shaker";
   if (key === 46) return "openHat";
   if ([41, 43, 45, 47, 48, 50].includes(key)) return "tom";
-  if ([49, 51, 52, 53, 55, 57, 59].includes(key)) return "cymbal";
+  if ([51, 53, 59].includes(key)) return "ride";
+  if ([49, 52, 55, 57].includes(key)) return "cymbal";
   if ([56, 67, 68, 80, 81].includes(key)) return "metal";
   return key < 35 ? "kick" : "wood";
 };
 
 export const fallbackVoice = (program, drumKey) =>
-  drumKey === undefined ? FAMILY_VOICES[(program >> 3) & 15] : DRUM_VOICES[drumGroup(drumKey)];
+  drumKey === undefined ? PROGRAM_VOICES[program] ?? FAMILY_VOICES[(program >> 3) & 15] : DRUM_VOICES[drumGroup(drumKey)];
+
+// The seven ROM selectors in scores also occur on ordinary kit keys.
+// Use those keys' own stand-ins at their usual pitch for extended keys.
+const ROM_DRUMS = [36, 38, 45, 42, 46, 51, 49].map(key => ({ ...fallbackVoice(0, key), pitch: key }));
 
 // One operator's running state.
 class Operator {
   constructor() {
     this.phase = 0;
+    this.seed = 0;
     this.increment = 0;
     this.attenuation = SILENT_DB;
     this.stage = OFF;
@@ -230,6 +331,9 @@ class Voice {
     this.out1 = new Float64Array(4);
     this.out2 = new Float64Array(4);
     this.active = false;
+    this.sampled = false;
+    this.looping = false;
+    this.position = 0;
   }
 }
 
@@ -257,7 +361,9 @@ export class FMSynth {
     switch (command.op) {
       case "define": {
         const decoded = decodeVoice(command.data);
-        if (decoded) this.patches.set(`${command.sound}:${command.slot}`, decoded);
+        const key = `${command.sound}:${command.slot}`;
+        if (decoded) this.patches.set(key, decoded);
+        else this.patches.delete(key);
         return;
       }
       case "forget":
@@ -325,6 +431,7 @@ export class FMSynth {
 
   finish(voice) {
     voice.active = false;
+    voice.patch = null;
     this.onEnded(voice.id);
   }
 
@@ -376,19 +483,28 @@ export class FMSynth {
       voice = best;
     }
     const patch = command.patch;
-    const pitch = Math.max(0, Math.min(127, (command.pitch ?? 60) + BASIC_OCTAVE_SEMITONES[patch.basicOctave ?? 1]));
+    if (patch === DRUM_VOICES.closedHat || patch === DRUM_VOICES.pedalHat || patch === ROM_DRUMS[3]) {
+      for (const open of this.voices) {
+        if (open.active && open.lane === command.lane && (open.patch === DRUM_VOICES.openHat || open.patch === ROM_DRUMS[4])) this.cut(open, 0.005);
+      }
+    }
+    const pitch = Math.max(0, Math.min(127, (patch.pitch ?? command.pitch ?? 60) + BASIC_OCTAVE_SEMITONES[patch.basicOctave ?? 1]));
     voice.active = true;
     voice.id = command.id;
     voice.lane = command.lane;
     voice.algorithm = patch.algorithm;
-    voice.count = patch.algorithm < 2 ? 2 : 4;
+    voice.count = patch.operators.length;
     voice.patch = patch;
+    voice.sampled = !!patch.samples;
     voice.drum = command.drumKey !== undefined;
     voice.keyOn = true;
     // The chip's velocity curve is the square root of the velocity's
     // fraction: half velocity is about -3 dB, not -6 dB.
-    voice.level = OUTPUT_LEVEL * Math.sqrt(Math.max(0, Math.min(1, (command.velocity ?? 100) / 127)));
-    voice.frequency = 440 * 2 ** ((pitch - 69) / 12);
+    const velocity = Math.max(0, Math.min(1, (command.velocity ?? 100) / 127));
+    voice.level = OUTPUT_LEVEL * Math.sqrt(velocity);
+    voice.frequency = patch.samples
+      ? patch.rate * (voice.drum ? 1 : 2 ** ((pitch - 60) / 12))
+      : 440 * 2 ** ((pitch - 69) / 12);
     voice.fade = 1;
     voice.fadeStep = 0;
     voice.lfo = patch.lfo ?? 2;
@@ -407,6 +523,7 @@ export class FMSynth {
       operator.feedback = FEEDBACK_CYCLES[source.feedback];
       operator.ignoreKeyOff = source.ignoreKeyOff;
       operator.staticDb = source.totalLevel * 0.75 + KEY_SCALE_DB_PER_OCTAVE[source.keyScaleLevel] * Math.max(0, (pitch - 48) / 12);
+      if (patch.touch && index === 0) operator.staticDb += 12 * (1 - velocity);
       operator.vibratoCents = source.vibrato ? VIBRATO_CENTS[source.vibratoDepth] : 0;
       operator.tremoloDb = source.tremolo ? TREMOLO_DB[source.tremoloDepth] : 0;
       if (source.vibrato || source.tremolo) voice.hasLfo = true;
@@ -425,6 +542,7 @@ export class FMSynth {
       operator.releaseStep = step(Math.max(1, source.release));
       operator.sustainDb = source.sustainLevel === 15 ? 93 : source.sustainLevel * 3;
       operator.phase = 0;
+      if (source.wave === WAVE_BRIGHT_NOISE) operator.seed = command.id | 0;
       operator.gain = 0;
       operator.gainStep = 0;
       operator.step = 0;
@@ -437,6 +555,14 @@ export class FMSynth {
     }
     this.tune(voice);
     const age = (command.age ?? 0) + Math.max(0, lateSeconds);
+    if (patch.samples) {
+      // EP is exclusive. Some kits leave only a frame or two after LP.
+      // Repeating a constant or alternating pair would introduce DC or a
+      // whistle. Treat those tails and percussion as single strikes.
+      voice.looping = !voice.drum && patch.samples.length - patch.loop > 2;
+      if (voice.looping) voice.operators[0].ignoreKeyOff = false;
+      voice.position = age * rate * voice.operators[0].increment;
+    }
     if (age > 0) for (let index = 0; index < voice.count; index++) this.advance(voice.operators[index], age * rate);
   }
 
@@ -530,7 +656,7 @@ export class FMSynth {
           break;
         }
         const count = Math.min(voice.control, to - sample);
-        ended = this.renderChunk(voice, lane, sample, count);
+        ended = voice.sampled ? this.renderSample(voice, lane, sample, count) : this.renderChunk(voice, lane, sample, count);
         voice.control -= count;
         sample += count;
         if (ended) break;
@@ -571,6 +697,23 @@ export class FMSynth {
     return true;
   }
 
+  renderBrightNoise(operator, count, output) {
+    const gainStep = operator.gainStep;
+    // First difference of white noise. Keep the last value across blocks
+    // and seed each strike independently, including simultaneous hits.
+    let seed = operator.seed, last = operator.phase, gain = operator.gain;
+    for (let sample = 0; sample < count; sample++) {
+      seed = (Math.imul(1664525, seed) + 1013904223) | 0;
+      const value = seed / 4294967296;
+      output[sample] = (value - last) * gain;
+      gain += gainStep;
+      last = value;
+    }
+    operator.seed = seed;
+    operator.phase = last;
+    operator.gain = gain;
+  }
+
   // runOperator renders count samples of one operator into output, phase
   // modulated by the preceding operator's output (or null for none). Only
   // the first and third operators feed back into themselves.
@@ -583,6 +726,20 @@ export class FMSynth {
     const mask = samples.length - 1;
     const feedback = index === 0 || index === 2 ? operator.feedback * 0.5 : 0;
     let phase = operator.phase, gain = operator.gain;
+    if (feedback === 0 && mask >= 0) {
+      // No feedback history is read for this operator during this note.
+      for (let sample = 0; sample < count; sample++) {
+        phase += step;
+        if (phase >= 1) phase -= phase | 0;
+        const input = modulation === null ? 0 : modulation[sample] * MODULATION_CYCLES;
+        const position = ((phase + input) * SINE_SIZE) >>> shift;
+        output[sample] = gain > 0 ? samples[position & mask] * gain : 0;
+        gain += gainStep;
+      }
+      operator.phase = phase;
+      operator.gain = gain;
+      return;
+    }
     let previous = voice.out1[index], older = voice.out2[index];
     for (let sample = 0; sample < count; sample++) {
       phase += step;
@@ -607,13 +764,39 @@ export class FMSynth {
     voice.out2[index] = older;
   }
 
+  // Each hit owns only its fractional cursor and envelope. Stop at the
+  // declared end even if there is padding at the end of the ADPCM block.
+  renderSample(voice, lane, offset, count) {
+    const { samples, loop } = voice.patch;
+    const carrier = voice.operators[0];
+    let position = voice.position, gain = carrier.gain;
+    const level = voice.level / 32768;
+    for (let i = 0; i < count; i++) {
+      if (position >= samples.length) {
+        if (!voice.looping) return true;
+        // A high bend or a restored age may span many complete periods.
+        position = loop + (position - loop) % (samples.length - loop);
+      }
+      const index = position | 0;
+      const a = samples[index], b = index + 1 < samples.length ? samples[index + 1] : voice.looping ? samples[loop] : 0;
+      if (voice.fadeStep && (voice.fade -= voice.fadeStep) <= 0) return true;
+      if (lane) lane[offset + i] += (a + (b - a) * (position - index)) * gain * level * voice.fade;
+      position += carrier.step;
+      gain += carrier.gainStep;
+    }
+    voice.position = position;
+    carrier.gain = gain;
+    return !voice.looping && position >= samples.length;
+  }
+
   // renderChunk renders count samples of a voice into its lane through the
   // algorithm's connections and the voice's level and fade. It answers true
   // when a fade has finished the voice.
   renderChunk(voice, lane, offset, count) {
-    const [a, b, c, d] = this.scratch;
+    const a = this.scratch[0], b = this.scratch[1], c = this.scratch[2], d = this.scratch[3];
     let first = null, second = null, third = null, fourth = null;
-    this.runOperator(voice, 0, count, null, a);
+    if (voice.operators[0].wave === WAVES[WAVE_BRIGHT_NOISE]) this.renderBrightNoise(voice.operators[0], count, a);
+    else this.runOperator(voice, 0, count, null, a);
     switch (voice.algorithm) {
       case 0:
         this.runOperator(voice, 1, count, a, b);
@@ -662,6 +845,10 @@ export class FMSynth {
         first = a; second = c; third = d;
     }
     const level = voice.level;
+    if (lane && second === null && voice.fadeStep === 0) {
+      for (let sample = 0; sample < count; sample++) lane[offset + sample] += first[sample] * level;
+      return false;
+    }
     for (let sample = 0; sample < count; sample++) {
       let value = first[sample];
       if (second !== null) value += second[sample];

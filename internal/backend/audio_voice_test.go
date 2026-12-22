@@ -224,3 +224,42 @@ func TestAudioRestoreDefinesVoicesForAStoppedOwnersSoundingNote(t *testing.T) {
 		t.Fatalf("the sounding drum's voice was not defined again: events %+v, resumed %+v", sink.events, sink.resumed)
 	}
 }
+
+func TestSampledVoiceSurvivesCheckpointAsCompressedDefinitionBeforeNote(t *testing.T) {
+	data := []byte{2, 0x1f, 0x40, 1, 8, 0xf0, 0xf0, 4, 0, 0, 6, 0, 6, 1, 2, 3}
+	now := time.Unix(100, 0)
+	clock := func() time.Time { return now }
+	audio := NewAudioWithClock(&voiceResumeProbe{}, clock)
+	events := voicedScore()
+	events[0].SysEx = data
+	handle := loadOwnedAudio(t, audio, events)
+	audio.Advance(0)
+	saved := captureOwnedAudio(t, audio)
+	sink := &voiceResumeProbe{}
+	restored, err := NewAudioFromStateWithClock(saved, sink, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.ResumeOutput()
+	def := slices.IndexFunc(sink.events, func(e ownedAudioEvent) bool { return e.event.Type == smaf.EventVoice })
+	on := slices.IndexFunc(sink.events, func(e ownedAudioEvent) bool { return e.event.Type == smaf.EventNoteOn })
+	if def < 0 || on <= def || sink.events[def].sound != handle || !bytes.Equal(sink.events[def].event.SysEx, data) ||
+		len(sink.resumed) != 1 || sink.resumed[0].Voice != 1 {
+		t.Fatalf("restored voices = %+v", sink.events)
+	}
+	saved.Sounds[0].Events[0].SysEx[12] = 7
+	if _, err := NewAudioFromState(saved, nil); err == nil {
+		t.Fatal("restored an out-of-bounds sample end")
+	}
+}
+
+func TestSampledVoiceBudgetIncludesSharedWaveReferences(t *testing.T) {
+	patch := append([]byte{2, 0x1f, 0x40, 1, 8, 0xf0, 0xf0, 4, 0, 0, 6, 0, 6}, make([]byte, 8192)...)
+	events := []smaf.Event{{Type: smaf.EventVoice, Program: 1, SysEx: patch}, {Type: smaf.EventVoice, Program: 2, SysEx: patch}, {Time: 1, Type: smaf.EventEnd}}
+	if _, err := NewAudio(nil).LoadEvents(events[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewAudio(nil).LoadEvents(events); err == nil {
+		t.Fatal("accepted too many sampled voice bytes")
+	}
+}

@@ -30,7 +30,7 @@ const probingWebP = decodesLosslessWebP().then(decodes => { losslessWebP = decod
 export const sessionURL = () => {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const pictures = losslessWebP ? "&pictures=webp" : "";
-  return `${scheme}//${location.host}/api/session?protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1${pictures}`;
+  return `${scheme}//${location.host}/api/session?protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1&compactvoice=1${pictures}`;
 };
 
 // available reports whether this browser can hold a session at all. Everything

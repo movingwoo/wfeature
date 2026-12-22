@@ -61,6 +61,7 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 	}
 	var keys [16][128]bool
 	keyCount := 0
+	sampleBytes := 0
 	mark := func(channel, note uint8) {
 		if !keys[channel][note] {
 			keys[channel][note] = true
@@ -73,7 +74,13 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 			return audioResourceUsage{}, fmt.Errorf("audio events have an unsupported type or order")
 		}
 		if event.Type == smaf.EventVoice {
-			if _, ok := smaf.DecodeVoice(event.SysEx); !ok || event.Program == 0 {
+			if smaf.IsSampleVoice(event.SysEx) {
+				sampleBytes += len(event.SysEx)
+				if sampleBytes > smaf.MaxSampleVoiceBytes {
+					return audioResourceUsage{}, fmt.Errorf("%w: too many sampled voice bytes", ErrAudioResourceLimit)
+				}
+			}
+			if !smaf.ValidVoiceEncoding(event.SysEx) || event.Program == 0 {
 				return audioResourceUsage{}, fmt.Errorf("audio voice definition is invalid")
 			}
 		}

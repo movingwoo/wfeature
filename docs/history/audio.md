@@ -972,6 +972,184 @@ above it. Whether the timbres sound like a handset is the remaining question,
 and only listening answers it; renders of four songs are under
 `build/fm-listen/`.
 
+## Sampled instruments in mobile scores
+
+On 2026-12-22, at `48dc960`, an offline investigation traced the
+[voice selection](../audio.md#the-files-own-voices) that currently reaches
+the page with slot zero. Temporary Go overlays observed the raw bank,
+program, key and selected slot inside the decoder. A second pass through
+the ordinary decoder returned the same aggregate counts. Playback code
+and checkpoints were unchanged.
+
+The scan covered 743 local KTF, LGT and SKT archives, following nested
+ZIPs to four levels and deduplicating complete SMAF members by SHA-256.
+It found 13,792 distinct sounds. Ninety entries in two archives could not
+be opened. These are file counts and nonzero note-ons over a single
+decode of each file. They measure neither time in play nor audibility.
+
+Of 2,202,072 note-ons, 406,981 used stand-ins. Matching the active voice
+before General MIDI remapping gave the following split.
+
+| Source for a stand-in | Melody | Percussion | Total |
+| --- | ---: | ---: | ---: |
+| Sample present in the same file | 44,029 | 22,657 | 66,686 |
+| Chip ROM selection | 303 | 250,091 | 250,394 |
+| Remaining stand-ins | 79,359 | 10,542 | 89,901 |
+
+Only 2,759 of the 121,978 stand-in hits on keys 42, 44 and 46 selected
+local data. Another 115,723 selected ROM. Improving those hits requires
+better stand-ins even after local sample support.
+
+### Matching a voice to its samples
+
+The [MA-5 Authoring Tool manual, pp. 66–70](https://manuals.plus/m/66bfe529849a714a1d213edf827619a5c58de8170e50de271d0a9ea7e8cb2892.pdf#page=67)
+describes seven ROM waves, user wave IDs, the frequency at note 60 for a
+normal voice and equal loop and end points for a one-shot. The following
+byte layout is inferred from local files. Offsets exclude MIDI framing.
+
+- In `43 79 06|07 7F 01`, bytes 5–8 select bank MSB, bank LSB, program
+  and drum key. Look up the original key before the kit default. Using the
+  mapped key instead changed the selection of 2,094 local sample hits.
+  The same lookup reproduced every observed mobile FM slot's presence.
+- Byte 9 equal to 1 selected a 16-byte body. Unpack the data from byte
+  10 using the existing seven-bit convention for form `06`. Form `07`
+  stores it directly. Two other definitions had types 2 and 3 and
+  different lengths. Leave them out of this interpretation.
+- Within the body, read frequency, loop point and end point as big-endian
+  pairs at offsets 0, 11 and 13. Body byte 15 held either `80`–`86`
+  (8,445 ROM definitions) or a local ID (1,423 definitions). Masking off
+  the high bit would falsely match 19,870 ROM hits to local samples.
+- In `43 79 06|07 7F 03`, byte 5 is the local ID, byte 6 matches the
+  low two bits of body byte 3 and data starts at byte 7. Unpack only
+  form `06`. All 1,423 local definitions found their ID in that file.
+  With the ID shifted by one in either direction only 354 or 366 matched.
+  All observed definitions were at time zero. An implementation must
+  still scope IDs by owner and respect redefinitions in score order.
+
+Of 942 files with 1,400 wave blocks, 940 selected at least one block.
+Tag zero accounted for 66,575 hits. The end point was at most twice the
+unpacked byte length in all 1,418 tag-zero definitions, versus only 35
+with little-endian fields. There were 21,121 in-range one-shots, 34,186
+in-range loop candidates and 11,268 hits whose end point equalled the
+frame count. Keep that last boundary distinct from the last valid index.
+Tags 2 and 3 accounted for the other 111 local hits. Their coding and
+the exact loop boundary still need independent confirmation.
+
+### Decoder, transfer and replay checks
+
+The 347 distinct tag-zero payloads included 36 identical across the two
+packing forms. The existing ADPCM decoder's low-nibble-first order gave
+lower absolute DC offset on 342 of 347. Median absolute offset was 34
+signed 16-bit counts, versus 4,901 with the nibbles swapped. An isolated
+browser decoder matched all 1,555,756 Go samples in Chromium 153 and
+WebKit 26.6. In both engines, 59 distinct drum payload, rate and length
+combinations rendered twice through `PageAudio.waveBuffer` and a 48 kHz
+offline context. Every pair reused its buffer and produced nonzero output
+with maximum repeat error below `1e-8`. This tested sample conversion and
+reuse. Drum tuning, envelope levels and handset fidelity remain open.
+
+Loading the decoded scores into the backend and encoding the first batch
+with the protocol 2 collector already sent all 1,400 blocks as SysEx.
+Their median cost per fresh connection was 3,235 bytes and the maximum
+was 9,297. Re-encoding the same batch with definitions retained cost 5
+bytes per block. The page currently ignores SysEx. On six selected scores,
+capturing audio state, restoring it and decoding the reconstructed output
+on a fresh connection recovered the FM definitions and held notes but
+none of the sampled voice definitions or wave blocks. Simply interpreting
+the initial SysEx on the page would therefore fail after restoration.
+
+For a first playback test, 19,077 in-range one-shots were drums. Of these,
+12,927 hits in 220 scores used the last decoded frame as the end point
+and fit the existing 200 ms drum slot at the declared rate. For 3,869
+of them the gate also covered the entire sample. Use those to check
+pitch and level before deciding how key-off affects shorter gates.
+
+Keep lookup in Go, send selected compressed data once in place of raw
+setup for a capable page, and restore definitions before their notes.
+Retain the music mixer, note budget and per-owner stop semantics. A
+decoded Float32 copy of the selected tag-zero blocks would need a median
+22,480 bytes per score and at most 64,912, before Web Audio copies and
+object overhead. Using the current voiced note format adds two bytes per
+hit. Removing seven-bit packing could save 333,048 bytes across one cold
+pass of the 936 affected scores, against 133,150 extra note bytes. This
+estimate excludes new headers and reconnects. With a warm cache the note
+cost recurs. Measure complete sessions before changing the protocol.
+
+### Playback and cost after implementation
+
+The same 13,792 scores were decoded after adding
+[sampled instruments and substitutes](../audio.md#sampled-instruments-and-drum-selectors).
+Of the 66,686 notes selecting local waves, 24,791 play a single strike
+and 41,784 repeat a melodic loop. This counts the 22,632 supported
+percussion notes as strikes regardless of the loop fields. The 111
+remaining notes use tags 2 or 3. Of the strikes, 3,351 percussion notes
+have more than 200 ms of source data at the declared rate. Their tails
+can outlast the window for admitting a resumed hit.
+
+Seven substitute drums cover 95,965 hits on extended keys. Their choice
+and pitch follow the ordinary kit keys associated with those selectors
+in the files. The 27 individual program settings cover 53,423 of 79,568
+melodic notes still using substitutes. Three files lost 180 redundant
+ambience layers when their sampled instruments became available. All
+1,795,091 file-defined FM notes kept their source. Rendering 2,048 frames
+of each of 1,025 distinct FM definitions from the comparison packets
+gave identical output before and after, covering all eight algorithms.
+
+For each score, a local probe encoded one timed protocol 2 batch, then
+encoded it again with definitions retained. The collector received all
+events except PCM waves. The comparison excludes WebSocket framing,
+clock-only messages, pictures and the page download.
+
+| Encoding | First batch, bytes | Repeat, bytes |
+| --- | ---: | ---: |
+| Earlier FM support | 45,964,869 | 39,184,987 |
+| Versioned instruments without compact notes | 44,867,201 | 39,425,052 |
+| Versioned instruments with compact notes | 41,412,809 | 35,970,660 |
+
+Suppressing duplicate raw setup alone increased repeat traffic. Encoding
+the channel in the opcode when pitch equals note saved two bytes per
+voiced hit. Against the first row the totals fell 9.9% and 8.2%.
+Three individual scores grew on first transmission by at most 2,783
+bytes and two grew on repeat by at most 7 bytes. The four changed
+client modules together grew by 3,341 bytes when compressed separately
+with gzip level 6. The largest compressed instrument set was 8,127
+bytes. Across 938 scores containing supported definitions the decoded
+16-bit arrays used a median 11,150 bytes and at most 32,454 bytes per
+score, excluding object overhead.
+
+Chromium and WebKit decoded 407 distinct instrument definitions through
+the page's decoder. All 1,732,518 frames matched the Go decoder through
+the declared exclusive end. A sampled drum and a melodic loop produced
+stereo output in both hosts without allocating a buffer source. Of the
+938 scores, 936 actually sounded a sampled instrument. Capturing and
+restoring each at a sampled note reconstructed 1,871 sampled note starts
+across those scores with the required definitions already in place.
+
+The browser MIDI controller check caught a kick that faded too soon to
+distinguish its natural decay from All Notes Off. Restoring a longer
+initial decay exposed a second problem. Ignoring key-off inside every
+substitute drum also suppressed the channel release. The page already
+handles individual stand-in note-offs, so the synthesizer now honors
+the releases that reach it. The unchanged controller check passed in
+the worklet and script hosts on both engines.
+
+An offline comparison replayed six 12-second selections at 48 kHz in
+128-frame blocks. The two renderers alternated, with three warm-ups
+and five timed plays each per selection. The sum of the six medians
+fell from 4,691 to 4,134 ms in Chromium and from 2,735 to 2,305 ms in
+WebKit. Other checks ran concurrently. Chromium's absolute times varied
+considerably. Repeating it with the opposite starting order gave 2,510
+and 2,191 ms. These are elapsed synthesis times. They exclude the page
+mixer, network and device playback and cannot establish phone power use.
+
+The six selected archives reached the same acceptance stages as before.
+One SKT archive lacked a Java manifest and skipped that sound stage on
+both passes. Live Chromium sessions produced measurable output for all
+six after setting volume in temporary saves where needed. An SKT session
+played sampled drums, melodic loops, extended percussion and FM together
+in both browsers and both hosts. These checks establish signal and
+control behavior. Exact handset tuning and mix remain unverified.
+
 ## PCM tracks that end before their samples
 
 On 2026-11-03 internal testing found one KTF title's sound effects ending about

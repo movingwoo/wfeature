@@ -315,10 +315,12 @@ rules before serving the page or answering an account request.
 - **Sound** — the engine's MIDI events are synthesised in the page by an FM
   synthesizer (`fm-synth.js`, hosted by `fm-host.js`) rather than a soundfont,
   and its PCM samples play as Web Audio buffers; the head of `audio.js` says
-  why. It plays the voices a score
-  defines for itself and stand-ins for the rest. The page negotiates
-  `sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1`: MIDI channels and PCM belong
-  to individual clips, and stopping one cancels its voices and tails
+  why. The same synthesizer plays a score's FM voices, sampled one-shots
+  and looped instruments. It shares decoded samples across notes and
+  supplies its own stand-ins for the rest. The page negotiates
+  `sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1&compactvoice=1`.
+  MIDI channels and PCM belong to individual clips. Stopping one cancels
+  its voices and tails
   independently. Queue recovery, reconnect and quick load reconstruct current
   output and held-note envelope ages and fractional PCM positions within the
   first remaining frame. MIDI volume/expression/pan changes affect sounding

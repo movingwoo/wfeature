@@ -193,3 +193,14 @@ test("voices, voiced notes and voiced resumes keep their sound, slot and pitch",
     assert.throws(() => stream.decode(message([1, 0, 60, 100], bad)), undefined, `accepted ${bad}`);
   }
 });
+
+test("compact voices use the key as pitch and retain their channel and owner", () => {
+  const stream = new AudioStream();
+  for (let channel = 0; channel < 16; channel++) {
+    assert.deepEqual(stream.decode(message(select(5), [0x20 | channel, 62, 80, 255])),
+      [{ kind: "noteOn", channel, note: 62, velocity: 80, voice: 255, pitch: 62, sound: 5 }]);
+  }
+  for (const bad of [[0x20, 60, 80], [0x20, 60, 80, 0], [0x20, 128, 80, 1], [0x20, 60, 128, 1]]) {
+    assert.throws(() => stream.decode(message(bad)));
+  }
+});

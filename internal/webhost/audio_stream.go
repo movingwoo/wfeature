@@ -35,6 +35,10 @@ import (
 //	0x19 resume voice    channel, note, velocity, age in milliseconds (32 bits), voice slot, pitch
 //	0x1a wave velocity   velocity of the stream note behind the next operation, a 0x11, 0x14 or 0x16
 //
+//	0x20..0x2f compact voice note on    channel in low nibble, note, velocity, voice slot
+//
+// The compact form requires compactvoice=1 with voice=1 and pitch equal
+// to the note. Voice encodings 2 and 3 fit the same versioned definition.
 // 0x17 to 0x19 reach only a page that asked for its sounds' own voices, and
 // 0x1a only one that asked for wave velocities; a wave without it plays at
 // full level.
@@ -67,6 +71,7 @@ const (
 	audioOpVoiceNoteOn   = 0x18
 	audioOpVoiceResume   = 0x19
 	audioOpWaveVelocity  = 0x1a
+	audioOpCompactVoice  = 0x20
 )
 
 var audioMagic = []byte("WFA2")
@@ -79,9 +84,10 @@ const audioDefinitionBudget = 8 << 20
 // audioDefinitions is what one connection's page holds. It belongs to the
 // connection rather than the game: a page that reconnects has nothing.
 type audioDefinitions struct {
-	ids  map[[sha256.Size]byte]uint32
-	last uint32
-	held int
+	compactVoice bool
+	ids          map[[sha256.Size]byte]uint32
+	last         uint32
+	held         int
 	// forget says the page's store is not known any more — a message that
 	// defined something was dropped — so the next message clears it first.
 	forget bool
@@ -127,7 +133,9 @@ func (d *audioDefinitions) encode(events []audioEvent) []byte {
 		}
 		switch event.Kind {
 		case audioNoteOn:
-			if event.Voice != 0 {
+			if d.compactVoice && event.Voice != 0 && event.Note == event.Pitch && event.Channel < 16 {
+				out = append(out, audioOpCompactVoice|event.Channel, event.Note, event.Velocity, event.Voice)
+			} else if event.Voice != 0 {
 				out = append(out, audioOpVoiceNoteOn, event.Channel, event.Note, event.Velocity, event.Voice, event.Pitch)
 			} else {
 				out = append(out, audioOpNoteOn, event.Channel, event.Note, event.Velocity)

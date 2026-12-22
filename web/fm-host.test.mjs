@@ -100,6 +100,27 @@ test("a worklet that fails to load falls back to the page and says so", async ()
   }
 });
 
+test("repeated references reuse a slot's decoded sample until replaced or forgotten", () => {
+  const host = new FMHost(context());
+  const data = Uint8Array.of(2, 0x1f, 0x40, 0, 8, 0xf0, 0xf0, 0, 0, 0, 2, 0, 2, 0x77);
+  const command = { op: "define", sound: 3, slot: 2, data };
+  const sample = () => host.synth.patches.get("3:2").samples;
+  host.post(command);
+  const first = sample();
+  host.post({ ...command });
+  assert.equal(sample(), first);
+  const other = data.slice();
+  other[13] = 0x88;
+  host.post({ ...command, data: other });
+  assert.notDeepEqual(sample(), first);
+  for (const op of ["forget", "reset"]) {
+    host.post({ op, sound: 3 });
+    assert.equal(host.synth.patches.size, 0);
+    host.post(command);
+    assert.deepEqual(sample(), first);
+  }
+});
+
 test("lanes connect one splitter output each and come back when released", () => {
   const audio = context();
   const host = new FMHost(audio);

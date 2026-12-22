@@ -86,6 +86,7 @@ test("the session asks for voices and dispatches them with their notes", t => {
   globalThis.location = { protocol: "http:", host: "example.test" };
   try {
     assert.match(sessionURL(), /[?&]voice=1(&|$)/);
+    assert.match(sessionURL(), /[?&]compactvoice=1(&|$)/);
   } finally {
     globalThis.location = location;
   }

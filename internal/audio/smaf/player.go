@@ -31,6 +31,8 @@ const (
 	// EventVoice defines one FM voice of the file's own: Program is its slot,
 	// one or more, and SysEx its Voice.Encode bytes. A note-on whose Program
 	// names the slot plays that voice at the pitch in its Value.
+	// The same slot can carry a sampled instrument or drum selector
+	// instead, distinguished by its encoding version.
 	EventVoice
 )
 
@@ -632,8 +634,9 @@ const softbankTimebase = 20
 // track's channels select it too. Setup voices are in force from the start;
 // an inline one from its own time, which the same duration arithmetic as
 // sequenceEvents places. The answered events carry each definition.
+// Sample instruments and substitute drums use the same voice slots.
 func collectVoices(file *File, budget *decodeBudget) (*voiceTable, []Event) {
-	table := &voiceTable{}
+	table := &voiceTable{file: file}
 	var events []Event
 	define := func(time uint32, message []byte) bool {
 		slot, encoded, ok := table.define(time, message)
@@ -646,6 +649,16 @@ func collectVoices(file *File, budget *decodeBudget) (*voiceTable, []Event) {
 		events = budget.emit(events, Event{Time: time, Type: EventVoice, Program: slot, SysEx: encoded})
 		return budget.err == nil
 	}
+	forEachVoiceMessage(file, define)
+	if budget.err != nil {
+		return nil, nil
+	}
+	return table, events
+}
+
+// A block may follow the instrument that uses it, even in another
+// track. Use the same score clock when indexing blocks and assigning slots.
+func forEachVoiceMessage(file *File, define func(uint32, []byte) bool) {
 	for _, chunk := range file.Chunks {
 		if chunk.Kind != ChunkScoreTrack {
 			continue
@@ -660,7 +673,7 @@ func collectVoices(file *File, budget *decodeBudget) (*voiceTable, []Event) {
 		var now uint64
 		for _, event := range sequence {
 			now += uint64(event.Duration) * uint64(timebase)
-			if now > uint64(^uint32(0)) || budget.err != nil {
+			if now > uint64(^uint32(0)) {
 				return
 			}
 			if event.Kind == SeqExclusive && !define(uint32(now), event.Exclusive) {
@@ -678,10 +691,6 @@ func collectVoices(file *File, budget *decodeBudget) (*voiceTable, []Event) {
 			inline(chunk.SoftbankSequence, softbankTimebase)
 		}
 	}
-	if budget.err != nil {
-		return nil, nil
-	}
-	return table, events
 }
 
 func readMIDIVariableLength(data []byte, offset int) (value, next int, ok bool) {

@@ -411,3 +411,20 @@ func TestAmbienceDefinedAfterItsSelectionDropsTheStandIn(t *testing.T) {
 		}
 	}
 }
+
+func TestMobileExtendedDrumKeyUsesItsROMSelection(t *testing.T) {
+	for _, id := range []byte{0x80, 0x81, 0x86} {
+		body := make([]byte, 16)
+		body[15] = id
+		msg := mobileVoiceMessage(0x06, 0x7d, 0, 2, 13, body)
+		msg[9] = 1
+		events := Play(smafFile(mobileScore(mobileSetup(msg), chunk("Mtsq", []byte{
+			0, 0xb0, 0, 0x7d, 0, 0xc0, 2,
+			0, 0x90, 13, 100, 8, 0, 0xff, 0x2f, 0,
+		}))))
+		notes := voiceNotes(events)
+		if len(notes) != 1 || notes[0].Note != 13 || notes[0].Program != 1 || !bytes.Equal(voiceDefinitions(events)[1], []byte{3, id & 7}) {
+			t.Fatalf("ROM %x: notes %+v, definitions %v", id, notes, voiceDefinitions(events))
+		}
+	}
+}
