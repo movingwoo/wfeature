@@ -585,6 +585,9 @@ A voice repeated across sounds or loops travels once while cached. The
 collector skips the original mobile voice and wave setup messages on
 these connections. Other SysEx messages still travel. Older synthesizers
 ignore unknown voice encodings and use their program or kit defaults.
+Version 4 carries the substitute drum's rate, level and envelope in the
+same definition slot. The page also accepts version 3 selectors from
+older servers and checkpoints. Both use the existing `voice=1` capability.
 `0x18` and `0x19` are `0x01` and `0x0a` with the
 voice slot and the pitch it sounds; a note whose file defines no voice keeps the
 ordinary operations. The page refuses slot zero and a pitch above 127, and

@@ -1174,6 +1174,81 @@ played sampled drums, melodic loops, extended percussion and FM together
 in both browsers and both hosts. These checks establish signal and
 control behavior. Exact handset tuning and mix remain unverified.
 
+### Pitch filtering and loop envelopes
+
+On 2026-12-22 the same 13,792 distinct scores yielded 41,784 melodic
+loop notes. At note-on, 242 would read more than 44,100 source frames
+per second and 150 would exceed 48,000. The fastest reached 62,929.
+Linear interpolation alone let harmonics above the output Nyquist
+frequency fold back into the mix. A 32-tap filter keeps the cost per
+frame bounded and requires no second copy of the waveform.
+
+For each affected loop and pitch, a local probe separated the periodic
+source harmonics above the output Nyquist frequency by discrete Fourier
+projection. It rendered those harmonics alone and the complete loop at
+the same pitch, with a flat envelope and no vibrato. It discarded 128
+frames and measured 8,192. Dividing the first mean square by the second
+matches levels within each renderer. The table gives the mean of those
+ratios across notes in decibels. This isolates folding of high source
+harmonics in the repeat region. It excludes attacks and later bends.
+
+| Output | Notes | Distinct loop and rate pairs | Linear | Filtered |
+| --- | ---: | ---: | ---: | ---: |
+| 44.1 kHz | 242 | 35 | −26.9 dB | −41.5 dB |
+| 48 kHz | 150 | 17 | −28.4 dB | −44.6 dB |
+
+Every pair improved by this measure. The median level of the complete
+loop rose by 0.21 and 0.23 dB respectively. Separately, a 12 kHz FM
+carrier modulated at 18 kHz folded its upper sideband onto 18 kHz at
+48 kHz. Rendering at twice the rate and filtering the sum reduced that
+component by 39.5 dB. The 6 kHz sideband changed by +0.17 dB and the
+carrier by +0.01 dB. Chromium and WebKit agreed at both test rates
+with the tone frequencies scaled in proportion to the output rate.
+
+The renderer selects voices by operator frequency, waveform, feedback
+and modulator level. At their written pitches without bends, 135,884 of
+1,532,905 melodic notes with file-defined FM patches selected the higher
+rate at 48 kHz. The following offline test held 24 notes, half with four
+operators, for two seconds in 128-frame blocks. The two implementations
+alternated, with two warm-ups and seven timed runs each. Entries give
+median elapsed milliseconds on the development machine. These timings
+exclude the page mixer and give no measure of phone power consumption.
+
+| Voices at double rate | Chromium before | Chromium after | WebKit before | WebKit after |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 43.2 | 44.9 | 41 | 44 |
+| 4 | 42.9 | 56.1 | 41 | 53 |
+| 24 | 44.9 | 105.8 | 43 | 91 |
+
+The score's rate, level and envelope varied even for the same ROM
+selector. Comparing the decoded records with the original register
+bytes matched all 154,126 ordinary and 95,965 extended hits. Selector
+numbers 0–6 use the most frequent rate and total level observed at each
+representative key to anchor the existing substitutes.
+
+| Kit key | 36 | 38 | 45 | 42 | 46 | 51 | 49 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rate in Hz | 12,000 | 19,000 | 12,500 | 15,000 | 15,500 | 16,000 | 13,200 |
+| Total level | 4 | 4 | 4 | 16 | 12 | 12 | 0 |
+
+The [MA-5 manual, p. 67](https://manuals.plus/m/66bfe529849a714a1d213edf827619a5c58de8170e50de271d0a9ea7e8cb2892.pdf#page=67)
+describes XOF, the zero sustain rate and the interaction of SUS with
+MIDI Hold 1. The bit assignments in the sample register are inferred.
+All 18 XOF loop notes in three scores had moving decay and sustain
+stages. Forcing release at every gate cut those tails short. Ignoring
+every XOF gate would let a stationary loop ring indefinitely. The
+regression covers both extremes and a zero decay rate with an immediate
+transition to sustain. All 156 observed sample releases under the pedal
+had SUS set. Authored controls with SUS clear check individual and
+channel releases, pedal up and checkpoint reconstruction.
+
+The affected local set covered 12 KTF, ten LGT and three SKT archives.
+The same 136 checks passed before and after. Two checks skipped on
+both runs. One LGT screen kept changing before input, and one SKT
+archive lacked the Java manifest required by the sound check. The
+comparison matched archive hashes and normalized the baseline's
+absolute library path to the relative path in the second report.
+
 ## PCM tracks that end before their samples
 
 On 2026-11-03 internal testing found one KTF title's sound effects ending about

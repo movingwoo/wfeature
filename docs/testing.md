@@ -3525,6 +3525,12 @@ note. Check both compact notes and remapped pitches.
 
 The renderer tests check a known ADPCM sequence, reuse of the decoded
 frames, note ages, loop interpolation, bend, key-off and cancellation.
+At 44.1 and 48 kHz, measure both a wanted tone and a folded tone for
+pitched samples and FM. Compare a single render with a split inside
+a control period. Verify that a bend can enable filtering without
+moving a timed cut. For loop envelopes, compare a fading XOF loop
+against a held note and check that a stationary one ends. Exercise
+SUS with the damper down during note-off and checkpoint restore.
 For the substitutes they check hat damping on one lane, kick attack and
 decay, note velocity and program differences. Keep the MIDI controller
 acceptance check in both hosts. Its unreleased kick must still have
