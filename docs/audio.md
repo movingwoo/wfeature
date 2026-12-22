@@ -559,7 +559,13 @@ approximations. A handset recording would help refine them.
 
 The first note to select a shape prepares its table outside the sample
 loop. One module shares the tables across voices. The phase counter keeps
-4,096 positions per cycle. Extended shapes use 1,024 positions, pulses
+4,096 positions per cycle. Lookup rounds down before the table shift
+so a negative phase selects the same entry as its positive equivalent.
+Truncating toward zero moved pulse edges by one frame even when modulation
+added or subtracted four whole cycles. The regression compares middle C
+with and without that modulation at 44.1 and 48 kHz. The previous 375 Hz
+probe landed exactly on table positions at 48 kHz and missed the error.
+Extended shapes use 1,024 positions, pulses
 need two or four, and a repeating half cycle is stored once. Waveform
 sample storage starts at 16 KiB for the sine and is bounded at 159,784
 bytes for all selections. The session still sends only operator parameters
