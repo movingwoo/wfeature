@@ -281,6 +281,8 @@ func TestDrumGateAcrossReconstruction(t *testing.T) {
 		{"sample XOF", sample(8), true},
 		{"selector", []byte{3, 0}, false},
 		{"selector XOF", []byte{3, 8}, true},
+		{"ROM", []byte{4, 46, 224, 0, 0, 0xf0, 0xf0, 16, 0, 0}, false},
+		{"ROM XOF", []byte{4, 46, 224, 0, 8, 0xf0, 0xf0, 16, 0, 0}, true},
 		{"kit", nil, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -139,9 +139,10 @@ const prepareWave = wave => {
 // algorithm, LFO and basic octave, then seventeen bytes per operator. Anything
 // out of range is refused, so a voice that would misbehave never plays.
 // That FM layout is version 1. Versions 2 and 3 select a compressed sample
-// and a substitute drum respectively.
+// and a substitute drum respectively. Version 4 adds registers to that drum.
 export const decodeVoice = data => {
   if (data?.[0] === 2) return decodeSampleVoice(data);
+  if (data?.[0] === 4) return decodeROMVoice(data);
   if (data?.length === 2 && data[0] === 3) return ROM_DRUMS[data[1]] ?? null;
   if (!data || data.length < 4 || data[0] !== 1 || data[1] > 7 || data[2] > 3 || data[3] > 3) return null;
   const algorithm = data[1];
@@ -174,6 +175,13 @@ const op = (multiple, totalLevel, attack, decay, sustainLevel, sustainRate, rele
 const voice = (algorithm, operators, extra = {}) => ({ algorithm, lfo: 2, basicOctave: 1, operators, ...extra });
 const vibrato = { vibrato: true, vibratoDepth: 1 };
 
+const validSampleRegisters = (data, rate) => rate > 0 && rate <= 48000 && data[3] < 4 && (data[6] >> 4) !== 0;
+const sampleOperator = data => op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, data[6] & 15, data[4] >> 4, data[5] >> 4, {
+  keyScaleLevel: data[7] & 3, keyScaleRate: !!(data[4] & 1), ignoreKeyOff: !!(data[4] & 8),
+  tremolo: !!(data[8] & 16), tremoloDepth: (data[8] >> 5) & 3,
+  vibrato: !!(data[8] & 1), vibratoDepth: (data[8] >> 1) & 3,
+});
+
 // Compressed mono ADPCM-B in a voice slot. Match smaf.DecodeADPCM:
 // low nibble first, rounding each contribution to the difference separately.
 // All notes using a patch read the same signed 16-bit frames.
@@ -183,7 +191,7 @@ const decodeSampleVoice = data => {
   if (data.length <= SAMPLE_HEADER || data.length > SAMPLE_HEADER + 8192) return null;
   const rate = data[1] << 8 | data[2];
   const loop = data[9] << 8 | data[10], end = data[11] << 8 | data[12];
-  if (!rate || rate > 48000 || data[3] > 3 || !(data[6] >> 4) ||
+  if (!validSampleRegisters(data, rate) ||
       loop > end || !end || end > 2 * (data.length - SAMPLE_HEADER)) return null;
   const samples = new Int16Array(end);
   let step = 127, level = 0;
@@ -198,11 +206,7 @@ const decodeSampleVoice = data => {
     samples[i] = level;
   }
   // A single carrier uses the existing envelope, modulation and gain path.
-  const carrier = op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, data[6] & 15, data[4] >> 4, data[5] >> 4, {
-    keyScaleLevel: data[7] & 3, keyScaleRate: !!(data[4] & 1), ignoreKeyOff: !!(data[4] & 8),
-    tremolo: !!(data[8] & 16), tremoloDepth: (data[8] >> 5) & 3,
-    vibrato: !!(data[8] & 1), vibratoDepth: (data[8] >> 1) & 3,
-  });
+  const carrier = sampleOperator(data);
   return voice(8, [carrier], { rate, samples, loop, lfo: data[3] });
 };
 
@@ -363,6 +367,25 @@ for (const [selector, pitch] of [36, 38, 45, 42, 46, 51, 49].entries()) {
   // XOF ignores the score's gate. Keep both variants immutable across owners.
   ROM_DRUMS[selector | 8] = { ...patch, operators: patch.operators.map(op => ({ ...op, ignoreKeyOff: true })) };
 }
+
+// The most common rate and total level for each substitute's kit key.
+// These anchor our existing sounds while preserving the file's relative
+// tuning and 0.75 dB level steps. No chip waveform is stored here.
+const ROM_RATES = [12000, 19000, 12500, 15000, 15500, 16000, 13200];
+const ROM_LEVELS = [4, 4, 4, 16, 12, 12, 0];
+const decodeROMVoice = data => {
+  if (data.length !== 10) return null;
+  const rate = data[1] << 8 | data[2], selector = data[9];
+  if (!validSampleRegisters(data, rate) || selector > 6) return null;
+  // The preset supplies the natural decay of a finite strike. The third
+  // operator applies the score's envelope once to the combined sound.
+  const preset = ROM_DRUMS[selector | 8];
+  const envelope = sampleOperator(data);
+  return {
+    ...preset, lfo: data[3], operators: [...preset.operators, envelope],
+    rateRatio: rate / ROM_RATES[selector], levelScale: 10 ** (ROM_LEVELS[selector] * 0.75 / 20),
+  };
+};
 
 // One operator's running state.
 class Operator {
@@ -556,6 +579,10 @@ export class FMSynth {
     voice.frequency = patch.samples
       ? patch.rate * (voice.drum ? 1 : 2 ** ((pitch - 60) / 12))
       : 440 * 2 ** ((pitch - 69) / 12);
+    if (patch.rateRatio) {
+      voice.frequency *= patch.rateRatio;
+      voice.level *= patch.levelScale;
+    }
     voice.fade = 1;
     voice.fadeStep = 0;
     voice.lfo = patch.lfo ?? 2;
@@ -741,6 +768,7 @@ export class FMSynth {
       operator.step = cents === 0 ? operator.increment : operator.increment * (1 + cents * 0.000577623); // ln(2)/1200
     }
     voice.control = CONTROL_SAMPLES;
+    if (voice.patch.rateRatio && voice.operators[2].stage === OFF) return true;
     const carriers = CARRIERS[voice.algorithm];
     for (let index = 0; index < carriers.length; index++) {
       const operator = voice.operators[carriers[index]];
@@ -907,7 +935,8 @@ export class FMSynth {
         first = a; second = c; third = d;
     }
     const level = voice.level;
-    if (lane && second === null && voice.fadeStep === 0) {
+    const envelope = voice.patch.rateRatio ? voice.operators[2] : null;
+    if (!envelope && lane && second === null && voice.fadeStep === 0) {
       for (let sample = 0; sample < count; sample++) lane[offset + sample] += first[sample] * level;
       return false;
     }
@@ -916,6 +945,10 @@ export class FMSynth {
       if (second !== null) value += second[sample];
       if (third !== null) value += third[sample];
       if (fourth !== null) value += fourth[sample];
+      if (envelope) {
+        value *= envelope.gain;
+        envelope.gain += envelope.gainStep;
+      }
       if (voice.fadeStep !== 0) {
         voice.fade -= voice.fadeStep;
         if (voice.fade <= 0) return true;

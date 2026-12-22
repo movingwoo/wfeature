@@ -771,3 +771,48 @@ test("a live bend enters the sample low-pass path and leaves it at unity", () =>
   assert.ok(peak(out.subarray(BLOCK, 2 * BLOCK)) < 0.001);
   assert.deepEqual(out.subarray(32, BLOCK), out.subarray(2 * BLOCK + 32));
 });
+
+const romDrum = (selector, { rate = 12000, flags = 8, level = 4, attack = 15, decay = 0, sustain = 0, release = 15 } = {}) =>
+  Uint8Array.of(4, rate >> 8, rate, 0, flags, release << 4 | decay, attack << 4 | sustain, level << 2, 0, selector);
+
+test("ROM drum definitions validate the register layout and retain old selectors", () => {
+  for (let selector = 0; selector < 7; selector++) {
+    const patch = decodeVoice(romDrum(selector));
+    assert.equal(patch.pitch, decodeVoice([3, selector]).pitch);
+    assert.ok(!patch.samples);
+  }
+  for (const bad of [romDrum(7), romDrum(0, { rate: 0 }), romDrum(0, { rate: 48001 }),
+    romDrum(1, { attack: 0 }), romDrum(1).subarray(0, 9), [...romDrum(1), 0]]) assert.equal(decodeVoice(bad), null);
+});
+
+test("the ROM kick follows file tuning, level, envelope and key-off", () => {
+  const play = (options, gate = false, age = 0) => {
+    const target = synth();
+    define(target, romDrum(0, options));
+    drumHit(target, 17, { slot: 1, age });
+    if (gate) target.handle({ op: "off", id: 1, at: 0.04 });
+    return render(target, 0.2);
+  };
+  const base = play({}), higher = play({ rate: 18000 });
+  const body = a => a.subarray(2400, 7200);
+  assert.ok(Math.abs(crossings(body(higher)) - crossings(body(base)) * 1.5) <= 2);
+  const quiet = play({ level: 12 });
+  assert.ok(Math.abs(peak(body(quiet)) / peak(body(base)) - 10 ** (-6 / 20)) < 1e-5);
+  assert.deepEqual(play({}, true), base);
+  assert.equal(peak(play({ flags: 0 }, true).subarray(4800)), 0);
+  assert.ok(peak(play({ attack: 6 }).subarray(0, BLOCK)) < peak(base.subarray(0, BLOCK)) / 20);
+  assert.equal(peak(play({ flags: 0xf8 }).subarray(4800)), 0);
+  assert.equal(peak(play({ flags: 0xf8 }, false, 0.1)), 0);
+});
+
+test("a register-controlled hat damps only its own lane even when the MIDI key differs", () => {
+  const target = synth();
+  define(target, romDrum(4, { rate: 15500 }), 1);
+  define(target, romDrum(3, { rate: 15000 }), 2);
+  drumHit(target, 42, { slot: 1 });
+  drumHit(target, 42, { id: 2, lane: 1, slot: 1 });
+  drumHit(target, 17, { id: 3, at: 0.04, slot: 2 });
+  render(target, 0.048);
+  assert.ok(target.ended.includes(1));
+  assert.ok(!target.ended.includes(2));
+});
