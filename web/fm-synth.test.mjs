@@ -184,6 +184,24 @@ test("a modulator moving phase by four cycles in either direction preserves the 
   }
 });
 
+test("whole-cycle modulation preserves fractional phases at both output rates", () => {
+  // Middle C advances by a nonintegral number of table entries. The
+  // negative half of a full-level square moves the carrier back four cycles.
+  for (const rate of [44100, 48000]) {
+    const play = attack => {
+      const target = new FMSynth(rate);
+      define(target, encode(0, [operator({ wave: 6, attack }), operator({ wave: 22 })]));
+      on(target, { pitch: 60 });
+      const lane = new Float32Array(rate);
+      target.render([lane], lane.length, 0);
+      return lane.subarray(BLOCK);
+    };
+    const plain = play(0), modulated = play(15);
+    assert.ok(peak(plain) > 0);
+    assert.equal(modulated.findIndex((value, i) => value !== plain[i]), -1, `rate ${rate}`);
+  }
+});
+
 test("algorithm 3 sums both modulator outputs before driving the carrier", () => {
   const target = synth();
   const pulse = operator({ wave: 6, totalLevel: 34 });

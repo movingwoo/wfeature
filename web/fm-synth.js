@@ -593,7 +593,9 @@ export class FMSynth {
       if (feedback !== 0) input += (previous + older) * feedback;
       let value = 0;
       if (gain > 0) {
-        const position = ((phase + input) * SINE_SIZE) >>> shift;
+        // Round down before shifting. Truncating toward zero picks the
+        // following table entry for a negative fractional phase.
+        const position = Math.floor((phase + input) * SINE_SIZE) >>> shift;
         value = (mask >= 0 ? samples[position & mask] : Math.random() * 2 - 1) * gain;
       }
       gain += gainStep;
