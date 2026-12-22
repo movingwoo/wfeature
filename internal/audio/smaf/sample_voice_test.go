@@ -32,7 +32,7 @@ func TestSampleVoiceUsesOriginalDrumKeyAndLaterTrackBlock(t *testing.T) {
 		block := sampleBlock(form, 1, 0, 0x81, 0xf7, 0x72)
 		events := Play(smafFile(mobileScore(mobileSetup(def), drumSequence(18)), mobileScore(mobileSetup(block))))
 		notes := voiceNotes(events)
-		if len(notes) != 1 || notes[0].Note != 45 || notes[0].Value != 18 || notes[0].Program != 1 {
+		if len(notes) != 1 || notes[0].Note != 18 || notes[0].MIDINote != 45 || notes[0].Value != 18 || notes[0].Program != 1 {
 			t.Fatalf("form %d: notes %+v", form, notes)
 		}
 		want := []byte{2, 0x1f, 0x40, 1, 8, 0xf0, 0xf0, 4, 0, 0, 5, 0, 5, 0x81, 0xf7, 0x72}
@@ -115,5 +115,48 @@ func TestSampleBlocksRespectTimeAndCompressedSize(t *testing.T) {
 		if _, _, ok := table.define(0, sampleMessage(7, 42, 1, 6, 6)); ok {
 			t.Fatal("a second block and both headers exceeded the score budget")
 		}
+	}
+}
+
+func TestExtendedDrumPreservesIgnoreKeyOff(t *testing.T) {
+	for _, form := range []byte{6, 7} {
+		for id := byte(0x80); id <= 0x86; id++ {
+			def := sampleMessage(form, 17, id, 0, 0)
+			events := Play(smafFile(mobileScore(mobileSetup(def), drumSequence(17))))
+			got := voiceDefinitions(events)[1]
+			if !bytes.Equal(got, []byte{3, 8 | (id & 7)}) || !ValidVoiceEncoding(got) {
+				t.Fatalf("form %d, ROM %x: encoding %x", form, id, got)
+			}
+		}
+	}
+	for _, selector := range []byte{7, 15, 16, 128, 255} {
+		if ValidVoiceEncoding([]byte{3, selector}) {
+			t.Errorf("accepted reserved selector %x", selector)
+		}
+	}
+}
+
+func TestMobileDrumGatesKeepSeparateKeysOnTheSameMIDIKey(t *testing.T) {
+	setup := mobileSetup(sampleMessage(7, 31, 0x80, 0, 0), sampleMessage(7, 47, 1, 6, 6),
+		sampleBlock(7, 1, 0, 1, 2, 3))
+	sequence := chunk("Mtsq", []byte{
+		0, 0xb0, 0, 0x7d, 0, 0xc0, 2,
+		0, 0x90, 31, 100, 8, 0, 0x90, 47, 100, 4, 0, 0xff, 0x2f, 0,
+	})
+	var keys []byte
+	for _, event := range Play(smafFile(mobileScore(setup, sequence))) {
+		if event.Type == EventNoteOn || event.Type == EventNoteOff {
+			if event.Note == 31 && event.MIDINote != 47 {
+				t.Fatalf("lost kit substitute %+v", event)
+			}
+			keys = append(keys, event.Note)
+		}
+	}
+	if !bytes.Equal(keys, []byte{31, 47, 47, 31}) {
+		t.Fatalf("drum on/off keys %v", keys)
+	}
+	plain := voiceNotes(Play(smafFile(mobileScore(sequence))))
+	if len(plain) != 2 || plain[0].Note != 47 || plain[1].Note != 47 {
+		t.Fatalf("ordinary kit notes %+v", plain)
 	}
 }

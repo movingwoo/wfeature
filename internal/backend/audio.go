@@ -91,11 +91,9 @@ type sound struct {
 	cursor    int
 	// activeNotes are the notes started and not yet stopped, so that stopping
 	// playback mid-phrase does not leave a note sounding forever.
-	activeNotes  []activeNote
+	activeNotes  []AudioNoteState
 	usedChannels [16]bool
 }
-
-type activeNote struct{ channel, note uint8 }
 
 const defaultMaxSounds = 256
 
@@ -393,17 +391,20 @@ func (audio *Audio) emit(current *sound, event smaf.Event) {
 	case smaf.EventVoice:
 		audio.sink.defineVoice(event.Program, event.SysEx)
 	case smaf.EventNoteOn:
-		audio.sink.noteOn(event.Channel, event.Note, event.Velocity, event.Program, event.Value)
+		key := AudioNoteState{Channel: event.Channel, Note: event.Note, MIDINote: event.MIDINote}
+		audio.sink.noteOn(key, event.Velocity, event.Program, event.Value)
 		if event.Velocity == 0 {
 			current.releaseNote(event.Channel, event.Note)
-		} else if note := (activeNote{event.Channel, event.Note}); !slices.Contains(current.activeNotes, note) {
+		} else if index := slices.IndexFunc(current.activeNotes, key.sameKey); index >= 0 {
 			// The output and page replace the same key on a retrigger. Keeping
 			// duplicates here would grow forever for an unbalanced loop.
-			current.activeNotes = append(current.activeNotes, note)
+			current.activeNotes[index] = key
+		} else {
+			current.activeNotes = append(current.activeNotes, key)
 		}
 		current.markChannel(event.Channel)
 	case smaf.EventNoteOff:
-		audio.sink.MIDINoteOff(event.Channel, event.Note, event.Velocity)
+		audio.sink.noteOff(AudioNoteState{Channel: event.Channel, Note: event.Note, MIDINote: event.MIDINote}, event.Velocity)
 		current.releaseNote(event.Channel, event.Note)
 	case smaf.EventProgramChange:
 		audio.sink.MIDIProgramChange(event.Channel, event.Program)
@@ -433,7 +434,7 @@ func (audio *Audio) silence(current *sound) {
 	if audio.sink != nil {
 		audio.sink.sound = current.handle
 		for _, note := range current.activeNotes {
-			audio.sink.MIDINoteOff(note.channel, note.note, 0)
+			audio.sink.noteOff(note, 0)
 		}
 		for channel, used := range current.usedChannels {
 			if !used {
@@ -456,7 +457,7 @@ func (current *sound) markChannel(channel uint8) {
 
 func (current *sound) releaseNote(channel, note uint8) {
 	for index, active := range current.activeNotes {
-		if active.channel == channel && active.note == note {
+		if active.Channel == channel && active.Note == note {
 			current.activeNotes = append(current.activeNotes[:index], current.activeNotes[index+1:]...)
 			return
 		}

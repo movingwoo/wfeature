@@ -1133,6 +1133,30 @@ handles individual stand-in note-offs, so the synthesizer now honors
 the releases that reach it. The unchanged controller check passed in
 the worklet and script hosts on both engines.
 
+A separate short-gate check compared an extended kick on key 17 with
+the ordinary kick on 36. The [MA-5 manual, p. 67](https://manuals.plus/m/66bfe529849a714a1d213edf827619a5c58de8170e50de271d0a9ea7e8cb2892.pdf#page=67)
+describes XOF as ignoring key-off. The selector discarded this flag on
+all 95,965 extended hits. With a 40 ms gate at 48 kHz the worklet's
+100–150 ms kick RMS fell 38.83 dB below the ordinary kick. Preserving
+XOF in the selector brought the difference to 0 dB in Chromium and
+WebKit through both rendering paths. A separate channel release still
+overrides XOF.
+
+The same scan found 182 sampled drum gates shorter than both the source
+duration and 200 ms with XOF clear. A 200 ms test sample with release
+rate 15, keyed off at 20 ms, had fallen silent before 100 ms. Replaying
+it as held at that point revived it. The live page now owns the release
+tail. Reconnect and checkpoint restore both omit the released hit while
+retaining the XOF control. The 182 gates measure exposure, not audible
+restarts.
+
+Using General MIDI substitutes as keys also collapsed 25 simultaneous
+pairs across three scores. For example, keys 31 and 47 both reached
+the page as 47, so the second hit canceled the first before rendering.
+Tracking file voices by the original mobile drum key removed all 25
+collisions on the same 13,792 scores. The plain MIDI path retains the
+shared tom key.
+
 An offline comparison replayed six 12-second selections at 48 kHz in
 128-frame blocks. The two renderers alternated, with three warm-ups
 and five timed plays each per selection. The sum of the six medians

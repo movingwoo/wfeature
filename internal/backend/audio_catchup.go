@@ -71,7 +71,7 @@ func validateAudioCatchup(saved AudioState, elapsed time.Duration, left audioCat
 					return fmt.Errorf("audio catch-up exceeds its data limit")
 				}
 				left.bytes -= size
-				key := AudioNoteState{Channel: event.Channel, Note: event.Note}
+				key := AudioNoteState{Channel: event.Channel, Note: event.Note, MIDINote: event.MIDINote}
 				switch {
 				case event.Type == smaf.EventNoteOn && event.Velocity != 0:
 					found := false
@@ -80,7 +80,7 @@ func validateAudioCatchup(saved AudioState, elapsed time.Duration, left audioCat
 							return fmt.Errorf("audio catch-up exceeds its note work limit")
 						}
 						left.notes--
-						if note == key {
+						if note.sameKey(key) {
 							found = true
 							break
 						}
@@ -96,7 +96,7 @@ func validateAudioCatchup(saved AudioState, elapsed time.Duration, left audioCat
 					}
 					left.notes -= uint64(len(active))
 					for index, note := range active {
-						if note == key {
+						if note.sameKey(key) {
 							active = append(active[:index], active[index+1:]...)
 							break
 						}

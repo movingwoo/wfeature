@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PageAudio } from "./audio.js";
+import { FMSynth } from "./fm-synth.js";
 import { fakeFM } from "./audio-test-fm.mjs";
 import { playAudioEvents, sessionURL } from "./session.js";
 
@@ -50,6 +51,29 @@ test("a file's drum voice is keyed off by its note-off; a stand-in drum is a one
   assert.equal(audio.voices.size, 2, "both keep their place in the budget");
   audio.noteOff(9, 36, 0, 11);
   assert.equal(fm.of(voiced.id).length, 1, "a second note-off releases nothing more");
+});
+
+test("a short gate leaves an XOF kick ringing but All Notes Off releases it", t => {
+  const renderKick = (selector, all = false) => {
+    const { audio, fm } = setup(t);
+    audio.defineVoice(1, Uint8Array.of(3, selector), 11);
+    audio.eventTime = () => 1;
+    audio.noteOn(9, 17, 127, 11, 0, 1, 17);
+    audio.eventTime = () => 1.04;
+    if (all) audio.controlChange(9, 123, 0, 11);
+    else audio.noteOff(9, 17, 0, 11);
+    const synth = new FMSynth(48000);
+    for (const command of fm.commands) synth.handle(command);
+    const samples = new Float32Array(7200);
+    synth.render([samples], samples.length, 1);
+    return samples;
+  };
+  const held = renderKick(8);
+  const gated = renderKick(0);
+  assert.deepEqual(held.subarray(0, 1920), gated.subarray(0, 1920));
+  assert.deepEqual(renderKick(8, true), gated);
+  const energy = samples => samples.subarray(4800).reduce((sum, x) => sum + x * x, 0);
+  assert.ok(energy(held) > 100 * energy(gated));
 });
 
 test("a file's drum voice struck again after its budget slot releases the earlier hit", t => {

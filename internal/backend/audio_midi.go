@@ -1,6 +1,10 @@
 package backend
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/movingwoo/wfeature/internal/audio/smaf"
+)
 
 // controlChange records the supported MIDI channel state. Parameter selection
 // is independent of parameter values: selecting another RPN or NRPN must not
@@ -54,7 +58,13 @@ func (state *AudioChannelState) controlChange(control, value uint8) {
 
 func (output *audioOutput) releaseNote(channel, note uint8) {
 	if channel == 9 {
-		return // One-shot percussion keeps its natural duration.
+		// The live synth plays the release. Replaying a released sample as
+		// held would restart its sustain after a reconnect or restore.
+		output.notes = slices.DeleteFunc(output.notes, func(current audioOutputNote) bool {
+			return current.Sound == output.sound && current.Channel == channel && current.Note == note &&
+				smaf.DrumUsesKeyOff(output.voices[current.Sound][current.Voice])
+		})
+		return
 	}
 	if output.currentChannels()[channel].Sustain < 64 {
 		output.removeNote(channel, note)

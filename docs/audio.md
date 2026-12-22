@@ -302,6 +302,14 @@ sampled instruments and drum selectors in the existing voice field. A
 build that understands only FM definitions rejects a checkpoint containing
 either new encoding. Existing checkpoints keep their original instrument
 choices until the game loads the sound again.
+
+A remapped mobile drum with a file voice stores the score key in `Note`
+and its General MIDI substitute in the optional `MIDINote` field on both
+events, active keys and retained output. Missing or zero means to use
+`Note` throughout. Older records keep the keys and gate behavior they
+encoded. An older reader can reject records containing the new field
+or a flagged drum selector.
+
 Versions below 6 are refused. Older binaries refuse v11, so rollback requires a
 pre-upgrade checkpoint or a normal start; checkpoint files and ordinary saves
 are left in place. Debug and release use the same format.
@@ -513,7 +521,7 @@ or unsupported blocks leave the note available for a stand-in.
 | --- | --- |
 | 1 | FM fields from `Voice.Encode` |
 | 2 | Rate in Hz (two bytes), LFO, five envelope and level bytes, loop and end in decoded frames (two bytes each), then mono ADPCM-B |
-| 3 | One substitute drum index from 0 to 6 |
+| 3 | One byte with substitute drum index 0–6 in bits 0–2 and XOF in bit 3. Bits 4–7 must be zero. |
 
 Two-byte fields are big-endian. The rate must be positive and at most
 48 kHz, the attack nonzero and the loop at or before the positive,
@@ -532,12 +540,20 @@ Shorter intervals play once to avoid repeating a constant or alternating
 pair. One-shots honor the ignore-key-off flag. Loops always release on
 key-off. Reconnecting positions a note from its age and current bend.
 Earlier bends and vibrato phases cannot be recovered. The existing 200 ms
-drum admission window also limits which hits can resume.
+drum admission window also limits which hits can resume. When a drum
+sample or substitute honors note-off, its live release continues on the
+page. Like other release tails, it is omitted from reconstruction.
+An XOF hit remains eligible until the window ends.
 
 IDs `80`–`86` in hexadecimal name ROM entries. For bank MSB `7D` on
 extended drum keys outside 35–81, the page approximates them with its
 own kick, snare, tom, closed hat, open hat, ride and crash. Key zero
 remains the kit default. Standard keys keep using the kit directly.
+The selector preserves the sample register's XOF bit. With it set,
+the individual note-off leaves the hit ringing. All Notes Off still
+releases it, and a closed hi-hat still damps an open one on the same lane.
+A file voice on mobile key 31 can sound alongside key 47 even though
+both use tom 47 on a plain MIDI sink. Each note-off addresses its own key.
 See the [sample matching evidence](history/audio.md#matching-a-voice-to-its-samples)
 for the inferred fields and the cases that remain uncertain.
 

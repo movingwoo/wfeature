@@ -99,6 +99,10 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 			}
 			groups[event.PCMChannel] = true
 		}
+		if event.MIDINote != 0 && (!smaf.ValidMIDINote(event.Channel, event.Note, event.MIDINote) ||
+			event.Type != smaf.EventNoteOff && (event.Type != smaf.EventNoteOn || event.Program == 0 || event.Value != event.Note)) {
+			return audioResourceUsage{}, fmt.Errorf("audio event has an invalid drum substitute")
+		}
 		if event.Type == smaf.EventNoteOn || event.Type == smaf.EventNoteOff {
 			if event.Channel >= 16 || event.Note >= 128 || event.Velocity >= 128 {
 				return audioResourceUsage{}, fmt.Errorf("audio note has an invalid channel, key or velocity")
@@ -127,7 +131,7 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 	}
 	var held [16][128]bool
 	for _, note := range active {
-		if note.Channel >= 16 || note.Note >= 128 || held[note.Channel][note.Note] {
+		if note.Channel >= 16 || note.Note >= 128 || !smaf.ValidMIDINote(note.Channel, note.Note, note.MIDINote) || held[note.Channel][note.Note] {
 			return audioResourceUsage{}, fmt.Errorf("audio active key is invalid or duplicated")
 		}
 		held[note.Channel][note.Note] = true

@@ -592,6 +592,11 @@ skips a voice whose definition it does not hold. A page that did not ask
 receives the same notes as ordinary operations and no voices, an older server
 ignores the query, and a reconnect adopts the new page's capability.
 
+For a mobile drum with a file voice, note-on, note-off and resume use
+the original key. A page without `voice=1` receives the General MIDI
+substitute on all three operations. The substitute stays on the server
+until the batch is adapted for the receiving page.
+
 `compactvoice=1` requires negotiated voices. For a voiced note-on whose
 pitch equals its note, `0x20` through `0x2f` carry the channel in the low
 four bits, followed by note, velocity and slot. This keeps the same size

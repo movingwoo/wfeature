@@ -202,6 +202,22 @@ test("whole-cycle modulation preserves fractional phases at both output rates", 
   }
 });
 
+test("whole-cycle feedback matches the path without feedback at middle C", () => {
+  // At feedback 7 a full-level square shifts its phase by the sum
+  // of its two previous samples, always a whole number of cycles.
+  const play = feedback => {
+    const target = synth();
+    define(target, encode(1, [operator({ wave: 6, feedback }), operator({ attack: 0 })]));
+    on(target, { pitch: 60 });
+    const samples = new Float32Array(RATE);
+    target.render([samples], samples.length, 0);
+    return samples.subarray(BLOCK);
+  };
+  const plain = play(0), fedBack = play(7);
+  assert.ok(peak(plain) > 0);
+  assert.equal(fedBack.findIndex((value, i) => value !== plain[i]), -1);
+});
+
 test("algorithm 3 sums both modulator outputs before driving the carrier", () => {
   const target = synth();
   const pulse = operator({ wave: 6, totalLevel: 34 });
@@ -523,8 +539,20 @@ test("an extended key can select a different drum in each owner without borrowin
     drumHit(target, 13, { sound: id, slot: 1, id });
     assert.deepEqual(target.queue.at(-1).patch, { ...fallbackVoice(0, key), pitch: key });
   }
-  assert.equal(decodeVoice([3, 7]), null);
+  for (const bad of [7, 15, 16, 128, 255]) assert.equal(decodeVoice([3, bad]), null);
   assert.equal(decodeVoice([3, 0, 1]), null);
+});
+
+test("an XOF closed hat chokes the same lane's XOF open hat", () => {
+  const target = synth();
+  define(target, Uint8Array.of(3, 8 | 4), 1);
+  define(target, Uint8Array.of(3, 8 | 3), 2);
+  drumHit(target, 13, { slot: 1 });
+  drumHit(target, 13, { slot: 1, lane: 1, id: 2 });
+  drumHit(target, 14, { slot: 2, at: 0.04, id: 3 });
+  render(target, 0.048);
+  assert.ok(target.ended.includes(1));
+  assert.ok(!target.ended.includes(2));
 });
 
 // At 24 kHz each input frame occupies two samples of the 48 kHz output.

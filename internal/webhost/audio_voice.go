@@ -3,6 +3,7 @@ package webhost
 import (
 	"time"
 
+	"github.com/movingwoo/wfeature/internal/audio/smaf"
 	"github.com/movingwoo/wfeature/internal/backend"
 )
 
@@ -17,8 +18,9 @@ func negotiatedStreamFeature(value string, ownership bool, protocol int) bool {
 
 // ResumeVoiceNote is ResumeNote for a held note that plays its sound's own
 // voice. sendAudio removes the voice for pages that did not request it.
-func (a *audioCollector) ResumeVoiceNote(sound backend.AudioHandle, channel, note, velocity, voice, pitch uint8, age time.Duration) {
-	a.append(audioEvent{Kind: audioNoteResume, Sound: uint32(sound), Channel: channel, Note: note, Velocity: velocity, Age: audioAgeMilliseconds(age), Voice: voice, Pitch: pitch})
+func (a *audioCollector) ResumeVoiceNote(sound backend.AudioHandle, event smaf.Event, age time.Duration) {
+	a.append(audioEvent{Kind: audioNoteResume, Sound: uint32(sound), Channel: event.Channel, Note: event.Note, midiNote: event.MIDINote,
+		Velocity: event.Velocity, Age: audioAgeMilliseconds(age), Voice: event.Program, Pitch: event.Value})
 }
 
 // withoutVoices keeps every note of a batch for a page without FM voices and
@@ -28,6 +30,9 @@ func withoutVoices(events []audioEvent) []audioEvent {
 	for _, event := range events {
 		if event.Kind == audioVoice {
 			continue
+		}
+		if event.midiNote != 0 {
+			event.Note = event.midiNote
 		}
 		event.Voice, event.Pitch = 0, 0
 		plain = append(plain, event)

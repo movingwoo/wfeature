@@ -311,7 +311,13 @@ export const fallbackVoice = (program, drumKey) =>
 
 // The seven ROM selectors in scores also occur on ordinary kit keys.
 // Use those keys' own stand-ins at their usual pitch for extended keys.
-const ROM_DRUMS = [36, 38, 45, 42, 46, 51, 49].map(key => ({ ...fallbackVoice(0, key), pitch: key }));
+const ROM_DRUMS = [];
+for (const [selector, pitch] of [36, 38, 45, 42, 46, 51, 49].entries()) {
+  const patch = { ...fallbackVoice(0, pitch), pitch };
+  ROM_DRUMS[selector] = patch;
+  // XOF ignores the score's gate. Keep both variants immutable across owners.
+  ROM_DRUMS[selector | 8] = { ...patch, operators: patch.operators.map(op => ({ ...op, ignoreKeyOff: true })) };
+}
 
 // One operator's running state.
 class Operator {
@@ -447,7 +453,7 @@ export class FMSynth {
         return;
       case "off": {
         const voice = this.findVoice(command.id);
-        if (voice) this.keyOff(voice);
+        if (voice) this.keyOff(voice, command.allNotesOff);
         return;
       }
       case "cut": {
@@ -483,9 +489,9 @@ export class FMSynth {
       voice = best;
     }
     const patch = command.patch;
-    if (patch === DRUM_VOICES.closedHat || patch === DRUM_VOICES.pedalHat || patch === ROM_DRUMS[3]) {
+    if (patch === DRUM_VOICES.closedHat || patch === DRUM_VOICES.pedalHat || patch.pitch === 42) {
       for (const open of this.voices) {
-        if (open.active && open.lane === command.lane && (open.patch === DRUM_VOICES.openHat || open.patch === ROM_DRUMS[4])) this.cut(open, 0.005);
+        if (open.active && open.lane === command.lane && (open.patch === DRUM_VOICES.openHat || open.patch.pitch === 46)) this.cut(open, 0.005);
       }
     }
     const pitch = Math.max(0, Math.min(127, (patch.pitch ?? command.pitch ?? 60) + BASIC_OCTAVE_SEMITONES[patch.basicOctave ?? 1]));
@@ -604,11 +610,11 @@ export class FMSynth {
     }
   }
 
-  keyOff(voice) {
+  keyOff(voice, allNotesOff) {
     voice.keyOn = false;
     for (let index = 0; index < voice.count; index++) {
       const operator = voice.operators[index];
-      if (!operator.ignoreKeyOff && operator.stage !== OFF) operator.stage = RELEASE;
+      if ((allNotesOff || !operator.ignoreKeyOff) && operator.stage !== OFF) operator.stage = RELEASE;
     }
   }
 

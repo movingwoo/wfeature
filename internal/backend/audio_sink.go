@@ -45,7 +45,7 @@ type AudioWaveResumeSink interface {
 // Hosts without it resume the note on their ordinary instrument.
 type AudioVoiceResumeSink interface {
 	AudioResumeSink
-	ResumeVoiceNote(sound AudioHandle, channel, note, velocity, voice, pitch uint8, age time.Duration)
+	ResumeVoiceNote(sound AudioHandle, event smaf.Event, age time.Duration)
 }
 
 func emitAudioEvent(sink AudioSink, sound AudioHandle, event smaf.Event) {
@@ -55,6 +55,9 @@ func emitAudioEvent(sink AudioSink, sound AudioHandle, event smaf.Event) {
 	if owned, ok := sink.(OwnedAudioSink); ok {
 		owned.AudioEvent(sound, event)
 		return
+	}
+	if event.MIDINote != 0 {
+		event.Note = event.MIDINote
 	}
 	switch event.Type {
 	case smaf.EventWave:
@@ -100,16 +103,16 @@ func (s audioSoundSink) resumeWave(event smaf.Event, framePhase uint32) {
 	emitAudioEvent(s.sink, s.sound, event)
 }
 func (s audioSoundSink) MIDINoteOn(channel, note, velocity uint8) {
-	s.voiceNoteOn(channel, note, velocity, 0, 0)
+	s.voiceNoteOn(smaf.Event{Type: smaf.EventNoteOn, Channel: channel, Note: note, Velocity: velocity})
 }
 
 // voiceNoteOn reaches a legacy sink as an ordinary note-on; only an owned
 // sink can tell whose voice slot the note names.
-func (s audioSoundSink) voiceNoteOn(channel, note, velocity, voice, pitch uint8) {
+func (s audioSoundSink) voiceNoteOn(event smaf.Event) {
 	if _, live := s.sink.(AudioGainSink); !live {
-		velocity = uint8(int(velocity) * int(s.gain) / int(AudioGainUnity))
+		event.Velocity = uint8(int(event.Velocity) * int(s.gain) / int(AudioGainUnity))
 	}
-	emitAudioEvent(s.sink, s.sound, smaf.Event{Type: smaf.EventNoteOn, Channel: channel, Note: note, Velocity: velocity, Program: voice, Value: pitch})
+	emitAudioEvent(s.sink, s.sound, event)
 }
 
 func (s audioSoundSink) defineVoice(slot uint8, data []byte) {

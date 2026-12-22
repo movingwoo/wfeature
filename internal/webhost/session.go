@@ -2101,7 +2101,7 @@ func (a *audioCollector) AudioEvent(sound backend.AudioHandle, event smaf.Event)
 }
 
 func (a *audioCollector) queueAudioEvent(sound backend.AudioHandle, event smaf.Event, framePhase uint32) {
-	queued := audioEvent{Sound: uint32(sound), Channel: event.Channel}
+	queued := audioEvent{Sound: uint32(sound), Channel: event.Channel, midiNote: event.MIDINote}
 	switch event.Type {
 	case smaf.EventWave:
 		if len(event.Wave) == 0 {

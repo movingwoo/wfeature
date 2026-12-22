@@ -41,7 +41,18 @@ type AudioSoundState struct {
 	ActiveNotes  []AudioNoteState
 	UsedChannels [16]bool
 }
-type AudioNoteState struct{ Channel, Note uint8 }
+type AudioNoteState struct {
+	Channel, Note uint8
+	MIDINote      uint8 `json:",omitzero"`
+}
+
+func (key AudioNoteState) sameKey(other AudioNoteState) bool {
+	return key.Channel == other.Channel && key.Note == other.Note
+}
+
+func (key AudioNoteState) noteOff(velocity uint8) smaf.Event {
+	return smaf.Event{Type: smaf.EventNoteOff, Channel: key.Channel, Note: key.Note, MIDINote: key.MIDINote, Velocity: velocity}
+}
 
 const (
 	// Version 11 records the velocity of each sounding wave. Version 10
@@ -216,9 +227,7 @@ func (audio *Audio) captureStateAt(now time.Time) (AudioState, error) {
 		}
 		record := AudioSoundState{Handle: handle, Volume: current.volume, Muted: current.muted, Transient: current.transient, Events: current.events, Length: current.length, Playing: current.playing,
 			Repeat: current.repeat, Paused: current.paused, PausedAt: current.pausedAt, Remaining: current.remaining, Completed: current.completed, Position: current.position, StartedAt: current.startedAt, Cursor: current.cursor, UsedChannels: current.usedChannels}
-		for _, note := range current.activeNotes {
-			record.ActiveNotes = append(record.ActiveNotes, AudioNoteState{Channel: note.channel, Note: note.note})
-		}
+		record.ActiveNotes = slices.Clone(current.activeNotes)
 		saved.Sounds = append(saved.Sounds, record)
 	}
 	if err := validateAudioState(saved); err != nil {
@@ -255,9 +264,7 @@ func NewAudioFromStateWithClock(saved AudioState, sink AudioSink, now func() tim
 		}
 		current := &sound{handle: record.Handle, volume: record.Volume, muted: record.Muted, transient: record.Transient, events: cloneAudioEvents(record.Events), resources: resources, length: record.Length, loop: soundLoop(record.Events, record.Length), playing: record.Playing,
 			repeat: record.Repeat, paused: record.Paused, pausedAt: record.PausedAt, remaining: record.Remaining, completed: record.Completed, position: record.Position, startedAt: record.StartedAt, cursor: record.Cursor, usedChannels: record.UsedChannels}
-		for _, note := range record.ActiveNotes {
-			current.activeNotes = append(current.activeNotes, activeNote{channel: note.Channel, note: note.Note})
-		}
+		current.activeNotes = slices.Clone(record.ActiveNotes)
 		audio.sounds[record.Handle] = current
 		// The definitions are past events of the restored score. Every one is
 		// in its own slot, so defining later ones early changes no note. A

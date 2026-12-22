@@ -5,6 +5,7 @@ import "encoding/binary"
 const (
 	sampleEncodingVersion = 2
 	drumEncodingVersion   = 3
+	ignoreKeyOff          = 1 << 3
 	sampleHeaderBytes     = 13
 	maxSampleBlockBytes   = 8 << 10
 	// MaxSampleVoiceBytes bounds all compressed instruments in one sound,
@@ -19,10 +20,22 @@ func ValidVoiceEncoding(data []byte) bool {
 		return len(data) > sampleHeaderBytes && validSampleHeader(data, len(data)-sampleHeaderBytes)
 	}
 	if len(data) == 2 && data[0] == drumEncodingVersion {
-		return data[1] < 7
+		return data[1]&^ignoreKeyOff < 7
 	}
 	_, ok := DecodeVoice(data)
 	return ok
+}
+
+// DrumUsesKeyOff reports whether a sampled drum or its ROM substitute
+// enters release at the score's note-off. Ordinary kit hits ring out.
+func DrumUsesKeyOff(data []byte) bool {
+	switch {
+	case IsSampleVoice(data) && len(data) > sampleHeaderBytes:
+		return data[4]&ignoreKeyOff == 0
+	case len(data) == 2 && data[0] == drumEncodingVersion:
+		return data[1]&ignoreKeyOff == 0
+	}
+	return false
 }
 
 func validSampleHeader(data []byte, size int) bool {
@@ -117,7 +130,8 @@ func (table *voiceTable) sampleVoice(key voiceKey, body []byte) []byte {
 	// to choose the Host's own substitute. Ordinary keys need no slot.
 	if id >= 0x80 && id <= 0x86 && key.bankMSB == 0x7d && key.drumNote != 0 &&
 		(key.drumNote < 35 || key.drumNote > 81) {
-		return []byte{drumEncodingVersion, id & 7}
+		// Bit 3 follows the same XOF register as a local sample.
+		return []byte{drumEncodingVersion, id&7 | body[4]&ignoreKeyOff}
 	}
 	if id >= 128 || body[3]&3 != 0 {
 		return nil

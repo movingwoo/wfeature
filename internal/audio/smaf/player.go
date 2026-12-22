@@ -50,6 +50,9 @@ type Event struct {
 
 	Channel uint8
 	Note    uint8
+	// MIDINote is the kit substitute for a voiced mobile drum whose
+	// original key must survive both edges. Zero uses Note everywhere.
+	MIDINote uint8 `json:",omitzero"`
 	// Velocity is a note's, or for a wave that of the stream note that
 	// triggered it, 1 to 127. A wave's zero means it has none and plays at
 	// its full level: a PCM audio track's waves, and events made before
@@ -339,12 +342,16 @@ func sequenceEvents(
 			noteOn := Event{Time: time, Type: EventNoteOn, Channel: midiChannel, Note: note, Velocity: velocity}
 			noteOn.Program, noteOn.Value = tones.voiceFor(channel, int16(event.Note)+int16(octaveShift[index])*12, time)
 			handset := tones.formatType == HandyPhoneStandard
+			if !handset && midiChannel == midiDrumChannel && noteOn.Program != 0 && noteOn.Value != note {
+				// Different file voices can share a General MIDI substitute.
+				noteOn.Note, noteOn.MIDINote = noteOn.Value, note
+			}
 			if handset {
 				releaseHandsetNote(events, &sounding[pseudo], time)
 			}
 			emitted := len(events)
 			events = budget.emit(events, noteOn,
-				Event{Time: time + uint32(duration), Type: EventNoteOff, Channel: midiChannel, Note: note})
+				Event{Time: time + uint32(duration), Type: EventNoteOff, Channel: midiChannel, Note: noteOn.Note, MIDINote: noteOn.MIDINote})
 			layers := len(events)
 			events = budget.emit(events, tones.atmosphereNotes(time, uint32(duration), channel, note, velocity)...)
 			if handset && layers == emitted+2 {

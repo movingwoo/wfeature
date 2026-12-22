@@ -35,7 +35,7 @@ func TestStreamAudioDefinesEachVoiceOnceAndNamesItsSlot(t *testing.T) {
 	voice[0] = 9 // The collector owns a copy; the timeline's bytes may change.
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 36, Velocity: 90, Program: 7, Value: 39})
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 0, Note: 60, Velocity: 80})
-	collector.ResumeVoiceNote(3, 2, 64, 70, 7, 52, 1500*time.Millisecond)
+	collector.ResumeVoiceNote(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 2, Note: 64, Velocity: 70, Program: 7, Value: 52}, 1500*time.Millisecond)
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventVoice, Program: 8, SysEx: []byte{1, 0, 0, 1}})
 	events, _ := collector.takeBatch()
 	var definitions audioDefinitions
@@ -119,5 +119,31 @@ func TestCompactVoicePreservesDifferentPitchesAndPlainNotes(t *testing.T) {
 	}
 	if got := ordinary.encode(events)[4:]; !bytes.Equal(got, append([]byte{0x18, 15, 70, 100, 255, 70}, want[4:]...)) {
 		t.Fatalf("unnegotiated notes %x", got)
+	}
+}
+
+func TestDrumKeyFallbackCoversOnOffAndResume(t *testing.T) {
+	c := &audioCollector{voiceSlots: true}
+	hit := smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 31, MIDINote: 47, Velocity: 90, Program: 1, Value: 31}
+	c.AudioEvent(3, hit)
+	c.ResumeVoiceNote(3, hit, 20*time.Millisecond)
+	c.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOff, Channel: 9, Note: 31, MIDINote: 47})
+	events, _ := c.takeBatch()
+	for _, voiced := range []bool{true, false} {
+		want := byte(31)
+		if !voiced {
+			want = 47
+			events = withoutVoices(events)
+		}
+		var definitions audioDefinitions
+		operations := readAudio(t, definitions.encode(events))
+		if len(operations) != 4 {
+			t.Fatalf("stream operations %+v", operations)
+		}
+		for _, op := range operations[1:] {
+			if op.operands[0] != 9 || op.operands[1] != want {
+				t.Fatalf("voiced %t, operation %+v, want key %d", voiced, op, want)
+			}
+		}
 	}
 }

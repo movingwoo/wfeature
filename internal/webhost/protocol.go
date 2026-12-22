@@ -369,6 +369,9 @@ type audioEvent struct {
 	// Data carries a SysEx message, base64-encoded for the same reason.
 	Data string `json:"data,omitempty"`
 
+	// midiNote is the kit key for a page that declines the file's voices.
+	midiNote uint8
+
 	// pcm and raw are the sample and SysEx bytes the collector copied from
 	// the guest. Each protocol encodes them its own way when the batch is
 	// sent: base64 into the fields above, or once each in binary.
