@@ -206,6 +206,51 @@ const decodeSampleVoice = data => {
   return voice(8, [carrier], { rate, samples, loop, lfo: data[3] });
 };
 
+// A pitched sample can advance more than one source frame per output
+// frame. Precompute Blackman-windowed sinc filters outside the audio
+// callback. The tap count bounds the work even for extreme pitch bends.
+const TAPS = 32, PHASES = 64, BANDS = 16;
+const lowPass = new Float32Array((BANDS + 1) * (PHASES + 1) * TAPS);
+const bandSize = (PHASES + 1) * TAPS;
+for (let phase = 0; phase <= PHASES; phase++) {
+  for (let band = 0; band <= BANDS; band++) {
+    const start = band * bandSize + phase * TAPS;
+    let sum = 0;
+    for (let i = 0; i < TAPS; i++) {
+      const x = i - (TAPS / 2 - 1) - phase / PHASES;
+      const angle = 2 * Math.PI * x / TAPS;
+      const window = 0.42 + 0.5 * Math.cos(angle) + 0.08 * Math.cos(2 * angle);
+      const a = Math.PI * x * 0.94 * band / BANDS;
+      const weight = window * (a === 0 ? 1 : Math.sin(a) / a);
+      lowPass[start + i] = weight;
+      sum += weight;
+    }
+    for (let i = 0; i < TAPS; i++) lowPass[start + i] /= sum;
+  }
+}
+
+const filteredSample = (voice, index, fraction, step) => {
+  const { samples, loop } = voice.patch;
+  const period = samples.length - loop;
+  const width = BANDS / step;
+  const band = Math.min(BANDS - 1, Math.floor(width));
+  const mix = width - band;
+  const start = band * bandSize + Math.round(fraction * PHASES) * TAPS;
+  let value = 0;
+  for (let i = 0; i < TAPS; i++) {
+    let frame = index + i - (TAPS / 2 - 1);
+    // Tap history includes the attack during the first pass only.
+    if (frame >= samples.length || (voice.wrapped && frame < loop)) {
+      if (!voice.looping) continue;
+      frame = loop + ((frame - loop) % period + period) % period;
+    }
+    if (frame < 0) continue;
+    const a = lowPass[start + i];
+    value += samples[frame] * (a + mix * (lowPass[start + bandSize + i] - a));
+  }
+  return value;
+};
+
 const FAMILY_VOICES = [
   voice(0, [op(1, 30, 15, 5, 6, 3, 6, { feedback: 3, keyScaleRate: true }), op(1, 0, 15, 3, 9, 2, 6, { keyScaleRate: true })]), // piano
   voice(0, [op(4, 32, 15, 7, 15, 5, 6), op(1, 0, 15, 4, 12, 3, 6)]), // chromatic percussion
@@ -567,6 +612,7 @@ export class FMSynth {
       // whistle. Treat those tails and percussion as single strikes.
       voice.looping = !voice.drum && patch.samples.length - patch.loop > 2;
       if (voice.looping) voice.operators[0].ignoreKeyOff = false;
+      voice.wrapped = false;
       voice.position = age * rate * voice.operators[0].increment;
     }
     if (age > 0) for (let index = 0; index < voice.count; index++) this.advance(voice.operators[index], age * rate);
@@ -783,12 +829,20 @@ export class FMSynth {
       if (position >= samples.length) {
         if (!voice.looping) return true;
         // A high bend or a restored age may span many complete periods.
+        voice.wrapped = true;
         position = loop + (position - loop) % (samples.length - loop);
       }
       const index = position | 0;
       const a = samples[index], b = index + 1 < samples.length ? samples[index + 1] : voice.looping ? samples[loop] : 0;
       if (voice.fadeStep && (voice.fade -= voice.fadeStep) <= 0) return true;
-      if (lane) lane[offset + i] += (a + (b - a) * (position - index)) * gain * level * voice.fade;
+      const fraction = position - index;
+      let value = a + (b - a) * fraction;
+      if (carrier.step > 1) {
+        // Blend through unity so vibrato cannot toggle the filter abruptly.
+        const filtered = filteredSample(voice, index, fraction, carrier.step);
+        value += (filtered - value) * Math.min(1, (carrier.step - 1) * BANDS);
+      }
+      if (lane) lane[offset + i] += value * gain * level * voice.fade;
       position += carrier.step;
       gain += carrier.gainStep;
     }

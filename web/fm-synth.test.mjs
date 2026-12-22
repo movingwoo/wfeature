@@ -706,3 +706,68 @@ test("All Notes Off releases a kick before its natural tail ends", () => {
   assert.ok(peak(kick(false)) > 0.00005);
   assert.equal(peak(kick(true)), 0);
 });
+
+// Measure one frequency over an integral number of cycles after the gain ramp.
+const toneLevel = (samples, cyclesPerFrame) => {
+  let real = 0, imaginary = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const angle = 2 * Math.PI * cyclesPerFrame * i;
+    real += samples[i] * Math.cos(angle);
+    imaginary += samples[i] * Math.sin(angle);
+  }
+  return 2 * Math.hypot(real, imaginary) / samples.length;
+};
+
+test("downsampling rejects folded sample tones while retaining the passband", () => {
+  for (const rate of [44100, 48000]) {
+    const play = frequency => {
+      const target = new FMSynth(rate);
+      define(target, sampleVoice(new Uint8Array(128), { rate, loop: 0 }));
+      // Isolate the resampler from ADPCM quantization.
+      const { samples } = target.patches.get("5:1");
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.round(16384 * Math.sin(2 * Math.PI * i * frequency));
+      on(target, { pitch: 72 });
+      const out = new Float32Array(2048);
+      target.render([out], out.length, 0);
+      return out.subarray(BLOCK);
+    };
+    const low = toneLevel(play(1 / 16), 1 / 8);
+    const folded = toneLevel(play(3 / 8), 1 / 4);
+    assert.ok(Math.abs(low - 0.125) < 0.002, `passband ${low}`);
+    assert.ok(folded < low / 100, `folded tone ${folded} at ${rate}`);
+  }
+});
+
+test("a downsampled loop wraps filter taps without replaying the attack", () => {
+  const play = (age, split) => {
+    const target = synth();
+    define(target, sampleVoice(new Uint8Array(12), { rate: RATE, loop: 19 }));
+    const { samples } = target.patches.get("5:1");
+    samples.fill(-16384);
+    samples.fill(16384, 19);
+    on(target, { pitch: 72, age });
+    const out = new Float32Array(256);
+    target.render([out], split, 0);
+    target.render([out.subarray(split)], out.length - split, split / RATE);
+    return out;
+  };
+  const samples = play(0, 53);
+  assert.deepEqual(samples, play(0, BLOCK));
+  assert.ok(samples[8] < 0);
+  for (const frame of play(60, 47).subarray(BLOCK)) assert.ok(Math.abs(frame - 0.125) < 1e-6);
+  for (const frame of samples.subarray(BLOCK)) assert.ok(Math.abs(frame - 0.125) < 1e-6);
+});
+
+test("a live bend enters the sample low-pass path and leaves it at unity", () => {
+  const target = synth();
+  define(target, sampleVoice(new Uint8Array(32), { rate: RATE, loop: 0 }));
+  const { samples } = target.patches.get("5:1");
+  for (let i = 0; i < samples.length; i++) samples[i] = i % 2 ? 16384 : -16384;
+  on(target, { pitch: 60 });
+  target.handle({ op: "bend", at: BLOCK / RATE, lane: 0, ratio: 2 });
+  target.handle({ op: "bend", at: 2 * BLOCK / RATE, lane: 0, ratio: 1 });
+  const out = render(target, 3 * BLOCK / RATE);
+  assert.equal(out[100], -0.125);
+  assert.ok(peak(out.subarray(BLOCK, 2 * BLOCK)) < 0.001);
+  assert.deepEqual(out.subarray(32, BLOCK), out.subarray(2 * BLOCK + 32));
+});
