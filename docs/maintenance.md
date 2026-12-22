@@ -202,9 +202,10 @@ and in rendered Chromium/WebKit output. The remainder cannot be settled there:
 Timbre: since 2026-11-01 the page plays the FM voices scores define for
 themselves, and its own FM stand-ins for the programs and drum keys they leave
 to the chip's bank ([the file's own voices](audio.md#the-files-own-voices)).
-Open: a listening comparison with a handset, the MA-3 waves 8–31, which play an
-approximation, and the stand-in voices, which are reasonable FM patches rather
-than the chip's built-in ones. No vendor sound bank is guessed or bundled.
+The page models the [29 fixed waveform selections](audio.md#fm-multiplier-codes-and-waveforms).
+Comparing the curves and stand-in voices with a handset and reading the
+user waveforms in slots 15, 23 and 31 remain open. No vendor sound bank
+is bundled.
 Measure clipping of the actual mixed MIDI/PCM output at the supported slider
 settings before adding headroom or a limiter, and the synthesizer's CPU on a
 phone before raising the voice budget past its 32 held notes (raised from 24

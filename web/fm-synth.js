@@ -26,22 +26,16 @@ export const FM_LANES = 32;
 const MAX_SYNTH_VOICES = 64;
 const SINE_SIZE = 4096;
 const SINE_MASK = SINE_SIZE - 1;
-const HALF = SINE_SIZE / 2;
-const QUARTER = SINE_SIZE / 4;
 const SINE = new Float32Array(SINE_SIZE);
 for (let index = 0; index < SINE_SIZE; index++) SINE[index] = Math.sin(2 * Math.PI * index / SINE_SIZE);
-// Wave 7, the family's "derived square": each half an exponential fall.
-const LOG_SAW = new Float32Array(SINE_SIZE);
-for (let index = 0; index < SINE_SIZE; index++) {
-  const x = index / SINE_SIZE;
-  LOG_SAW[index] = x < 0.5 ? 2 ** (-16 * x) : -(2 ** (-16 * (x - 0.5)));
-}
 // Attenuation to gain, in sixteenths of a decibel.
 const GAIN_STEPS = 16;
 const SILENT_DB = 96;
 const GAIN = new Float32Array(SILENT_DB * GAIN_STEPS + 2);
 for (let index = 0; index < GAIN.length; index++) GAIN[index] = index >= SILENT_DB * GAIN_STEPS ? 0 : 10 ** (-index / GAIN_STEPS / 20);
-const MULTIPLES = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+// The MA multiplier is a register code. The last six codes select three
+// pairs of identical ratios (MA-5 Authoring Tool manual, pp. 62–64).
+const MULTIPLES = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 12, 12, 15, 15];
 const DETUNE_CENTS = [0, 1.5, 3, 4.5, 0, -1.5, -3, -4.5];
 // Peak phase deviation, in cycles, of a full-level modulator and of each
 // feedback setting: the FM family's 4π for feedback 7, halving per step.
@@ -79,29 +73,64 @@ const attackSeconds = rate => 5.652 / 2 ** (rate / 4);
 const attackDb = level => level > 0 ? Math.min(SILENT_DB, -20 * Math.log10(level)) : SILENT_DB;
 const keyCodeOf = pitch => Math.max(0, Math.min(15, Math.floor((pitch - 12) / 6)));
 
-// waveAt answers one operator waveform at a phase in cycles, which may be
-// negative or past one under modulation. Waves 0-7 are the FM family's sine
-// derivatives. The MA-3 voices name 8-31 too, which the format's
-// specification does not draw; they play their low three bits' shape.
+// waveAt answers one operator waveform at a phase in cycles. The format
+// specification does not draw the MA-3 waves beyond the FM family's 0–7.
+// The MA-5 Authoring Tool manual, section 4.18.2, shows 29 fixed shapes.
+// These are analytic approximations of its drawings. Modulation can take
+// phase negative or past one, so runOperator wraps it at lookup time.
 const waveAt = (wave, phase) => {
-  const index = ((phase * SINE_SIZE) | 0) & SINE_MASK;
-  if (wave === 0) return SINE[index];
-  if (wave === WAVE_NOISE) return Math.random() * 2 - 1;
-  const sine = SINE[index];
-  switch (wave & 7) {
-    case 0: return sine;
-    case 1: return sine > 0 ? sine : 0;
-    case 2: return sine < 0 ? -sine : sine;
-    case 3: return (index & QUARTER) === 0 ? (sine < 0 ? -sine : sine) : 0;
-    case 4: return index < HALF ? SINE[(index << 1) & SINE_MASK] : 0;
-    case 5: {
-      if (index >= HALF) return 0;
-      const doubled = SINE[(index << 1) & SINE_MASK];
-      return doubled < 0 ? -doubled : doubled;
-    }
-    case 6: return index < HALF ? 1 : -1;
-    default: return LOG_SAW[index];
+  // Wave 7, the family's "derived square", has an exponential fall and
+  // its point reflection in the second half of the cycle.
+  if (wave === 7) return phase < 0.5 ? 2 ** (-16 * phase) : -(2 ** (-16 * (1 - phase)));
+  if (wave === 6) return phase < 0.5 ? 1 : -1;
+  if (wave === 14) return phase < 0.5 ? 1 : 0;
+  if (wave === 22) return phase % 0.5 < 0.25 ? 1 : 0;
+  if (wave === 30) return phase < 0.25 ? 1 : 0;
+
+  const variant = wave & 7;
+  if (variant === 1 && phase >= 0.5) return 0;
+  if (variant === 3 && phase % 0.5 >= 0.25) return 0;
+  if (variant === 4 || variant === 5) {
+    if (phase >= 0.5) return 0;
+    phase *= 2;
   }
+  const positive = variant === 2 || variant === 3 || variant === 5;
+  if (wave >= 24) {
+    // Both lobes of a unipolar saw rise. The quarter ramps reach full scale.
+    if (variant === 3) return (phase * 4) % 1;
+    if (positive) return (phase * 2) % 1;
+    return phase < 0.5 ? phase * 2 : phase * 2 - 2;
+  }
+  const quarter = 1 - Math.abs((phase % 0.5) * 4 - 1);
+  let level;
+  if (wave >= 16) level = quarter;
+  else if (wave >= 8) level = SINE[Math.min(quarter * SINE_SIZE / 2, SINE_SIZE / 4)];
+  else level = SINE[quarter * SINE_SIZE / 4];
+  return positive || phase < 0.5 ? level : -level;
+};
+
+// Prepare a waveform only when a note selects it. All operators use the
+// same phase counter. A right shift selects a coarser table for the new
+// shapes and a pulse needs only two or four entries. The mask wraps both
+// signed modulation and shapes that repeat after half a cycle.
+const WAVES = [];
+WAVES[0] = { samples: SINE, shift: 0 };
+WAVES[WAVE_NOISE] = { samples: new Float32Array(0), shift: 0 };
+const prepareWave = wave => {
+  if (WAVES[wave]) return;
+  // The three user slots share wave 7 until their sample data is supported.
+  if (wave === 15 || wave === 23 || wave === 31) {
+    prepareWave(7);
+    WAVES[wave] = WAVES[7];
+    return;
+  }
+  let size = wave < 8 ? SINE_SIZE : 1024;
+  if (wave === 6 || wave === 14) size = 2;
+  if (wave === 22 || wave === 30) size = 4;
+  const repeats = (wave & 7) === 2 || (wave & 7) === 3 || wave === 22;
+  const samples = new Float32Array(repeats ? size / 2 : size);
+  for (let index = 0; index < samples.length; index++) samples[index] = waveAt(wave, index / size);
+  WAVES[wave] = { samples, shift: Math.log2(SINE_SIZE / size) };
 };
 
 // decodeVoice reads the canonical encoding the server sends: a version byte,
@@ -219,7 +248,6 @@ export class FMSynth {
     this.time = 0;
     // Working buffers for one control period of each operator.
     this.scratch = Array.from({ length: 4 }, () => new Float64Array(CONTROL_SAMPLES));
-    this.modulation = new Float64Array(CONTROL_SAMPLES);
   }
 
   // handle applies an immediate command or queues a timed one. A note-on
@@ -252,6 +280,7 @@ export class FMSynth {
         return;
       case "on": {
         const patch = (command.slot && this.patches.get(`${command.sound}:${command.slot}`)) || fallbackVoice(command.program ?? 0, command.drumKey);
+        for (const operator of patch.operators) prepareWave(operator.wave);
         const queued = { ...command, patch };
         this.pending.set(command.id, queued);
         this.enqueue(queued);
@@ -363,6 +392,7 @@ export class FMSynth {
     voice.fade = 1;
     voice.fadeStep = 0;
     voice.lfo = patch.lfo ?? 2;
+    voice.hasLfo = false;
     voice.wheel = this.lanes[voice.lane].depth * MODULATION_WHEEL_CENTS;
     voice.out1.fill(0);
     voice.out2.fill(0);
@@ -373,12 +403,13 @@ export class FMSynth {
       const source = patch.operators[index];
       const operator = voice.operators[index];
       operator.multiple = MULTIPLES[source.multiple] * 2 ** (DETUNE_CENTS[source.detune] / 1200);
-      operator.wave = source.wave;
+      operator.wave = WAVES[source.wave];
       operator.feedback = FEEDBACK_CYCLES[source.feedback];
       operator.ignoreKeyOff = source.ignoreKeyOff;
       operator.staticDb = source.totalLevel * 0.75 + KEY_SCALE_DB_PER_OCTAVE[source.keyScaleLevel] * Math.max(0, (pitch - 48) / 12);
       operator.vibratoCents = source.vibrato ? VIBRATO_CENTS[source.vibratoDepth] : 0;
       operator.tremoloDb = source.tremolo ? TREMOLO_DB[source.tremoloDepth] : 0;
+      if (source.vibrato || source.tremolo) voice.hasLfo = true;
       const attackRate = effectiveRate(source.attack, source.keyScaleRate, keyCode);
       // Amplitude per sample; rate 0 never rises and 60 or more starts full.
       operator.attackStep = attackRate >= 60 ? Infinity : attackRate === 0 ? 0 : 1 / (attackSeconds(attackRate) * rate);
@@ -398,10 +429,10 @@ export class FMSynth {
       operator.gainStep = 0;
       operator.step = 0;
       operator.attenuation = SILENT_DB;
-      operator.stage = ATTACK;
+      operator.stage = operator.attackStep === 0 ? OFF : ATTACK;
       if (operator.attackStep === Infinity) {
         operator.attenuation = 0;
-        operator.stage = DECAY;
+        operator.stage = operator.sustainDb === 0 ? SUSTAIN : DECAY;
       }
     }
     this.tune(voice);
@@ -419,35 +450,31 @@ export class FMSynth {
   }
 
   // advance moves an operator's envelope forward by a number of samples in
-  // closed form, stage by stage.
+  // closed form, stage by stage. Live playback and a resumed note spend the
+  // same fraction of a control period on each side of a stage boundary.
   advance(operator, samples) {
-    let left = samples;
-    while (left > 0 && operator.stage !== OFF) {
-      if (operator.stage === ATTACK) {
-        if (operator.attackStep === 0) return;
-        const needed = (1 - operator.attackLevel) / operator.attackStep;
-        if (needed > left) {
-          operator.attackLevel += operator.attackStep * left;
-          operator.attenuation = attackDb(operator.attackLevel);
-          return;
-        }
-        left -= needed;
-        operator.attenuation = 0;
-        operator.stage = DECAY;
-      } else {
-        const step = operator.stage === DECAY ? operator.decayStep : operator.stage === SUSTAIN ? operator.sustainStep : operator.releaseStep;
-        const target = operator.stage === DECAY ? operator.sustainDb : SILENT_DB;
-        if (step === 0) return;
-        const needed = (target - operator.attenuation) / step;
-        if (needed > left) {
-          operator.attenuation += step * left;
-          return;
-        }
-        left -= Math.max(0, needed);
-        operator.attenuation = target;
-        if (operator.stage === DECAY) operator.stage = SUSTAIN;
-        else operator.stage = OFF;
+    if (operator.stage === ATTACK) {
+      operator.attackLevel += operator.attackStep * samples;
+      if (operator.attackLevel < 1) {
+        operator.attenuation = attackDb(operator.attackLevel);
+        return;
       }
+      samples = (operator.attackLevel - 1) / operator.attackStep;
+      operator.attenuation = 0;
+      operator.stage = operator.sustainDb === 0 ? SUSTAIN : DECAY;
+    }
+    if (operator.stage === DECAY) {
+      operator.attenuation += operator.decayStep * samples;
+      if (operator.attenuation < operator.sustainDb) return;
+      samples = (operator.attenuation - operator.sustainDb) / operator.decayStep;
+      operator.attenuation = operator.sustainDb;
+      operator.stage = SUSTAIN;
+    }
+    if (operator.stage === OFF) return;
+    operator.attenuation += (operator.stage === SUSTAIN ? operator.sustainStep : operator.releaseStep) * samples;
+    if (operator.attenuation >= SILENT_DB) {
+      operator.attenuation = SILENT_DB;
+      operator.stage = OFF;
     }
   }
 
@@ -516,47 +543,23 @@ export class FMSynth {
   // control period and sets each operator's gain ramp toward where it will
   // be. It answers true when the voice has fallen silent.
   control(voice, time) {
-    const lfo = SINE[((time * LFO_HZ[voice.lfo]) % 1 * SINE_SIZE) | 0];
-    const wheel = voice.wheel ? SINE[((time * LFO_HZ[2]) % 1 * SINE_SIZE) | 0] : 0;
+    const lfo = voice.hasLfo ? SINE[((time * LFO_HZ[voice.lfo] * SINE_SIZE) | 0) & SINE_MASK] : 0;
+    const wheel = voice.wheel ? voice.wheel * SINE[((time * LFO_HZ[2] * SINE_SIZE) | 0) & SINE_MASK] : 0;
     for (let index = 0; index < voice.count; index++) {
       const operator = voice.operators[index];
-      switch (operator.stage) {
-        case ATTACK:
-          operator.attackLevel += operator.attackStep * CONTROL_SAMPLES;
-          if (operator.attackLevel >= 1) {
-            operator.attenuation = 0;
-            operator.stage = DECAY;
-          } else {
-            operator.attenuation = attackDb(operator.attackLevel);
-          }
-          break;
-        case DECAY:
-          operator.attenuation += operator.decayStep * CONTROL_SAMPLES;
-          if (operator.attenuation >= operator.sustainDb) {
-            operator.attenuation = operator.sustainDb;
-            operator.stage = SUSTAIN;
-          }
-          break;
-        case SUSTAIN:
-          operator.attenuation += operator.sustainStep * CONTROL_SAMPLES;
-          break;
-        case RELEASE:
-          operator.attenuation += operator.releaseStep * CONTROL_SAMPLES;
-          break;
-      }
-      if (operator.stage !== OFF && operator.attenuation >= SILENT_DB) {
-        operator.attenuation = SILENT_DB;
-        operator.stage = OFF;
-      }
+      this.advance(operator, CONTROL_SAMPLES);
       let target = 0;
       if (operator.stage !== OFF) {
         let db = operator.attenuation + operator.staticDb;
         if (operator.tremoloDb !== 0) db += operator.tremoloDb * (0.5 + 0.5 * lfo);
-        const position = (db * GAIN_STEPS) | 0;
-        target = position < GAIN.length ? GAIN[position] : 0;
+        if (db < SILENT_DB) {
+          const position = db * GAIN_STEPS;
+          const lower = position | 0;
+          target = GAIN[lower] + (GAIN[lower + 1] - GAIN[lower]) * (position - lower);
+        }
       }
       operator.gainStep = (target - operator.gain) / CONTROL_SAMPLES;
-      const cents = operator.vibratoCents * lfo + voice.wheel * wheel;
+      const cents = operator.vibratoCents * lfo + wheel;
       operator.step = cents === 0 ? operator.increment : operator.increment * (1 + cents * 0.000577623); // ln(2)/1200
     }
     voice.control = CONTROL_SAMPLES;
@@ -569,11 +572,15 @@ export class FMSynth {
   }
 
   // runOperator renders count samples of one operator into output, phase
-  // modulated by modulation (cycles, or null for none). Only the first and
-  // third operators feed back into themselves.
+  // modulated by the preceding operator's output (or null for none). Only
+  // the first and third operators feed back into themselves.
+  // Scale the modulator outputs into the phase deviation in cycles as the
+  // carrier reads them. This saves a separate pass over each control period.
   runOperator(voice, index, count, modulation, output) {
     const operator = voice.operators[index];
-    const wave = operator.wave, step = operator.step, gainStep = operator.gainStep;
+    const step = operator.step, gainStep = operator.gainStep;
+    const { samples, shift } = operator.wave;
+    const mask = samples.length - 1;
     const feedback = index === 0 || index === 2 ? operator.feedback * 0.5 : 0;
     let phase = operator.phase, gain = operator.gain;
     let previous = voice.out1[index], older = voice.out2[index];
@@ -582,11 +589,12 @@ export class FMSynth {
       // An operator above the sampling rate's reach steps a cycle or more,
       // and aliases as the chips' own phase counters do.
       if (phase >= 1) phase -= phase | 0;
-      let input = modulation === null ? 0 : modulation[sample];
+      let input = modulation === null ? 0 : modulation[sample] * MODULATION_CYCLES;
       if (feedback !== 0) input += (previous + older) * feedback;
       let value = 0;
       if (gain > 0) {
-        value = (wave === 0 ? SINE[(((phase + input) * SINE_SIZE) | 0) & SINE_MASK] : waveAt(wave, phase + input)) * gain;
+        const position = ((phase + input) * SINE_SIZE) >>> shift;
+        value = (mask >= 0 ? samples[position & mask] : Math.random() * 2 - 1) * gain;
       }
       gain += gainStep;
       older = previous;
@@ -599,16 +607,6 @@ export class FMSynth {
     voice.out2[index] = older;
   }
 
-  // modulate scales count operator outputs (summed when there are two) into
-  // the phase deviation, in cycles, they drive a carrier by.
-  modulate(count, first, second = null) {
-    const modulation = this.modulation;
-    for (let sample = 0; sample < count; sample++) {
-      modulation[sample] = (second === null ? first[sample] : first[sample] + second[sample]) * MODULATION_CYCLES;
-    }
-    return modulation;
-  }
-
   // renderChunk renders count samples of a voice into its lane through the
   // algorithm's connections and the voice's level and fade. It answers true
   // when a fade has finished the voice.
@@ -618,7 +616,7 @@ export class FMSynth {
     this.runOperator(voice, 0, count, null, a);
     switch (voice.algorithm) {
       case 0:
-        this.runOperator(voice, 1, count, this.modulate(count, a), b);
+        this.runOperator(voice, 1, count, a, b);
         first = b;
         break;
       case 1:
@@ -633,31 +631,33 @@ export class FMSynth {
         break;
       case 3:
         this.runOperator(voice, 1, count, null, b);
-        this.runOperator(voice, 2, count, this.modulate(count, b), c);
-        this.runOperator(voice, 3, count, this.modulate(count, a, c), d);
+        this.runOperator(voice, 2, count, b, c);
+        // Only this algorithm sums two modulators. Both are spent after d.
+        for (let sample = 0; sample < count; sample++) a[sample] += c[sample];
+        this.runOperator(voice, 3, count, a, d);
         first = d;
         break;
       case 4:
-        this.runOperator(voice, 1, count, this.modulate(count, a), b);
-        this.runOperator(voice, 2, count, this.modulate(count, b), c);
-        this.runOperator(voice, 3, count, this.modulate(count, c), d);
+        this.runOperator(voice, 1, count, a, b);
+        this.runOperator(voice, 2, count, b, c);
+        this.runOperator(voice, 3, count, c, d);
         first = d;
         break;
       case 5:
-        this.runOperator(voice, 1, count, this.modulate(count, a), b);
+        this.runOperator(voice, 1, count, a, b);
         this.runOperator(voice, 2, count, null, c);
-        this.runOperator(voice, 3, count, this.modulate(count, c), d);
+        this.runOperator(voice, 3, count, c, d);
         first = b; second = d;
         break;
       case 6:
         this.runOperator(voice, 1, count, null, b);
-        this.runOperator(voice, 2, count, this.modulate(count, b), c);
-        this.runOperator(voice, 3, count, this.modulate(count, c), d);
+        this.runOperator(voice, 2, count, b, c);
+        this.runOperator(voice, 3, count, c, d);
         first = a; second = d;
         break;
       default:
         this.runOperator(voice, 1, count, null, b);
-        this.runOperator(voice, 2, count, this.modulate(count, b), c);
+        this.runOperator(voice, 2, count, b, c);
         this.runOperator(voice, 3, count, null, d);
         first = a; second = c; third = d;
     }
