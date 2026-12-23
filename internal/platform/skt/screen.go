@@ -61,7 +61,8 @@ import (
 // one. If the archive supplies no size, the registry can identify a fixed
 // layout by its complete class set.
 func PackagedScreen(archive *Archive) (width, height int, ok bool) {
-	if archive == nil {
+	// SGS entries are private files. The script supplies its own LCD size.
+	if archive == nil || archive.Script != nil {
 		return 0, 0, false
 	}
 	if archive.Descriptor.EZJava {

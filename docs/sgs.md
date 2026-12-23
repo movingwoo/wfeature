@@ -75,7 +75,9 @@ basename of 1–255 bytes, an absolute four-byte offset from the script header
 and a four-byte size. Files must be contiguous and cover the remaining image
 exactly. Names are unique across the directory and the installed files,
 ignoring case. The complete unwrapped image determines the save identity.
-Ordinary writes and deletions take precedence over embedded files.
+Ordinary writes and deletions take precedence over embedded files. Installed
+and embedded filenames never select the LCD size. Width suffixes such as
+`_176` are a Java resource convention.
 
 The usual display is 240 × 320. Three fixed-layout revisions select
 176 × 201, 176 × 180 and [120 × 146](history/testing.md#automatic-screen-selection)

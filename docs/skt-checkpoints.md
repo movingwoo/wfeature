@@ -30,6 +30,14 @@ already-popped arguments restored to the logical stack; the body has not run.
 A second capture before a restored worker's first grant retains its continuation.
 The standalone heap API remains strict and the KTF/AOT heap schema is unchanged.
 
+Two registered Java class sets migrate older 240×320 checkpoints on the
+automatic handset. While workers are parked, the 176×178 layout resets its
+cached translation and clipping height. The [176×220 layout](history/testing.md#automatic-screen-selection)
+restores the Canvas dimensions, center, board origin, layout flag and paint
+band count. Both center-crop the saved display planes independently, rebind
+the screen graphics and queue a repaint. Explicit handset choices skip this
+step. The checkpoint format is unchanged.
+
 A WIPI `Graphics`' XOR mode and stroke style are entries in the object's own
 field map under undeclared `host:` keys, which the heap record keeps like any
 field; a quick save from before they existed restores them off and SOLID. A

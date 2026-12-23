@@ -16,6 +16,7 @@ func TestLocalAutomaticCheckpointScreen(t *testing.T) {
 		width, height int
 	}{
 		{"WFEATURE_SKT_FIXED_HANDSET", 176, 178},
+		{"WFEATURE_SKT_HANDSET_176X220", 176, 220},
 		{"WFEATURE_KTF_CENTERED_HANDSET", 120, 160},
 	} {
 		t.Run(tc.env, func(t *testing.T) {

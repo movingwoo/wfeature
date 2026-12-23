@@ -115,6 +115,25 @@ the opposite edge. This revision uses the outer edge at 120 and draws from
 and [after](../../var/acceptance/repair-1223/browser-mirror/S07/07.png).
 Manual size overrides still win for all five archives.
 
+A 240×320 automatic quick save from `b530c1a` at tick 176 reproduced
+[58 paint exceptions](../../var/acceptance/repair-1223/recheck/broken/log.txt)
+on S09 after loading. The Canvas cached 33 ten-pixel bands for a table
+of 32 colors. Restoring the dimensions, center, layout flag, board origin
+and 23 bands gave the same exception count as a fresh 176×220 start
+(zero). A second save and load on the board also worked. The
+[comparison](../../var/acceptance/repair-1223/sheets/compareboard.png)
+includes an explicit 240×320 control, which retained the failure.
+Chromium loaded the same old slot and reached the
+[purchase menu](../../var/acceptance/repair-1223/recheck-quick/S09/10.png).
+Loading from a running session also kept the LCD at 176×220 through
+[another save and load](../../var/acceptance/repair-1223/sheets/quick-active.png).
+
+An authored v4 script with two embedded files, `a_176.dat` and `b_176.dat`,
+made both inspection and startup pick the Java 176×208 handset. Excluding
+script files from Java resource inference keeps both at the script's
+240×320 default. `run`, `runskt` and Chromium all presented 240×320
+frames for that fixture.
+
 ### Timer return value
 
 S04 used [SKT kernel slot 45](skt.md#skt-native-timer-2026-11-30).
@@ -190,7 +209,8 @@ The optional `TestLocal` cases use absolute local paths. Set
 (S02 and S10, separated by the OS path list separator),
 `WFEATURE_SKT_TIMER_RESULT` (S04), `WFEATURE_SKT_SCRIPT_FILES` (S06),
 `WFEATURE_SKT_SCRIPT_120X146` (S07) and `WFEATURE_SKT_HANDSET_176X220`
-(S09). Run `go test ./internal/platform/skt -count=1 -run '^TestLocal(Compact|TimerResult|WideInstalled|Handset)'`.
+(S09). Run `go test ./internal/platform/skt -count=1 -run '^TestLocal(Compact|TimerResult|WideInstalled|Handset)'`
+and `go test ./internal/session -count=1 -run '^TestLocalAutomaticCheckpointScreen$'`.
 
 ## Test layout cleanup (2026-11-02)
 

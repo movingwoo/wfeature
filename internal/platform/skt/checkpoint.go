@@ -280,19 +280,56 @@ func PrepareJavaCheckpoint(archive []byte, checkpoint backend.Checkpoint, option
 	return p, nil
 }
 
-// ApplyAutomaticScreen moves one older 240x320 checkpoint to its fixed
+// ApplyAutomaticScreen moves an older 240x320 checkpoint to its fixed
 // handset after validation, while the restored workers are still parked.
-// The Canvas cached its translation and clipping height in its initializer.
-// Cropping the old LCD alone would keep clipping every subsequent paint.
 func (p *PreparedJavaSession) ApplyAutomaticScreen() error {
 	r := p.runtime
-	if r.frameWidth != 240 || r.frameHeight != 320 || r.Archive.MainClass == nil ||
-		!compatibility.HasFix("skt", compatibility.JavaClassSet, r.Archive.clipCodeDigest(), compatibility.SKTDisplay176x178) {
+	if r.frameWidth != 240 || r.frameHeight != 320 || r.Archive.MainClass == nil {
 		return nil
 	}
-	return r.restoreFixedCanvas()
+	digest := r.Archive.clipCodeDigest()
+	switch {
+	case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x178):
+		return r.restoreFixedCanvas()
+	case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x220):
+		const w, h = 176, 220
+		for _, canvas := range []*jvm.Object{r.currentDisplayable, r.pendingDisplayable} {
+			if err := restoreBoardCanvas(canvas, w, h); err != nil {
+				return err
+			}
+		}
+		return r.restoreHandset(w, h)
+	}
+	return nil
 }
 
+// This class set caches the LCD, center, board origin and wide layout flag
+// in its Canvas constructor. Its 10-pixel paint bands index a 32-color table.
+// Keeping the 33 bands from a 320-row display overruns it on every paint.
+func restoreBoardCanvas(canvas *jvm.Object, w, h int32) error {
+	if canvas == nil || canvas.ClassName != "b" {
+		return nil
+	}
+	field, _ := canvas.FieldValue("b.k:[I")
+	origin, err := field.Reference()
+	if err != nil || origin == nil || origin.ClassName != "[I" {
+		return fmt.Errorf("SKT checkpoint board origin is missing")
+	}
+	x, y := w/2, h/2
+	if err := jvm.SetArrayRange(origin, 0, []jvm.Value{jvm.IntValue(x - 372 - 50), jvm.IntValue(y - 373 - 25)}); err != nil {
+		return fmt.Errorf("SKT checkpoint board origin: %w", err)
+	}
+	canvas.SetFieldValue("b.j:I", jvm.IntValue(w))
+	canvas.SetFieldValue("b.k:I", jvm.IntValue(h))
+	canvas.SetFieldValue("b.h:I", jvm.IntValue(x))
+	canvas.SetFieldValue("b.i:I", jvm.IntValue(y))
+	canvas.SetFieldValue("b.N:I", jvm.IntValue(h/10+1))
+	canvas.SetFieldValue("b.S:I", jvm.IntValue(0))
+	return nil
+}
+
+// The Canvas cached its translation and clipping height in its initializer.
+// Cropping the old LCD alone would keep clipping every subsequent paint.
 func (r *Runtime) restoreFixedCanvas() error {
 	const w, h = 176, 178
 	const x, y = (240 - w) / 2, (320 - h) / 2
@@ -313,26 +350,34 @@ func (r *Runtime) restoreFixedCanvas() error {
 			}
 		}
 	}
-	for _, f := range []field{{"width", w}, {"height", h}, {"height2", h}} {
-		if err := r.VM.SetStaticFieldValue(skvm.XDisplayClass, f.name, "I", jvm.IntValue(f.value)); err != nil {
+	return r.restoreHandset(w, h)
+}
+
+func (r *Runtime) restoreHandset(w, h int) error {
+	for _, f := range []struct {
+		name  string
+		value int
+	}{{"width", w}, {"height", h}, {"height2", h}} {
+		if err := r.VM.SetStaticFieldValue(skvm.XDisplayClass, f.name, "I", jvm.IntValue(int32(f.value))); err != nil {
 			return err
 		}
 	}
+	x, y := (r.frameWidth-w)/2, (r.frameHeight-h)/2
 	crop := func(pixels []byte) []byte {
 		if len(pixels) == 0 {
 			return nil
 		}
 		dst := make([]byte, w*h*4)
 		for row := 0; row < h; row++ {
-			start := ((row+y)*240 + x) * 4
+			start := ((row+y)*r.frameWidth + x) * 4
 			copy(dst[row*w*4:], pixels[start:start+w*4])
 		}
 		return dst
 	}
-	r.frameWidth, r.frameHeight = w, h
 	r.frameRGBA, r.refreshFrame = crop(r.frameRGBA), crop(r.refreshFrame)
 	screen := r.checkpointSurface
 	screen.width, screen.height, screen.rgba = w, h, crop(screen.rgba)
+	r.frameWidth, r.frameHeight = w, h
 	bounds := paintRect{maxX: w, maxY: h}
 	if g := r.screenGraphicsContext; g != nil {
 		g.width, g.height, g.pixels = w, h, r.frameRGBA
