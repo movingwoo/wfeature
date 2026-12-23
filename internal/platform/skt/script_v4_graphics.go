@@ -22,6 +22,7 @@ type wideScreen struct {
 	gamma, alpha, zoom, mirror, rotate int
 	font, fg, bg, align, style         int
 	palette                            [182]uint32
+	mirrorEdge                         bool
 }
 
 func newWideScreen(fb backend.Framebuffer) (*wideScreen, error) {
@@ -361,7 +362,7 @@ var wideDrawArgs = map[uint16]int{
 	0x0c: 1, 0x0e: 1, 0xf: 0, 0x14: 2, 0x16: 0, 0x17: 0, 0x18: 0, 0x19: 0,
 	0x1b: 0, 0x1c: 0, 0x1d: 0, 0x1e: 0, 0x1f: 0, 0x20: 1, 0x22: 4, 0x23: 0, 0x25: 1, 0x26: 1, 0x27: 3, 0x28: 4, 0x29: 1, 0x2a: 2, 0x2b: 1, 0x2c: 1, 0x2d: 2,
 	0x30: 1, 0x31: 1, 0x32: 1, 0x33: 1, 0x36: 1, 0x37: 5, 0x38: 3, 0x39: 7, 0x3a: 0, 0x3b: 0, 0x3c: 3, 0x3e: 5,
-	0x42: 4, 0x43: 3, 0x44: 3, 0x45: 4, 0x46: 4, 0x47: 5, 0x48: 5, 0x49: 5, 0x4a: 4, 0x4b: 4, 0x4c: 4,
+	0x3f: 3, 0x42: 4, 0x43: 3, 0x44: 3, 0x45: 4, 0x46: 4, 0x47: 5, 0x48: 5, 0x49: 5, 0x4a: 4, 0x4b: 4, 0x4c: 4,
 	0x51: 0, 0x52: 0, 0x54: 4, 0x55: 3, 0x56: 3, 0x57: 3, 0x58: 3, 0x59: 4, 0x5a: 4, 0x5b: 9, 0x5f: 0, 0x60: 4, 0x187: 5,
 	0xf094: 3, 0xf095: 4, 0xf096: 4, 0xf097: 5, 0xf098: 7, 0xf099: 8,
 }
@@ -573,6 +574,25 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 		}
 		s.g.putColorPixel(int64(a[0]), int64(a[1]))
 		s.g.color = prev
+	case 0x3f:
+		// Callers pass the result to SetColor. Match before gamma, which
+		// is applied when the resulting palette entry is used.
+		if err := vm.Charge(len(s.palette) / 8); err != nil {
+			return err
+		}
+		best, distance := 0, 3*255*255+1
+		for i, c := range s.palette {
+			if i == 4 {
+				continue
+			}
+			r := int(byte(a[0])) - int(byte(c>>16))
+			g := int(byte(a[1])) - int(byte(c>>8))
+			b := int(byte(a[2])) - int(byte(c))
+			if d := r*r + g*g + b*b; d < distance {
+				best, distance = i, d
+			}
+		}
+		return vm.Push(int32(best))
 	case 0x42:
 		s.g.drawLine(int64(a[0]), int64(a[1]), int64(a[2]), int64(a[3]))
 	case 0x43:
@@ -691,6 +711,11 @@ func (s *wideScreen) draw(id uint16, a []int32, vm *sgsvm.WideVM) error {
 			alpha, zoom, mirror, rot = int(a[4]), int(a[5]), int(a[6]), int(a[7])
 		}
 		w, h, x, y := img.w*(1+zoom), img.h*(1+zoom), int(a[0]), int(a[1])
+		// This convention puts the first reflected pixel just before x.
+		// A pair of half-width tiles at 0 and width then meets at the center.
+		if s.mirrorEdge && id == 0xf095 && mirror == 1 && rot == 0 {
+			x--
+		}
 		if id == 0x187 {
 			w, h = int(a[2])-x+1, int(a[3])-y+1
 			if w > 0 && h > 0 && img.w != 0 && img.h != 0 {

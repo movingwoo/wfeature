@@ -74,6 +74,60 @@ func TestWideTapReachesOneTimerPoll(t *testing.T) {
 	}
 }
 
+func TestWideCheckpointStopwatches(t *testing.T) {
+	banks := make([][]int32, 10)
+	for i := range banks {
+		banks[i] = []int32{0}
+	}
+	p := &sgsvm.Program{Data: []byte{0xff, 0}, CodeEnd: 2, Wide: &sgsvm.WideProgram{Variables: banks}}
+	a := &Archive{Script: p, identity: backend.SaveIdentity(p.Data)}
+	fb, _ := backend.NewMemoryFramebuffer(2, 1)
+	store, _ := backend.NewMemorySaveStore(nil)
+	opts := ScriptOptions{Framebuffer: fb, SaveStore: store, Speed: 2}
+	ctx := t.Context()
+	s, err := StartScript(ctx, a, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(service uint16, slot int32) error {
+		if err := s.wide.Push(slot); err != nil {
+			t.Fatal(err)
+		}
+		return s.wideService(service, s.wide)
+	}
+	s.clock = time.Second
+	if err := call(0x9c, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Advance(ctx, 125*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := s.CaptureCheckpointWithSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareWideCheckpoint(a, cp.Runtime, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = prepared.Commit(ctx, s, store, fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct{ slot, want int32 }{{3, 250}, {1, 1250}, {3, 250}} {
+		if err := call(0x9b, tc.slot); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.wide.Args(1); err != nil || got[0] != tc.want {
+			t.Fatalf("elapsed(%d) = %v, %v", tc.slot, got, err)
+		}
+	}
+	if call(0x9b, -1) == nil || call(0x9c, 4) == nil {
+		t.Fatal("accepted out-of-range stopwatch")
+	}
+}
+
 func TestWideCheckpointScreenBuffers(t *testing.T) {
 	fb, _ := backend.NewMemoryFramebuffer(3, 1)
 	screen, err := newWideScreen(fb)

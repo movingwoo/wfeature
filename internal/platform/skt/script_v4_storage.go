@@ -108,6 +108,10 @@ func (s *ScriptSession) wideStorage(id uint16, vm *sgsvm.WideVM) (bool, error) {
 		return true, s.wideFile(id, vm)
 	}
 	switch id {
+	case 0x61:
+		// A create checks the requested byte count against this result.
+		// The virtual store limits each file independently.
+		return true, vm.Push(wideFileLimit)
 	case 0x82, 0x83, 0x8a, 0x8b:
 		return true, s.wideSound(id, vm)
 	case 0x93, 0x94:

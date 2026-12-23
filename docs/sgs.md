@@ -12,6 +12,9 @@ checkpoint. The September delivery covers a subset of that runtime. The
 [version 4](#version-4) checks began with two installations in November.
 December runs also covered [navigation and saves](history/test-corpus-2026-12-07.md#runtime-repairs)
 and [character selection, scrolling and short taps](history/test-corpus-2026-12-12.md#word-script-play).
+[Two later installations](history/testing.md#script-repairs) reached play after
+download prefix and service changes. A third loads its embedded files but exits
+before drawing on the default handset.
 [The remaining acceptance gates](sgs-completion.md) record unfinished
 full-compatibility work. After the final fixes, the user confirmed that the
 previously questioned archive runs, the reported text corruption is gone, and
@@ -44,7 +47,9 @@ invocation and cheats remain Java-specific. Quick save and quick load use the sa
 slot and controls for SGS versions 1, 2 and 4. See [SKT checkpoints](skt-checkpoints.md#sgs-state).
 
 The legacy parser accepts version 1 (52-byte header), version 2 (100-byte header), and
-the observed 32-byte download prefix. Internal offsets stay relative to the SGS
+the observed 32-byte download prefix. Versions 2 and 4 allow an opaque
+16-byte field at prefix offset 8. The other reserved bytes must be zero.
+Internal offsets stay relative to the SGS
 header. It validates callbacks, variable and resource tables, initializer
 spans, descriptor counts and the original 16 KiB initial allocation budget.
 Input is bounded to 128 KiB plus the optional prefix. No game archives or
@@ -58,23 +63,42 @@ carry `01` or `04` at byte 5 and share the same validated table layout.
 Each operation and operand occupies a little-endian 16-bit word. Long addresses put the high
 word first and are relative to the header. The operand values, symbol banks
 and integer saves use 32-bit words. The loader checks code alignment, event
-addresses and exact descriptor data sizes within a 4 MiB image. Mutable
+addresses and exact descriptor data sizes within a 4 MiB image. Kind 4
+descriptors are accepted only for initially empty mutable slots. Mutable
 media belongs to the session. The shared CLI and browser use the same bounded
 interpreter, timer clock, file store and audio timeline.
 
-The usual display is 240 × 320. Two fixed-layout revisions select
-176 × 201 and 176 × 180 on the automatic handset. A key press supplies its
+An optional file table begins at the declared module end. Its two
+little-endian words give the directory size and count (1–256). Each record
+has a four-byte name length including a trailing NUL, a printable ASCII
+basename of 1–255 bytes, an absolute four-byte offset from the script header
+and a four-byte size. Files must be contiguous and cover the remaining image
+exactly. Names are unique across the directory and the installed files,
+ignoring case. The complete unwrapped image determines the save identity.
+Ordinary writes and deletions take precedence over embedded files.
+
+The usual display is 240 × 320. Three fixed-layout revisions select
+176 × 201, 176 × 180 and [120 × 146](history/testing.md#automatic-screen-selection)
+on the automatic handset. A key press supplies its
 handset code and a release supplies 255. One [polling revision](history/test-corpus-2026-12-12.md#word-script-play)
 keeps a tap visible through its next main timer callback. Its parallel arrays
 also use a registered empty slot alias. Other direct indexes retain their
 declared bounds. The renderer handles indexed images, palette overrides,
 text, the drawing and backup buffers and presentation. A high bit in an
 indexed bitmap's type selects 16-bit dimensions and signed 16-bit anchors.
+Service `0x3f` chooses the closest opaque master palette entry by squared RGB
+distance before gamma adjustment. Services `0x9b` and `0x9c` read elapsed
+milliseconds and reset one of four stopwatches on the guest clock.
+Services `0x00` and `0x03` write the four device words and the five cleared
+words of the corresponding legacy queries. Service `0xcc` returns the sign
+of a 32-bit integer.
 Packed sounds pass
 through the shared SMAF decoder. Service `0x8a` reads the volume on the
 0–10 scale used by `0x8b`. Service `0x54` [scrolls a buffer](sgs-scroll.md#version-4).
 Regular files and the 64-byte user NV area
-start with their archived contents when present. Changed data persists in
+start with their archived contents when present. Before creating a file,
+service `0x61` reports the virtual store's per-file capacity in bytes (4 MiB).
+Changed data persists in
 the title's save directory. A quick load restores the last presented frame and
 resumes the saved timers and input state. Later ordinary saves remain current.
 Guest socket calls return the disconnected handset result.

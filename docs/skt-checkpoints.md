@@ -124,7 +124,9 @@ persistent file handles.
 
 Version 4 uses the same slot with a separate runtime record. It preserves
 32-bit variable banks and their address relationships, mutable media and its
-allocated capacity, keypad repeat timing and any open text editor. For a
+allocated capacity, keypad repeat timing and any open text editor. Stopwatch
+start times use the saved guest clock and must lie between zero and that
+clock. Older records omit the field and use zero for each start time. For a
 [polling script](history/test-corpus-2026-12-12.md#word-script-play), an
 optional flag records a press awaiting its first timer poll. Older records
 omit it and resume with no pending poll. The game

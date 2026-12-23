@@ -106,6 +106,12 @@ func (executable *NativeExecutable) HasPointerEvents() bool {
 		hex.EncodeToString(executable.Digest[:]), compatibility.SKTNativePointerEvents)
 }
 
+// TimerReturnsOne reports whether this Clet expects true when slot 45 arms a timer.
+func (executable *NativeExecutable) TimerReturnsOne() bool {
+	return executable != nil && compatibility.HasFix("skt", compatibility.NativeModule,
+		hex.EncodeToString(executable.Digest[:]), compatibility.SKTNativeTimerReturnsOne)
+}
+
 // ParseNativeExecutable validates a `.daf` and splits it into its regions.
 // A layout other than the one described above is refused rather than read
 // as far as it goes.

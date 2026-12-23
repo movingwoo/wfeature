@@ -8,6 +8,7 @@ This consolidation adds no execution or acceptance evidence.
 
 ## Contents
 
+- [TEST archive QA (2026-12-23)](#test-archive-qa-2026-12-23)
 - [Test layout cleanup (2026-11-02)](#test-layout-cleanup-2026-11-02)
 - [Keypad grid validation (2026-10-08)](#keypad-grid-validation-2026-10-08)
 - [Implementation and validation record](#implementation-testing)
@@ -37,6 +38,159 @@ This consolidation adds no execution or acceptance evidence.
 - [Current phase-instrumented checks](#webkit-current-phase-instrumented-checks)
 - [Decision and remaining limit](#webkit-decision-and-remaining-limit)
 - [Text input exception audit (2026-09-23)](#text-input-audit-2026-09-23)
+
+## TEST archive QA (2026-12-23)
+
+After repairs, **eleven of twelve** archives reached early play on the
+automatic handset on both launches. S06 exits before drawing.
+[Results by archive](../../var/acceptance/repair-1223/results.csv) ·
+[First and second launches](../../var/acceptance/repair-1223/sheets/paired.png)
+
+The initial run reached play in eight. S09 needed a smaller screen to show
+its board. Three SGS titles stopped before drawing a frame. IDs refer only
+to this batch.
+[Archive hashes and results](../../var/acceptance/test-20261223/results.csv) ·
+[Final frames from both launches](../../var/acceptance/test-20261223/sheets/automatic.png)
+
+### Initial startup failures
+
+The release CLI and Chromium reported the same errors. The
+[parser controls](../../var/acceptance/test-20261223/bounds.txt) used
+in-memory slices of the original files. They tested parsing only.
+
+| ID | First failure | Evidence |
+| --- | --- | --- |
+| S05 | [Unsupported header version 32](../../var/acceptance/test-20261223/browser-boot/S05/result.json) | Bytes 8–23 of the 32-byte prefix contain nonzero data. The legacy parser expects zeros and reads the prefix length as the version. The payload alone parses as version 2 with 404 resources. |
+| S06 | [Version 4 module length mismatch](../../var/acceptance/test-20261223/browser-boot/S06/result.json) | The descriptors end at the declared 555,124 bytes. The extra 3,152 bytes contain an 8-byte header, a 625-byte table and 30 contiguous data spans. Reading only the declared module still fails at `0x64f34`, the first of three empty resources with flags `0x401`. |
+| S07 | [Unsupported version 4 service `0x61`](../../var/acceptance/test-20261223/browser-boot/S07/result.json) | The full file parses. Startup reaches opcode `0x92` at `0x9acc` before any input. |
+
+### Script repairs
+
+- **S05.** The version 2 prefix accepts the same opaque field as version 4.
+  Reserved prefix bytes, entry offsets and script size remain checked.
+  Both CLI runs and [Chromium](../../var/acceptance/repair-1223/browser-sgs/S05/16.png)
+  reached combat after character selection.
+- **S07.** The first failing call compared file capacity with a requested
+  write size. The next reset a stopwatch, later read against 1,000 ms.
+  RGB lookup fed an indexed color setter. The host now supplies per-file
+  capacity, independent guest-clock stopwatches and the nearest opaque palette
+  entry. Settings and game data persisted. The first event accepted input
+  on both launches. [Four other events](../../var/acceptance/repair-1223/sheets/events.png)
+  reached play in separate fresh sessions.
+- **S06.** The loader validates all 30 file records and their 2,519 bytes
+  of data, plus three empty mutable slots. A local test reads the files
+  through the installed-file path. The complete image remains the save
+  identity. The script still [requests exit](../../var/acceptance/repair-1223/browser-sgs/S06/result.json)
+  after its installation ID check on the implicit handset. The check remains
+  intact. Device queries and integer sign have authored coverage only on
+  this route. Further play requires a matching installation.
+
+### Automatic screen selection
+
+All four started at 240×320. Separate fresh runs with the same input sequences
+tested the sizes below on both launches. Chromium confirmed the
+[screen differences](../../var/acceptance/test-20261223/sheets/compare.png).
+
+| ID | Automatic screen | Manual selection |
+| --- | --- | --- |
+| S09 | Confirm the defaults through match setup. Only horizontal bands appear. Each launch logged 56 [paint failures](../../var/acceptance/test-20261223/routes/play/S09/first/stderr.log) at `b.d` pc 61, array index 32 for length 32. | At 176×220 the board, dice, movement and [land purchase](../../var/acceptance/test-20261223/browser-board/S09/13.png) worked without the exception. 128×160 also drew the board. |
+| S01 | The obstacle course occupies the upper-left 128×146 pixels. | 128×160 leaves a narrow lower border. The [26 startup paint exceptions](../../var/acceptance/test-20261223/routes/fit/S01/first/stderr.log) in `Graphics.setColor` persisted at both sizes. Movement and scoring worked. |
+| S02 | The opening sprites extend beyond their backdrop. A gray strip separates the track from the sky. | 128×160 fits the [race](../../var/acceptance/test-20261223/browser-race/S02/39.png). Press 1 to confirm a new game and `#` to skip dialogue. |
+| S10 | The town map covers only part of the instructions. The training gauge sits far above the stage. | At 128×160 the [map](../../var/acceptance/test-20261223/browser-small/S10/16.png) and [lesson](../../var/acceptance/test-20261223/browser-fit/S10/44.png) fit. Filled three timetable slots and used 2 to hit a note. |
+
+The final registry selects 176×220 for S09 and 128×160 for S02 and S10.
+S01 creates a 128×146 back buffer. When the display is taller than 146,
+the paint callback clears the excess rows through a graphics reference
+assigned only later in the introduction. The [128×146 control](../../var/acceptance/repair-1223/routes/edge/S01/first/66.png)
+eliminated the early null dereferences and the lower border. The registry
+selects that size for the matching class set. The two affected paint
+callbacks completed without exceptions on both launches.
+
+After startup was repaired, S07 drew exactly 120×146 pixels centered at
+(60,87) on 240×320. The automatic handset now fits that rectangle. Its
+explicit mirror instruction places two 60-pixel tiles at x = 0 and 120.
+Placing the first mirrored pixel at 120 left column 60 untouched and clipped
+the opposite edge. This revision uses the outer edge at 120 and draws from
+119 down to 60. Compare [before](../../var/acceptance/repair-1223/browser-sgs/S07/07.png)
+and [after](../../var/acceptance/repair-1223/browser-mirror/S07/07.png).
+Manual size overrides still win for all five archives.
+
+### Timer return value
+
+S04 used [SKT kernel slot 45](skt.md#skt-native-timer-2026-11-30).
+Tracing the first 10 ms request showed a pending timer and a zero result.
+The caller at `0x19f754` branches to its error message on zero. Only this
+module gets one after a successful slot 45 call. Standard slot 26, invalid
+options, callback parameters and scheduling stay unchanged.
+The diagnostic count fell from 2,009 to zero per launch on the same route.
+[Both runs](../../var/acceptance/repair-1223/sheets/timer.png) showed note
+judgments and a combo. The browser reached the
+[stage result](../../var/acceptance/repair-1223/browser-native/S04/41.png).
+
+### Other play routes
+
+- **S08.** On an empty store, choose Yes to [start without restoring data](../../var/acceptance/test-20261223/routes/play/S08/first/05.png).
+  Choose No at the [SMS consent retry](../../var/acceptance/test-20261223/routes/play/S08/first/36.png).
+  Only the retry returned on relaunch. The [unlocked game and remaining balance](../../var/acceptance/test-20261223/routes/play/S08/second/48.png)
+  persisted. Both runs scored points.
+- **S03 and S04.** Number keys produced [note judgments](../../var/acceptance/test-20261223/browser-notes/S03/20.png)
+  and a [stage 34 combo](../../var/acceptance/test-20261223/routes/play/S04/second/128.png).
+  S04 initially logged 2,009 guest `_P_ITIMER_WaitNextFrame` failures per CLI run.
+  Chromium reached the [result screen](../../var/acceptance/test-20261223/browser-stage/S04/41.png).
+  Timing accuracy remains unverified.
+- **K01 and S11.** Both opened their packaged first slot. Separate runs
+  started new characters in empty slot two and reached combat. Both reloaded
+  slot two and accepted movement [indoors in K01](../../var/acceptance/test-20261223/newgame/K01/0169.png)
+  and [in the cave in S11](../../var/acceptance/test-20261223/newgame/S11/0148.png).
+
+### Scope and reproduction
+
+Revision `9e515c86`, Go 1.27.5, darwin/arm64, cgo disabled, release CLI and
+embedded server, Chromium 153. The [uncached sweep](../../var/acceptance/test-20261223/ladder/2026-12-23.md)
+used `make acceptance ARGS="-games var/games/TEST -cache=false -out var/acceptance/test-20261223/ladder -since ''"`.
+The automatic key probe passed S09 before the board appeared and skipped S03
+and S10 because their openings kept changing. The shared session replayed
+[individual routes](../../var/acceptance/test-20261223/paired.json)
+and a [longer S10 lesson](../../var/acceptance/test-20261223/training.json).
+Each pair used its own empty save root and a second process with the first
+process's files. The [audit](../../var/acceptance/test-20261223/audit.json)
+checked save and archive hashes, launch outcomes and browser events.
+Chromium received audio events on all nine playable routes. Later stages,
+physical handsets, audio quality and live carrier services remain unverified.
+
+### Repair validation
+
+`make check` passed formatting, vet, release, debug, 648 browser unit
+tests and the Go race detector. The local loader and registry checks ran
+in both build profiles.
+
+The [uncached comparison](../../var/acceptance/repair-1223/verified/2026-12-23.md)
+used the original record as `-since`. S05 and S07 passed boot, sustained
+execution and input. S06 remained the only failed boot. The input probe
+skipped the changing openings in S03, S04, S10 and S11. The last two runs
+differed on S11. The directed routes reached play on all four. The sound
+probe skipped four native archives and passed S06 despite its early exit.
+
+The [paired routes](../../var/acceptance/repair-1223/final.json) used
+independent empty save roots and retained each first launch's files.
+S07 was [repeated after the mirror correction](../../var/acceptance/repair-1223/mirror.json).
+The [audit](../../var/acceptance/repair-1223/audit.json) checked archive hashes,
+save continuity, launch outcomes and browser events. Chromium delivered
+audio events on all eleven playable routes. All seven repaired
+routes restored the exact captured frame in a fresh process and continued
+on input. In one S02 race, the distance after 30 ticks differed from an
+uninterrupted run. Replaying that checkpoint four times per build at
+128×160 gave [identical input results](../../var/acceptance/repair-1223/compare02.log)
+before and after the change. Separate fresh captures also differed from
+uninterrupted play on the [original build](../../var/acceptance/repair-1223/run-old-1.log).
+Exact timing across a restore remains unverified.
+
+The optional `TestLocal` cases use absolute local paths. Set
+`WFEATURE_SKT_HANDSET_128X146` (S01), `WFEATURE_SKT_COMPACT_ARCHIVES`
+(S02 and S10, separated by the OS path list separator),
+`WFEATURE_SKT_TIMER_RESULT` (S04), `WFEATURE_SKT_SCRIPT_FILES` (S06),
+`WFEATURE_SKT_SCRIPT_120X146` (S07) and `WFEATURE_SKT_HANDSET_176X220`
+(S09). Run `go test ./internal/platform/skt -count=1 -run '^TestLocal(Compact|TimerResult|WideInstalled|Handset)'`.
 
 ## Test layout cleanup (2026-11-02)
 

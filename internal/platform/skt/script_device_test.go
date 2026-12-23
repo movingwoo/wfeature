@@ -36,6 +36,28 @@ func TestScriptDeviceIdentifierRetainsAllocatorSemantics(t *testing.T) {
 	}
 }
 
+func TestWideDeviceInfo(t *testing.T) {
+	s := &ScriptSession{screen: &wideScreen{g: graphicsContext{width: 176, height: 180}}}
+	vm := sgsvm.NewWide(&sgsvm.Program{Wide: &sgsvm.WideProgram{Variables: [][]int32{{7, 7, 7, 7, 7, 7, 7}}}}, nil)
+	call := func(service uint16, offset int32) error {
+		if err := vm.Push(offset); err != nil {
+			t.Fatal(err)
+		}
+		return s.wideService(service, vm)
+	}
+	for _, tc := range []struct {
+		id   uint16
+		want []int32
+	}{{0, []int32{7, 8, 4, 256, 1, 7, 7}}, {3, []int32{7, 0, 0, 0, 0, 0, 7}}} {
+		if err := call(tc.id, 1); err != nil || !slices.Equal(vm.Variables[0], tc.want) {
+			t.Fatalf("device service %d: %v, %v", tc.id, vm.Variables[0], err)
+		}
+		if call(tc.id, 4) == nil || !slices.Equal(vm.Variables[0], tc.want) {
+			t.Fatal("device query accepted a short buffer or changed its contents")
+		}
+	}
+}
+
 func TestScriptDeviceInfoDimensionsAndBanks(t *testing.T) {
 	for _, size := range [][3]int{{79, 120, 1}, {80, 119, 1}, {80, 120, 2}, {128, 127, 2}, {128, 128, 4}, {176, 175, 4}, {176, 176, 8}} {
 		for _, constant := range []bool{false, true} {

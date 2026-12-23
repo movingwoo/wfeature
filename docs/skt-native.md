@@ -92,7 +92,7 @@ slots and their meaning, read off the local examples' call sites:
 
 | slot | table | notes |
 |---|---|---|
-| 0 | kernel | numbered as the KTF kernel interface on every slot through 31 a title calls. Handset additions include 37 (a setting by name, accepted), [45 (arm a timer with a zero option)](history/skt.md#skt-native-timer-2026-11-30), 50 (a browser launch, refused) and 63 (a text whose digits one title compares with 11000, refused so the title keeps its default). |
+| 0 | kernel | numbered as the KTF kernel interface on every slot through 31 a title calls. Handset additions include 37 (a setting by name, accepted), [45 (arm a timer with a zero option)](history/skt.md#skt-native-timer-2026-11-30) with [one revision expecting a boolean result](history/testing.md#timer-return-value), 50 (a browser launch, refused) and 63 (a text whose digits one title compares with 11000, refused so the title keeps its default). |
 | 1 | graphics | the KTF graphics table through `MC_grpPostEvent` at 36, then the input-method functions and the handset's own additions, among them 54, a title's list of font faces, refused: there is one face and no name for it, and the title keeps the font it has. The graphics table extends through handset property functions 78 and 79, so a read at offset 0x138 or 0x13c reaches the graphics handler |
 | 3 | filesystem | the specification's `MC_fs*` order, with `MC_fsIsExist` and `MC_fsTell` at 15 and 16 exchanged from the KTF table |
 | 4 | misc | `MC_miscBackLight` at 0 |

@@ -81,8 +81,12 @@ func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 		switch {
 		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTCompactDisplay):
 			return 128, 160, true
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay128x146):
+			return 128, 146, true
 		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x178):
 			return 176, 178, true
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x220):
+			return 176, 220, true
 		}
 	}
 	return 0, 0, false

@@ -24,6 +24,57 @@ func TestLocalFixedHandset(t *testing.T) {
 	checkLocalHandsets(t, path, 176, 178)
 }
 
+func TestLocalHandset128x146(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_HANDSET_128X146", "the local 128 by 146 class set")
+	checkLocalHandsets(t, path, 128, 146)
+}
+
+func TestLocalHandset176x220(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_HANDSET_176X220", "the local 176 by 220 class set")
+	checkLocalHandsets(t, path, 176, 220)
+}
+
+func TestLocalCompactScript(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_SCRIPT_120X146", "the local 120 by 146 script")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Script == nil || a.Script.Width != 120 || a.Script.Height != 146 {
+		t.Fatal("expected a 120 by 146 script display")
+	}
+	if !a.wideMirrorEdge() {
+		t.Fatal("missing mirrored edge convention")
+	}
+	a.scriptDigest = ""
+	if a.wideMirrorEdge() {
+		t.Fatal("unknown script retained the mirrored edge convention")
+	}
+}
+
+func TestLocalTimerResult(t *testing.T) {
+	path := testlocal.Value(t, "WFEATURE_SKT_TIMER_RESULT", "the local Clet with a boolean timer result")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := OpenNative(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Executable.TimerReturnsOne() {
+		t.Fatal("missing timer convention")
+	}
+	a.Executable.Digest[0] ^= 1
+	if a.Executable.TimerReturnsOne() {
+		t.Fatal("unknown executable retained the timer convention")
+	}
+}
+
 func checkLocalHandsets(t *testing.T, paths string, width, height int) {
 	t.Helper()
 	for _, path := range strings.Split(paths, string(os.PathListSeparator)) {

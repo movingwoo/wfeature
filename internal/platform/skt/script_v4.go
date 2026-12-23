@@ -1,6 +1,7 @@
 package skt
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -17,6 +18,7 @@ func (s *ScriptSession) startWide(ctx context.Context) (*ScriptSession, error) {
 		return nil, err
 	}
 	s.screen = screen
+	s.screen.mirrorEdge = s.archive.wideMirrorEdge()
 	s.wide = sgsvm.NewWide(s.program, s.wideService)
 	if err := validateWideSystem(s.wide); err != nil {
 		return nil, err
@@ -44,6 +46,10 @@ func validateWideSystem(vm *sgsvm.WideVM) error {
 		}
 	}
 	return nil
+}
+
+func (a *Archive) wideMirrorEdge() bool {
+	return compatibility.HasFix("skt", compatibility.ScriptImage, a.scriptDigest, compatibility.SKTScriptMirrorEdge)
 }
 
 func (s *ScriptSession) widePollsKeys() bool {
@@ -133,6 +139,25 @@ func (s *ScriptSession) wideService(id uint16, vm *sgsvm.WideVM) error {
 		return err
 	}
 	switch id {
+	case 0, 3:
+		a, err := vm.Args(1)
+		if err != nil {
+			return err
+		}
+		n := 4
+		if id == 3 {
+			n = 5
+		}
+		dst, err := vm.Address(a[0], n)
+		if err != nil {
+			return err
+		}
+		if id == 3 {
+			clear(dst)
+		} else {
+			class := scriptLCDClass(s.screen.g.width, s.screen.g.height)
+			dst[0], dst[1], dst[2], dst[3] = int32(class), 4, 256, 1
+		}
 	case 1, 2:
 		a, err := vm.Args(1)
 		if err != nil {
@@ -201,6 +226,19 @@ func (s *ScriptSession) wideService(id uint16, vm *sgsvm.WideVM) error {
 		s.timers[id-0x95] = scriptTimer{period: period, due: s.clock + period, repeat: a[1] != 0, active: period > 0}
 	case 0x98, 0x99, 0x9a:
 		s.timers[id-0x98].active = false
+	case 0x9b, 0x9c:
+		a, err := vm.Args(1)
+		if err != nil {
+			return err
+		}
+		if a[0] < 0 || int(a[0]) >= len(s.wideWatchBase) {
+			return fmt.Errorf("SGS: invalid stopwatch %d", a[0])
+		}
+		start := &s.wideWatchBase[a[0]]
+		if id == 0x9b {
+			return vm.Push(int32((s.clock - *start).Milliseconds()))
+		}
+		*start = s.clock
 	case 0xb4:
 		return s.openWideEditor(vm)
 	case 0x1d8: // GetSysInfo(keyword, destination)
@@ -241,7 +279,7 @@ func (s *ScriptSession) wideService(id uint16, vm *sgsvm.WideVM) error {
 func (s *ScriptSession) wideMath(id uint16, vm *sgsvm.WideVM) (bool, error) {
 	var n int
 	switch id {
-	case 0xc8, 0xcb, 0xcd, 0xce, 0xcf, 0xd2, 0xd3:
+	case 0xc8, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd2, 0xd3:
 		n = 1
 	case 0xc9, 0xd6, 0xd8:
 		n = 2
@@ -272,6 +310,8 @@ func (s *ScriptSession) wideMath(id uint16, vm *sgsvm.WideVM) (bool, error) {
 		if result < 0 {
 			result = -result
 		}
+	case 0xcc:
+		result = int32(cmp.Compare(a[0], 0))
 	case 0xcd, 0xce, 0xcf:
 		result = int32(scriptTrig(byte(0xa5+id-0xcd), int16(a[0]%360)))
 	case 0xd2:

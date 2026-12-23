@@ -5,8 +5,37 @@ import (
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/backend"
+	"github.com/movingwoo/wfeature/internal/platform/compatibility"
 	"github.com/movingwoo/wfeature/internal/sgsvm"
 )
+
+func TestWideRGBPaletteIndex(t *testing.T) {
+	fb, _ := backend.NewMemoryFramebuffer(1, 1)
+	s, err := newWideScreen(fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWideStorageTest(t, nil, func(vm *sgsvm.WideVM) {
+		for _, tc := range []struct {
+			r, g, b int32
+			want    uint32
+		}{{0, 0, 0, 0}, {255, 255, 255, 0xffffff}, {191, 223, 254, 0xc0e0ff}} {
+			for _, v := range []int32{tc.r, tc.g, tc.b} {
+				if err := vm.Push(v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []uint16{0x3f, 0x26} {
+				if ok, err := s.call(id, vm); !ok || err != nil {
+					t.Fatalf("service %#x: %v, %v", id, ok, err)
+				}
+			}
+			if s.g.color != tc.want {
+				t.Fatalf("palette color = %#x, want %#x", s.g.color, tc.want)
+			}
+		}
+	})
+}
 
 func TestWideIndexedBitmap(t *testing.T) {
 	// Two RGB palette colors, transparent index zero, three continuous pixels 1,0,1.
@@ -142,6 +171,42 @@ func TestWideScroll(t *testing.T) {
 	scroll(1, -1<<31, 0, 0)
 	if !bytes.Equal(screen.back, rgba(255, 255, 255, 255, 255, 255)) || !bytes.Equal(screen.visible, visible) || screen.presents != 0 {
 		t.Fatal("oversized scroll did not blank only the selected buffer")
+	}
+}
+
+func TestWideMirroredEdge(t *testing.T) {
+	registered := compatibility.DigestsForFix(compatibility.SKTScriptMirrorEdge)
+	if len(registered) == 0 {
+		t.Fatal("missing mirror convention")
+	}
+	banks := make([][]int32, 10)
+	for i := range banks {
+		banks[i] = []int32{0}
+	}
+	p := &sgsvm.Program{Data: []byte{0xff, 0}, CodeEnd: 2, Wide: &sgsvm.WideProgram{Variables: banks},
+		Resources: []sgsvm.Resource{{Kind: 1, Data: []byte{9, 2, 1, 0, 0, 0, 2, 255, 0, 0, 0, 255, 0, 0x40}}}}
+	for _, digest := range append(registered, "") {
+		fb, _ := backend.NewMemoryFramebuffer(4, 1)
+		s, err := StartScript(t.Context(), &Archive{Script: p, scriptDigest: digest}, ScriptOptions{Framebuffer: fb})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]int32{{0, 0, 0, 0}, {4, 0, 0, 1}} {
+			if err := s.screen.draw(0xf095, args, s.wide); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The two mirrored tiles meet between columns one and two. The
+		// ordinary hotspot convention leaves the third column untouched.
+		pixels := s.screen.g.pixels
+		want := []byte{255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255}
+		if digest == "" {
+			copy(want[8:], []byte{0, 0, 0, 255, 0, 255, 0, 255})
+		}
+		if !bytes.Equal(pixels, want) {
+			t.Fatalf("mirror placement for %q: %v", digest, pixels)
+		}
+		s.Close()
 	}
 }
 

@@ -62,6 +62,78 @@ func TestParseWideHeaderVariant(t *testing.T) {
 		t.Fatal("accepted an unknown header variant")
 	}
 }
+func TestWideFileTable(t *testing.T) {
+	data := wideProgramFixture()
+	base := len(data)
+	// Two names, each with a size, terminator, absolute offset and byte count.
+	put := func(n int) { data = binary.LittleEndian.AppendUint32(data, uint32(n)) }
+	put(32)
+	put(2)
+	for i, name := range []string{"One", "Two"} {
+		put(4)
+		data = append(data, name...)
+		data = append(data, 0)
+		put(base - 32 + 40 + i*3)
+		put(3)
+	}
+	data = append(data, "abcdef"...)
+	p, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[base+40] = 'z'
+	if len(p.Data) != len(data)-32 || string(p.Wide.Files["one"]) != "abc" || string(p.Wide.Files["two"]) != "def" {
+		t.Fatal("file data or complete image lost")
+	}
+	for _, tc := range []struct {
+		offset int
+		value  string
+	}{{0, "\xff"}, {4, "\x00"}, {4, "\xff\xff\xff\xff"}, {8, "\x00"}, {8, "\xff\xff\xff\xff"},
+		{12, "../"}, {12, "x\x00y"}, {15, "x"}, {16, "\x00"}, {20, "\xff\xff\xff\xff"},
+		{28, "one"}, {32, "\x01"}, {36, "\x02"}} {
+		corrupt := append([]byte(nil), data...)
+		copy(corrupt[base+tc.offset:], tc.value)
+		if _, err := Parse(corrupt); err == nil {
+			t.Fatalf("accepted corrupt file field at %d", tc.offset)
+		}
+	}
+	for end := base + 1; end < len(data); end++ {
+		if _, err := Parse(data[:end]); err == nil {
+			t.Fatalf("accepted file table truncated at %d", end-base)
+		}
+	}
+}
+
+func TestWideEmptyMediaSlot(t *testing.T) {
+	b := wideProgramFixture()[32:]
+	media := int(binary.LittleEndian.Uint32(b[80:]))
+	binary.LittleEndian.PutUint32(b[media:], 0x401)
+	if _, err := Parse(b); err == nil {
+		t.Fatal("accepted initialized type four media")
+	}
+	b = b[:len(b)-4]
+	binary.LittleEndian.PutUint32(b[120:], uint32(len(b)))
+	clear(b[media+4:])
+	p, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm := NewWide(p, nil)
+	vm.Resources[0].Data = []byte("test")
+	state, err := vm.CaptureState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := RestoreWideState(p, nil, state)
+	if err != nil || string(restored.Resources[0].Data) != "test" {
+		t.Fatalf("restore empty media: %v", err)
+	}
+	b[media] = 0
+	if _, err := Parse(b); err == nil {
+		t.Fatal("accepted constant type four media")
+	}
+}
+
 func TestRejectMalformedWideProgram(t *testing.T) {
 	for _, field := range []int{28, 72, 76, 80, 84, 120} {
 		b := wideProgramFixture()
