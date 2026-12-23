@@ -500,6 +500,37 @@ Not read: sampled voices (voice type other than FM), the bulk wave blocks
 (`7F 7F`, `7F 07`, `7F 00 value`, which looks like a master volume). Notes
 that select them play the page's stand-in for their program or drum key.
 
+### FM multiplier codes and waveforms
+
+The server and saved events keep the raw operator fields. The browser
+interprets them using the [MA-5 Authoring Tool manual, pp. 62–64](https://manuals.plus/m/66bfe529849a714a1d213edf827619a5c58de8170e50de271d0a9ea7e8cb2892.pdf#page=62)
+as a model for both voice layouts. Multiplier code 0 halves the frequency,
+1–9 multiply by their own value, 10–11 select 10, 12–13 select 12 and
+14–15 select 15. The ratio applies to modulators as well as carriers.
+
+The 29 fixed waveform selections follow the drawings in section 4.18.2.
+Groups starting at 0, 8, 16 and 24 use a sine, a flat-topped sine, a
+triangle and a rising saw. Each group includes half waves, rectified or
+repeated lobes, gated quarters and doubled shapes. Selections 6, 14, 22
+and 30 are pulses. Wave 7 falls exponentially and reflects through the
+midpoint. The flat tops, exponential curvature and pulse widths are
+approximations. A handset recording would help refine them.
+
+The first note to select a shape prepares its table outside the sample
+loop. One module shares the tables across voices. The phase counter keeps
+4,096 positions per cycle. Lookup rounds down before the table shift
+so a negative phase selects the same entry as its positive equivalent.
+Truncating toward zero moved pulse edges by one frame even when modulation
+added or subtracted four whole cycles. The regression compares middle C
+with and without that modulation at 44.1 and 48 kHz. The previous 375 Hz
+probe landed exactly on table positions at 48 kHz and missed the error.
+Extended shapes use 1,024 positions, pulses
+need two or four, and a repeating half cycle is stored once. Waveform
+sample storage starts at 16 KiB for the sine and is bounded at 159,784
+bytes for all selections. The session still sends only operator parameters
+for FM voices.
+See the [FM comparisons](testing.md#fm-operator-comparisons).
+
 ## Why translating to MIDI is not a relabelling
 
 `tonemap.go` solves three problems:
@@ -910,24 +941,29 @@ at their sample; a late command starts its note that far into its envelope.
 `fm-host.js` picks the host, `?voice=1` asks the server for the voices, and
 `0x17`–`0x19` carry them ([session protocol](session.md#protocol-2-sound)).
 
-The operator model is the FM family's: phase modulation, decay, sustain and
-release linear in decibels with rates that halve their time every four steps
-(a 96 dB decay takes 78.56 s at effective rate 0 and 2.4 ms at 60), an attack
-that raises the amplitude in a straight line from silence to full in its
-rate's time (5.652 s at effective rate 0, halving the same way; 60 and above
-start at full), 0.75 dB per total-level step and
-3 dB per sustain-level step, feedback from the average of an operator's last
-two outputs with 4π for feedback 7, and a full-level modulator deviating its
-carrier by four cycles. The eight algorithms are the MA connections. A note's
-level follows the square root of its velocity's fraction, so half velocity is
-about −3 dB rather than −6 dB; this applies to every note the page plays,
-because every one comes from a SMAF score or, for MIDP `playTone`, from the
-same chip. A resumed note advances its envelopes in closed form along the same
+The operator model uses phase modulation. Feedback uses the average of
+the last two outputs with 4π for feedback 7. A full-level modulator moves
+its carrier by four cycles. The eight algorithms are the MA connections.
+The attack raises amplitude linearly. Decay, sustain and release change
+attenuation linearly in decibels. The time constants are 5.652 s for attack
+and 78.56 s per 96 dB of decay, halved for every four effective rate steps.
+An attack at 60 or above starts full. A zero rate holds its stage, except
+that release uses the slowest moving rate to bound the tail.
+
+Total level adds 0.75 dB per step. Key scaling adds 0, 3, 1.5 or 6 dB per
+octave above pitch 48. Sustain levels 0–14 are 3 dB apart and 15 selects
+93 dB. A target of 0 dB enters sustain as soon as the attack ends, even
+with decay rate zero. Live and resumed notes carry the remaining fraction
+of a control period across each transition. The renderer interpolates
+between adjacent 1/16 dB gain entries before ramping to the next level.
+
+A note's level follows the square root of its velocity's fraction, so half
+velocity is about −3 dB. This applies to every note the page plays, including
+MIDP `playTone`. A resumed note advances its envelopes in closed form along the same
 curves, so a reconnect continues an attack where it was. Until 2026-11-01 the
 attack fell in decibels on an exponential curve over the same time and
-velocity scaled the level linearly. These are
-the family's conventions, not measurements of an MA chip, and nothing has been
-compared with a handset by ear.
+velocity scaled the level linearly. The rate curves follow family conventions.
+Measurement and listening against an MA handset remain open.
 
 Only phase and waveform run every sample. Envelopes, LFOs and pitch modulation
 move eight samples at a time with each operator's gain ramping linearly
@@ -1580,9 +1616,8 @@ empty media is refused rather than yielding an inert player.
 
 ## Deliberately incomplete
 
-- **MA-3 waves 8–31.** Mobile voices name 32 operator waves; the format
-  specification draws none of them and 4,188 KTF and 3,888 LGT operators use
-  one past 7. They play the shape of their low three bits.
+- **User FM waveforms.** Slots 15, 23 and 31 refer to user samples. The
+  browser uses wave 7 for them until the sample data is supported.
 - **Voice pan, sustain bit and device commands.** The mobile voice's pan and
   pan-enable bits, the handset operators' sustain bit, the MA-3 device commands
   (including what looks like a master volume) and sampled voices are read past,

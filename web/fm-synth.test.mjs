@@ -93,6 +93,175 @@ test("basic octave, multiple and lane bend move the pitch", () => {
   }
 });
 
+test("all sixteen multiplier codes sound their assigned ratio at both output rates", () => {
+  const ratios = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 12, 12, 15, 15];
+  for (const rate of [44100, 48000]) {
+    for (const [multiple, ratio] of ratios.entries()) {
+      const target = new FMSynth(rate);
+      define(target, sine({ multiple }));
+      on(target, { pitch: 45 }); // 110 Hz
+      const output = new Float32Array(rate);
+      target.render([output], rate, 0);
+      const count = crossings(output);
+      assert.ok(Math.abs(count - 220 * ratio) <= 2, `rate ${rate}, code ${multiple}, ${count} crossings`);
+    }
+  }
+});
+
+// Isolate one operator and sample the second cycle, after the initial gain
+// ramp. At 375 Hz a cycle is exactly one 128-frame block. Phase advances
+// before the sample, so index 7 is the first sixteenth of the cycle.
+const cycle = wave => {
+  const target = synth();
+  define(target, encode(1, [operator({ wave }), operator({ attack: 0 })]));
+  target.handle({ op: "lane", lane: 0, ratio: 375 / 440 });
+  on(target);
+  return render(target, 2 * BLOCK / RATE).slice(BLOCK).map(value => value * 4);
+};
+
+test("the fixed FM waveforms follow the lobes, ramps and gaps in the waveform chart", () => {
+  // Eight probes per cycle, at odd sixteenths. The two faster lobes
+  // need an extra probe near the origin to distinguish their curvatures.
+  const a = Math.sin(Math.PI / 8), b = Math.cos(Math.PI / 8), c = Math.SQRT1_2;
+  const shapes = [
+    [a, b, b, a, -a, -b, -b, -a],
+    [a, b, b, a, 0, 0, 0, 0],
+    [a, b, b, a, a, b, b, a],
+    [a, b, 0, 0, a, b, 0, 0],
+    [c, c, -c, -c, 0, 0, 0, 0],
+    [c, c, c, c, 0, 0, 0, 0],
+    [1, 1, 1, 1, -1, -1, -1, -1],
+    [1 / 2, 1 / 8, 1 / 32, 1 / 128, -1 / 128, -1 / 32, -1 / 8, -1 / 2],
+    [c, 1, 1, c, -c, -1, -1, -c],
+    [c, 1, 1, c, 0, 0, 0, 0],
+    [c, 1, 1, c, c, 1, 1, c],
+    [c, 1, 0, 0, c, 1, 0, 0],
+    [1, 1, -1, -1, 0, 0, 0, 0],
+    [1, 1, 1, 1, 0, 0, 0, 0],
+    [1, 1, 1, 1, 0, 0, 0, 0],
+    null,
+    [0.25, 0.75, 0.75, 0.25, -0.25, -0.75, -0.75, -0.25],
+    [0.25, 0.75, 0.75, 0.25, 0, 0, 0, 0],
+    [0.25, 0.75, 0.75, 0.25, 0.25, 0.75, 0.75, 0.25],
+    [0.25, 0.75, 0, 0, 0.25, 0.75, 0, 0],
+    [0.5, 0.5, -0.5, -0.5, 0, 0, 0, 0],
+    [0.5, 0.5, 0.5, 0.5, 0, 0, 0, 0],
+    [1, 1, 0, 0, 1, 1, 0, 0],
+    null,
+    [0.125, 0.375, 0.625, 0.875, -0.875, -0.625, -0.375, -0.125],
+    [0.125, 0.375, 0.625, 0.875, 0, 0, 0, 0],
+    [0.125, 0.375, 0.625, 0.875, 0.125, 0.375, 0.625, 0.875],
+    [0.25, 0.75, 0, 0, 0.25, 0.75, 0, 0],
+    [0.25, 0.75, -0.75, -0.25, 0, 0, 0, 0],
+    [0.25, 0.75, 0.25, 0.75, 0, 0, 0, 0],
+    [1, 1, 0, 0, 0, 0, 0, 0],
+  ];
+  for (const [wave, expected] of shapes.entries()) {
+    if (!expected) continue;
+    const samples = cycle(wave);
+    assert.ok(samples.every(value => Math.abs(value) <= 1), `wave ${wave}`);
+    for (const [index, value] of expected.entries()) {
+      const actual = samples[7 + index * 16];
+      assert.ok(Math.abs(actual - value) < 1e-6, `wave ${wave}, probe ${index}: ${actual} vs ${value}`);
+    }
+  }
+  assert.ok(Math.abs(cycle(13)[3] - c) < 1e-6);
+  assert.equal(cycle(14)[3], 1);
+});
+
+test("the three user waveform slots without sample data fall back to wave 7", () => {
+  for (const wave of [15, 23, 31]) assert.deepEqual(cycle(wave), cycle(7));
+});
+
+test("a modulator moving phase by four cycles in either direction preserves the waveform", () => {
+  for (const wave of [3, 8, 13, 16, 19, 22, 24, 27, 30]) {
+    const target = synth();
+    define(target, encode(0, [operator({ wave: 6 }), operator({ wave })]));
+    target.handle({ op: "lane", lane: 0, ratio: 375 / 440 });
+    on(target);
+    const samples = render(target, 2 * BLOCK / RATE).slice(BLOCK).map(value => value * 4);
+    assert.deepEqual(samples, cycle(wave), `wave ${wave}`);
+  }
+});
+
+test("whole-cycle modulation preserves fractional phases at both output rates", () => {
+  // Middle C advances by a nonintegral number of table entries. The
+  // negative half of a full-level square moves the carrier back four cycles.
+  for (const rate of [44100, 48000]) {
+    const play = attack => {
+      const target = new FMSynth(rate);
+      define(target, encode(0, [operator({ wave: 6, attack }), operator({ wave: 22 })]));
+      on(target, { pitch: 60 });
+      const lane = new Float32Array(rate);
+      target.render([lane], lane.length, 0);
+      return lane.subarray(BLOCK);
+    };
+    const plain = play(0), modulated = play(15);
+    assert.ok(peak(plain) > 0);
+    assert.equal(modulated.findIndex((value, i) => value !== plain[i]), -1, `rate ${rate}`);
+  }
+});
+
+test("algorithm 3 sums both modulator outputs before driving the carrier", () => {
+  const target = synth();
+  const pulse = operator({ wave: 6, totalLevel: 34 });
+  define(target, encode(3, [pulse, operator({ attack: 0 }), pulse, operator()]));
+  target.handle({ op: "lane", lane: 0, ratio: 375 / 440 });
+  on(target);
+  const samples = render(target, 2 * BLOCK / RATE);
+  // Exactly at the cycle boundary both pulses are positive and the
+  // carrier phase is zero. Allow one step of the sine table.
+  const cycles = 4 * 2 * 10 ** (-34 * 0.75 / 20);
+  assert.ok(Math.abs(samples.at(-1) * 4 - Math.sin(2 * Math.PI * cycles)) < 2 * Math.PI / 4096);
+});
+
+test("total level and octave scaling add to the envelope without rounding down the attenuation", () => {
+  for (const [keyScaleLevel, db] of [0, 3, 1.5, 6].entries()) {
+    const target = synth();
+    define(target, sine({ totalLevel: 5, keyScaleLevel, decay: 6, sustainLevel: 2 }));
+    on(target, { pitch: 60 });
+    render(target, BLOCK / RATE);
+    const [carrier] = target.voices.find(voice => voice.active).operators;
+    const level = 10 ** (-(5 * 0.75 + db + carrier.attenuation) / 20);
+    assert.ok(Math.abs(carrier.gain - level) < 0.00001, `scaling ${keyScaleLevel}, gain ${carrier.gain} vs ${level}`);
+  }
+});
+
+test("a zero sustain level starts sustain decay even if the decay rate is zero on resume", () => {
+  for (const age of [0, 0.25]) {
+    const target = synth();
+    define(target, sine({ decay: 0, sustainLevel: 0, sustainRate: 10 }));
+    on(target, { age });
+    const samples = render(target, age ? BLOCK / RATE : 0.25);
+    assert.deepEqual(target.ended, [1]);
+    assert.equal(peak(samples.subarray(-BLOCK)), 0);
+  }
+});
+
+test("a stationary decay holds above a lower sustain level, and a stationary sustain holds at it", () => {
+  for (const [decay, sustainRate, expectedDb] of [[0, 10, 0], [10, 0, 6]]) {
+    const target = synth();
+    define(target, sine({ decay, sustainLevel: 2, sustainRate }));
+    on(target, { age: 1 });
+    render(target, BLOCK / RATE);
+    const [carrier] = target.voices.find(voice => voice.active).operators;
+    assert.equal(carrier.attenuation, expectedDb);
+  }
+});
+
+test("crossing attack and decay within a control period preserves the remaining sustain time", () => {
+  const patch = sine({ attack: 13, decay: 13, sustainLevel: 1, sustainRate: 10 });
+  const age = 8 * BLOCK / RATE;
+  const attenuation = resumed => {
+    const target = synth();
+    define(target, patch);
+    on(target, { age: resumed ? age : 0 });
+    render(target, (resumed ? 0 : age) + BLOCK / RATE);
+    return target.voices.find(voice => voice.active).operators[0].attenuation;
+  };
+  assert.ok(Math.abs(attenuation(false) - attenuation(true)) < 1e-8);
+});
+
 test("a held voice sustains, releases at key-off and reports its end once", () => {
   const target = synth();
   define(target, sine({ release: 10 }));

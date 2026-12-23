@@ -3463,6 +3463,57 @@ archive whose channel 9 waves now play (30 in 20 seconds, all with their
 velocity) fails the harness's silent-mix check on both builds: its mix reads
 zero with or without the change.
 
+### FM operator comparisons
+
+Run `node --test web/fm-synth.test.mjs`. The tests use authored voices and
+compare the [FM model](audio.md#fm-multiplier-codes-and-waveforms) with
+frequency counts, phase samples and analytic gains. At 110 Hz the former
+renderer sounded multiplier codes 11, 13 and 14 at 1,210, 1,430 and
+1,540 Hz. The targets are 1,100, 1,320 and 1,650 Hz. A separate local
+check on 2026-12-22 decoded all 16 codes from the handset, packed mobile
+and direct mobile layouts and rendered them at 44.1 and 48 kHz. All 18
+affected renders matched the corresponding duplicate code. The other 78
+were sample-identical to the previous renderer.
+
+The waveform test isolates a carrier at 375 Hz and probes its second
+cycle at 48 kHz. This skips the initial gain ramp. The envelope tests
+compare uninterrupted playback with a note started at the corresponding
+age. When both decay rate and sustain level were zero, a resumed note
+could skip sustain decay and sound again after it should have ended.
+
+In a scan of 13,792 distinct local SMAF files, 534,271 of 2,202,072
+nonzero note-ons selected an operator with a wave above 7 and 78,090
+selected a corrected multiplier. None selected a user slot. Each count
+includes modulators and counts a note once. The groups can overlap and
+selection alone does not establish audibility. The scan missed 90
+unreadable entries in two archives.
+
+On an Apple M1, a local comparison rendered four 12-second excerpts and
+one six-second authored phrase in 128-frame blocks at 48 kHz. It replayed
+the same FM commands in alternating order, with three warm-ups and eight
+timed renders per version. The sums of the five median render times fell
+from 1,345 to 1,203 ms in Chromium and from 1,201 to 1,145 ms in WebKit.
+Computing shapes per sample instead raised elapsed time by 26% and 15%
+in a separate trial. The selected renderer prepares tables on first use
+and scales modulation as the carrier reads it. A comparison across eight
+algorithms, 32 wave selections and two rates gave identical samples before
+and after combining the modulation passes.
+
+These timings exclude device playback, transport and PCM. In separate
+16-second offline mixes of the four songs, waveform sample storage was
+16–48 KiB per freshly loaded module, previously 32 KiB. The largest
+absolute sample was 0.814 at the default sliders. A PCM-only control
+was unchanged. Phone power and handset listening remain unverified.
+
+The [live check](#live-audio-session-acceptance) passed on one KTF, LGT
+and SKT archive in each engine, plus the KTF archive in both ScriptProcessor
+fallbacks. The SKT run selected waves 8, 16 and 20 and 29 operator instances
+with corrected multipliers. No meter exceeded full scale. In one LGT WebKit
+run two timed commands arrived up to 4.13 ms behind the render clock, within
+the harness's 5 ms note tolerance. Neither a control run nor the repeat
+showed that delay. Two archives per platform reached the same acceptance
+stage as before and restored a previous quick save in a fresh process.
+
 ### Settings file
 
 `web/settings-file.test.mjs` checks which keys an export holds and which it
