@@ -148,3 +148,32 @@ test("a finished clip's idle lanes go to channels that need them", t => {
   audio.noteOn(0, 64, 100, 1);
   assert.equal(fm.notes().at(-1).sound, 1);
 });
+
+test("only sample loops with SUS follow the damper pedal, using their original slot and owner", t => {
+  const { audio, fm } = setup(t);
+  const patch = (flags, loop = 0) => Uint8Array.of(2, 0x1f, 0x40, 0, flags, 0xf0, 0xf0, 0, 0, 0, loop, 0, 6, 1, 2, 3);
+  audio.controlChange(0, 64, 127, 11);
+  audio.controlChange(0, 64, 127, 12);
+  audio.defineVoice(1, patch(0), 11);
+  audio.defineVoice(1, patch(2), 12);
+  audio.noteOn(0, 60, 100, 11, 0, 1, 60);
+  audio.noteOn(0, 60, 100, 12, 0, 1, 60);
+  audio.defineVoice(1, patch(2), 11);
+  audio.noteOn(0, 62, 100, 11, 0, 1, 62);
+  audio.defineVoice(2, patch(0, 4), 11);
+  audio.noteOn(0, 64, 100, 11, 0, 2, 64);
+  audio.defineVoice(3, patch(0), 11);
+  audio.noteOn(0, 66, 100, 11, 0, 3, 66);
+  const [off, peer, held, shot, all] = fm.notes();
+  audio.noteOff(0, 60, 0, 11);
+  audio.noteOff(0, 60, 0, 12);
+  assert.deepEqual(fm.of(off.id).map(c => c.op), ["off"]);
+  audio.controlChange(0, 123, 0, 11);
+  assert.deepEqual(fm.of(all.id).map(c => c.op), ["off"]);
+  for (const note of [peer, held, shot]) assert.deepEqual(fm.of(note.id), []);
+  audio.controlChange(0, 64, 0, 11);
+  for (const note of [off, all, held, shot]) assert.deepEqual(fm.of(note.id).map(c => c.op), ["off"]);
+  assert.deepEqual(fm.of(peer.id), []);
+  audio.controlChange(0, 121, 0, 12);
+  assert.deepEqual(fm.of(peer.id).map(c => c.op), ["off"]);
+});

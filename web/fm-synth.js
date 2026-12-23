@@ -56,6 +56,18 @@ const CARRIERS = [[1], [0, 1], [0, 1, 2, 3], [3], [3], [1, 3], [0, 3], [0, 2, 3]
 // Envelopes, LFOs and pitch modulation move this many samples at a time, the
 // gain ramping linearly between; only phase and waveform run every sample.
 const CONTROL_SAMPLES = 8;
+// At twice the output rate the low-pass cutoff is a quarter cycle per
+// sample. The 33-tap Blackman-windowed sinc has zero even taps except
+// the centre. Store just one side and normalise for unity gain at DC.
+const halfBand = new Float64Array(8);
+let halfSum = 0;
+for (let i = 0; i < halfBand.length; i++) {
+  const n = 2 * i + 1, angle = Math.PI * n / 16;
+  const window = 0.42 + 0.5 * Math.cos(angle) + 0.08 * Math.cos(2 * angle);
+  halfBand[i] = Math.sin(Math.PI * n / 2) * window / (Math.PI * n);
+  halfSum += halfBand[i];
+}
+for (let i = 0; i < halfBand.length; i++) halfBand[i] *= 0.25 / halfSum;
 // A voice whose every carrier is this far below full scale, envelope and
 // total level together, is over: about -92 dBFS at the page's output level.
 // Rendering a long release tail below it costs as much as an audible note.
@@ -139,9 +151,10 @@ const prepareWave = wave => {
 // algorithm, LFO and basic octave, then seventeen bytes per operator. Anything
 // out of range is refused, so a voice that would misbehave never plays.
 // That FM layout is version 1. Versions 2 and 3 select a compressed sample
-// and a substitute drum respectively.
+// and a substitute drum respectively. Version 4 adds registers to that drum.
 export const decodeVoice = data => {
   if (data?.[0] === 2) return decodeSampleVoice(data);
+  if (data?.[0] === 4) return decodeROMVoice(data);
   if (data?.length === 2 && data[0] === 3) return ROM_DRUMS[data[1]] ?? null;
   if (!data || data.length < 4 || data[0] !== 1 || data[1] > 7 || data[2] > 3 || data[3] > 3) return null;
   const algorithm = data[1];
@@ -174,17 +187,39 @@ const op = (multiple, totalLevel, attack, decay, sustainLevel, sustainRate, rele
 const voice = (algorithm, operators, extra = {}) => ({ algorithm, lfo: 2, basicOctave: 1, operators, ...extra });
 const vibrato = { vibrato: true, vibratoDepth: 1 };
 
+const validSampleRegisters = (data, rate) => rate > 0 && rate <= 48000 && data[3] < 4 && (data[6] >> 4) !== 0;
+const sampleOperator = data => op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, data[6] & 15, data[4] >> 4, data[5] >> 4, {
+  keyScaleLevel: data[7] & 3, keyScaleRate: !!(data[4] & 1), ignoreKeyOff: !!(data[4] & 8),
+  tremolo: !!(data[8] & 16), tremoloDepth: (data[8] >> 5) & 3,
+  vibrato: !!(data[8] & 1), vibratoDepth: (data[8] >> 1) & 3,
+});
+
 // Compressed mono ADPCM-B in a voice slot. Match smaf.DecodeADPCM:
 // low nibble first, rounding each contribution to the difference separately.
 // All notes using a patch read the same signed 16-bit frames.
 const ADPCM_SCALE = [230, 230, 230, 230, 307, 409, 512, 614];
 const SAMPLE_HEADER = 13;
-const decodeSampleVoice = data => {
+const sampleHeader = data => {
   if (data.length <= SAMPLE_HEADER || data.length > SAMPLE_HEADER + 8192) return null;
   const rate = data[1] << 8 | data[2];
   const loop = data[9] << 8 | data[10], end = data[11] << 8 | data[12];
-  if (!rate || rate > 48000 || data[3] > 3 || !(data[6] >> 4) ||
+  if (!validSampleRegisters(data, rate) ||
       loop > end || !end || end > 2 * (data.length - SAMPLE_HEADER)) return null;
+  return { rate, loop, end };
+};
+
+// PageAudio needs the loop's SUS bit when deciding which keys to hold.
+// Validate just the header here, leaving ADPCM decoding to the renderer.
+export const sampleIgnoresPedal = data => {
+  if (data?.[0] !== 2 || data[4] & 2) return false;
+  const header = sampleHeader(data);
+  return !!header && header.end - header.loop > 2;
+};
+
+const decodeSampleVoice = data => {
+  const header = sampleHeader(data);
+  if (!header) return null;
+  const { rate, loop, end } = header;
   const samples = new Int16Array(end);
   let step = 127, level = 0;
   for (let i = 0; i < end; i++) {
@@ -198,12 +233,53 @@ const decodeSampleVoice = data => {
     samples[i] = level;
   }
   // A single carrier uses the existing envelope, modulation and gain path.
-  const carrier = op(1, data[7] >> 2, data[6] >> 4, data[5] & 15, data[6] & 15, data[4] >> 4, data[5] >> 4, {
-    keyScaleLevel: data[7] & 3, keyScaleRate: !!(data[4] & 1), ignoreKeyOff: !!(data[4] & 8),
-    tremolo: !!(data[8] & 16), tremoloDepth: (data[8] >> 5) & 3,
-    vibrato: !!(data[8] & 1), vibratoDepth: (data[8] >> 1) & 3,
-  });
+  const carrier = sampleOperator(data);
   return voice(8, [carrier], { rate, samples, loop, lfo: data[3] });
+};
+
+// A pitched sample can advance more than one source frame per output
+// frame. Precompute Blackman-windowed sinc filters outside the audio
+// callback. The tap count bounds the work even for extreme pitch bends.
+const TAPS = 32, PHASES = 64, BANDS = 16;
+const lowPass = new Float32Array((BANDS + 1) * (PHASES + 1) * TAPS);
+const bandSize = (PHASES + 1) * TAPS;
+for (let phase = 0; phase <= PHASES; phase++) {
+  for (let band = 0; band <= BANDS; band++) {
+    const start = band * bandSize + phase * TAPS;
+    let sum = 0;
+    for (let i = 0; i < TAPS; i++) {
+      const x = i - (TAPS / 2 - 1) - phase / PHASES;
+      const angle = 2 * Math.PI * x / TAPS;
+      const window = 0.42 + 0.5 * Math.cos(angle) + 0.08 * Math.cos(2 * angle);
+      const a = Math.PI * x * 0.94 * band / BANDS;
+      const weight = window * (a === 0 ? 1 : Math.sin(a) / a);
+      lowPass[start + i] = weight;
+      sum += weight;
+    }
+    for (let i = 0; i < TAPS; i++) lowPass[start + i] /= sum;
+  }
+}
+
+const filteredSample = (voice, index, fraction, step) => {
+  const { samples, loop } = voice.patch;
+  const period = samples.length - loop;
+  const width = BANDS / step;
+  const band = Math.min(BANDS - 1, Math.floor(width));
+  const mix = width - band;
+  const start = band * bandSize + Math.round(fraction * PHASES) * TAPS;
+  let value = 0;
+  for (let i = 0; i < TAPS; i++) {
+    let frame = index + i - (TAPS / 2 - 1);
+    // Tap history includes the attack during the first pass only.
+    if (frame >= samples.length || (voice.wrapped && frame < loop)) {
+      if (!voice.looping) continue;
+      frame = loop + ((frame - loop) % period + period) % period;
+    }
+    if (frame < 0) continue;
+    const a = lowPass[start + i];
+    value += samples[frame] * (a + mix * (lowPass[start + bandSize + i] - a));
+  }
+  return value;
 };
 
 const FAMILY_VOICES = [
@@ -319,6 +395,25 @@ for (const [selector, pitch] of [36, 38, 45, 42, 46, 51, 49].entries()) {
   ROM_DRUMS[selector | 8] = { ...patch, operators: patch.operators.map(op => ({ ...op, ignoreKeyOff: true })) };
 }
 
+// The most common rate and total level for each substitute's kit key.
+// These anchor our existing sounds while preserving the file's relative
+// tuning and 0.75 dB level steps. No chip waveform is stored here.
+const ROM_RATES = [12000, 19000, 12500, 15000, 15500, 16000, 13200];
+const ROM_LEVELS = [4, 4, 4, 16, 12, 12, 0];
+const decodeROMVoice = data => {
+  if (data.length !== 10) return null;
+  const rate = data[1] << 8 | data[2], selector = data[9];
+  if (!validSampleRegisters(data, rate) || selector > 6) return null;
+  // The preset supplies the natural decay of a finite strike. The third
+  // operator applies the score's envelope once to the combined sound.
+  const preset = ROM_DRUMS[selector | 8];
+  const envelope = sampleOperator(data);
+  return {
+    ...preset, lfo: data[3], operators: [...preset.operators, envelope],
+    rateRatio: rate / ROM_RATES[selector], levelScale: 10 ** (ROM_LEVELS[selector] * 0.75 / 20),
+  };
+};
+
 // One operator's running state.
 class Operator {
   constructor() {
@@ -336,6 +431,7 @@ class Voice {
     // The last two outputs of each operator, for feedback.
     this.out1 = new Float64Array(4);
     this.out2 = new Float64Array(4);
+    this.history = new Float64Array(32);
     this.active = false;
     this.sampled = false;
     this.looping = false;
@@ -357,7 +453,7 @@ export class FMSynth {
     this.onEnded = () => {};
     this.time = 0;
     // Working buffers for one control period of each operator.
-    this.scratch = Array.from({ length: 4 }, () => new Float64Array(CONTROL_SAMPLES));
+    this.scratch = Array.from({ length: 4 }, () => new Float64Array(2 * CONTROL_SAMPLES));
   }
 
   // handle applies an immediate command or queues a timed one. A note-on
@@ -511,6 +607,10 @@ export class FMSynth {
     voice.frequency = patch.samples
       ? patch.rate * (voice.drum ? 1 : 2 ** ((pitch - 60) / 12))
       : 440 * 2 ** ((pitch - 69) / 12);
+    if (patch.rateRatio) {
+      voice.frequency *= patch.rateRatio;
+      voice.level *= patch.levelScale;
+    }
     voice.fade = 1;
     voice.fadeStep = 0;
     voice.lfo = patch.lfo ?? 2;
@@ -559,25 +659,48 @@ export class FMSynth {
         operator.stage = operator.sustainDb === 0 ? SUSTAIN : DECAY;
       }
     }
-    this.tune(voice);
+    voice.oversample = false;
+    this.tune(voice, true);
     const age = (command.age ?? 0) + Math.max(0, lateSeconds);
     if (patch.samples) {
       // EP is exclusive. Some kits leave only a frame or two after LP.
       // Repeating a constant or alternating pair would introduce DC or a
       // whistle. Treat those tails and percussion as single strikes.
       voice.looping = !voice.drum && patch.samples.length - patch.loop > 2;
-      if (voice.looping) voice.operators[0].ignoreKeyOff = false;
-      voice.position = age * rate * voice.operators[0].increment;
+      // XOF lets the envelope run after key-off. A stalled decay or a
+      // sustained audible level would leave the loop running forever.
+      const carrier = voice.operators[0];
+      const reachesSustain = carrier.sustainDb === 0 || carrier.decayStep > 0;
+      const fades = carrier.sustainStep > 0 || carrier.sustainDb + carrier.staticDb >= AUDIBLE_DB;
+      if (voice.looping && !(reachesSustain && fades)) carrier.ignoreKeyOff = false;
+      voice.wrapped = false;
+      voice.position = age * rate * carrier.increment;
     }
     if (age > 0) for (let index = 0; index < voice.count; index++) this.advance(voice.operators[index], age * rate);
   }
 
-  tune(voice) {
+  tune(voice, starting = false) {
     const lane = this.lanes[voice.lane];
     const ratio = voice.drum ? 1 : lane.ratio;
     for (let index = 0; index < voice.count; index++) {
       const operator = voice.operators[index];
       operator.increment = voice.frequency * operator.multiple * ratio / this.sampleRate;
+      // Estimate the upper sidebands of a sine modulator from its peak
+      // phase deviation in radians. Rich waves and strong feedback can
+      // cross Nyquist at much lower fundamentals. Leave noise kits alone.
+      if (voice.oversample || voice.sampled || voice.patch.drum || operator.stage === OFF) continue;
+      const source = voice.patch.operators[index];
+      const rich = source.wave !== 0 || (index % 2 === 0 && source.feedback >= 4);
+      const width = CARRIERS[voice.algorithm].includes(index) ? 1 :
+        1 + 2 * Math.PI * MODULATION_CYCLES * GAIN[Math.round(operator.staticDb * GAIN_STEPS)];
+      if (operator.increment * width >= 0.45 || (rich && operator.increment >= 1 / 16)) {
+        // Keep the higher rate for this note. A bend can cross the
+        // threshold repeatedly. Fade in the FIR delay on the first one.
+        voice.oversample = true;
+        voice.history.fill(0);
+        voice.head = 0;
+        voice.blend = starting ? 0 : 32;
+      }
     }
   }
 
@@ -695,6 +818,7 @@ export class FMSynth {
       operator.step = cents === 0 ? operator.increment : operator.increment * (1 + cents * 0.000577623); // ln(2)/1200
     }
     voice.control = CONTROL_SAMPLES;
+    if (voice.patch.rateRatio && voice.operators[2].stage === OFF) return true;
     const carriers = CARRIERS[voice.algorithm];
     for (let index = 0; index < carriers.length; index++) {
       const operator = voice.operators[carriers[index]];
@@ -727,7 +851,8 @@ export class FMSynth {
   // carrier reads them. This saves a separate pass over each control period.
   runOperator(voice, index, count, modulation, output) {
     const operator = voice.operators[index];
-    const step = operator.step, gainStep = operator.gainStep;
+    const scale = voice.oversample ? 0.5 : 1;
+    const step = operator.step * scale, gainStep = operator.gainStep * scale;
     const { samples, shift } = operator.wave;
     const mask = samples.length - 1;
     const feedback = index === 0 || index === 2 ? operator.feedback * 0.5 : 0;
@@ -783,12 +908,20 @@ export class FMSynth {
       if (position >= samples.length) {
         if (!voice.looping) return true;
         // A high bend or a restored age may span many complete periods.
+        voice.wrapped = true;
         position = loop + (position - loop) % (samples.length - loop);
       }
       const index = position | 0;
       const a = samples[index], b = index + 1 < samples.length ? samples[index + 1] : voice.looping ? samples[loop] : 0;
       if (voice.fadeStep && (voice.fade -= voice.fadeStep) <= 0) return true;
-      if (lane) lane[offset + i] += (a + (b - a) * (position - index)) * gain * level * voice.fade;
+      const fraction = position - index;
+      let value = a + (b - a) * fraction;
+      if (carrier.step > 1) {
+        // Blend through unity so vibrato cannot toggle the filter abruptly.
+        const filtered = filteredSample(voice, index, fraction, carrier.step);
+        value += (filtered - value) * Math.min(1, (carrier.step - 1) * BANDS);
+      }
+      if (lane) lane[offset + i] += value * gain * level * voice.fade;
       position += carrier.step;
       gain += carrier.gainStep;
     }
@@ -797,10 +930,36 @@ export class FMSynth {
     return !voice.looping && position >= samples.length;
   }
 
+  // Sum carriers before filtering. Each pair produces one output in
+  // place. Keep the history across control periods and render calls.
+  decimate(voice, count, first, second, third, fourth) {
+    const history = voice.history;
+    let head = voice.head;
+    for (let i = 0; i < count; i++) {
+      let value = first[i];
+      if (second !== null) value += second[i];
+      if (third !== null) value += third[i];
+      if (fourth !== null) value += fourth[i];
+      head = (head + 1) & 31;
+      history[head] = value;
+      if (!(i & 1)) continue;
+      const centre = head - 16;
+      let filtered = 0.5 * history[centre & 31];
+      for (let j = 0; j < halfBand.length; j++) {
+        const n = 2 * j + 1;
+        filtered += halfBand[j] * (history[(centre - n) & 31] + history[(centre + n) & 31]);
+      }
+      if (voice.blend) filtered += (value - filtered) * (voice.blend-- / 32);
+      first[i >> 1] = filtered;
+    }
+    voice.head = head;
+  }
+
   // renderChunk renders count samples of a voice into its lane through the
   // algorithm's connections and the voice's level and fade. It answers true
   // when a fade has finished the voice.
   renderChunk(voice, lane, offset, count) {
+    if (voice.oversample) count *= 2;
     const a = this.scratch[0], b = this.scratch[1], c = this.scratch[2], d = this.scratch[3];
     let first = null, second = null, third = null, fourth = null;
     if (voice.operators[0].wave === WAVES[WAVE_BRIGHT_NOISE]) this.renderBrightNoise(voice.operators[0], count, a);
@@ -852,8 +1011,14 @@ export class FMSynth {
         this.runOperator(voice, 3, count, null, d);
         first = a; second = c; third = d;
     }
+    if (voice.oversample) {
+      this.decimate(voice, count, first, second, third, fourth);
+      count /= 2;
+      second = third = fourth = null;
+    }
     const level = voice.level;
-    if (lane && second === null && voice.fadeStep === 0) {
+    const envelope = voice.patch.rateRatio ? voice.operators[2] : null;
+    if (!envelope && lane && second === null && voice.fadeStep === 0) {
       for (let sample = 0; sample < count; sample++) lane[offset + sample] += first[sample] * level;
       return false;
     }
@@ -862,6 +1027,10 @@ export class FMSynth {
       if (second !== null) value += second[sample];
       if (third !== null) value += third[sample];
       if (fourth !== null) value += fourth[sample];
+      if (envelope) {
+        value *= envelope.gain;
+        envelope.gain += envelope.gainStep;
+      }
       if (voice.fadeStep !== 0) {
         voice.fade -= voice.fadeStep;
         if (voice.fade <= 0) return true;

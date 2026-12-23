@@ -147,3 +147,22 @@ func TestDrumKeyFallbackCoversOnOffAndResume(t *testing.T) {
 		}
 	}
 }
+
+func TestROMDrumRegistersSurviveVoiceStream(t *testing.T) {
+	patch := []byte{4, 0x2e, 0xe0, 0, 8, 0xf0, 0xf0, 16, 0, 0}
+	collector := &audioCollector{voiceSlots: true}
+	collector.AudioEvent(3, smaf.Event{Type: smaf.EventVoice, Program: 7, SysEx: patch})
+	collector.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 36, Velocity: 100, Program: 7, Value: 36})
+	events, _ := collector.takeBatch()
+	var definitions audioDefinitions
+	stream := readAudio(t, definitions.encode(events))
+	if len(stream) != 4 || stream[1].op != audioOpDefine || !bytes.Equal(stream[1].data, patch) ||
+		stream[2].op != audioOpVoice || stream[2].id != stream[1].id || stream[2].operands[0] != 7 ||
+		stream[3].op != audioOpVoiceNoteOn || !bytes.Equal(stream[3].operands, []byte{9, 36, 100, 7, 36}) {
+		t.Fatalf("drum stream = %+v", stream)
+	}
+	plain := withoutVoices(events)
+	if len(plain) != 1 || plain[0].Kind != audioNoteOn || plain[0].Note != 36 || plain[0].Voice != 0 {
+		t.Fatalf("plain drum fallback = %+v", plain)
+	}
+}

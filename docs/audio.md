@@ -298,10 +298,10 @@ sound's bytes, so the voices cannot be recovered for it; versions 6–9 may not
 carry voice events at all. In the same way a sound restored from versions 6–10
 plays its stream waves at full level, and those versions may not carry wave
 velocities. The next capture writes v11. The event list now also accepts
-sampled instruments and drum selectors in the existing voice field. A
-build that understands only FM definitions rejects a checkpoint containing
-either new encoding. Existing checkpoints keep their original instrument
-choices until the game loads the sound again.
+sampled instruments and drum selectors in the existing voice field.
+Older builds reject checkpoints containing voice encodings they do not
+recognize, including version 4 drums with registers. Existing checkpoints
+keep their original instrument choices until the game loads the sound again.
 
 A remapped mobile drum with a file voice stores the score key in `Note`
 and its General MIDI substitute in the optional `MIDINote` field on both
@@ -522,6 +522,7 @@ or unsupported blocks leave the note available for a stand-in.
 | 1 | FM fields from `Voice.Encode` |
 | 2 | Rate in Hz (two bytes), LFO, five envelope and level bytes, loop and end in decoded frames (two bytes each), then mono ADPCM-B |
 | 3 | One byte with substitute drum index 0–6 in bits 0–2 and XOF in bit 3. Bits 4–7 must be zero. |
+| 4 | Rate, LFO and five register bytes as in version 2, followed by substitute drum index 0–6. The complete definition is ten bytes. |
 
 Two-byte fields are big-endian. The rate must be positive and at most
 48 kHz, the attack nonzero and the loop at or before the positive,
@@ -531,14 +532,29 @@ including headers and repeated references. The existing SysEx budget
 also counts them. Restoring a checkpoint checks these limits again.
 
 The page decodes low nibbles first into one signed 16-bit array per
-definition. All its notes share it. Each has a fractional cursor, linear
-interpolation, one envelope and the usual music channel controls. Drums
+definition. All its notes share it. Each has a fractional cursor, one
+envelope and the usual music channel controls. Drums
 play once at the declared rate. Melodic instruments use it at note 60
 and follow pitch and bend. A loop longer than two frames repeats from
 the loop point after the attack, interpolating back to its first frame.
 Shorter intervals play once to avoid repeating a constant or alternating
-pair. One-shots honor the ignore-key-off flag. Loops always release on
-key-off. Reconnecting positions a note from its age and current bend.
+pair.
+
+Linear interpolation applies up to one input frame per output frame.
+Above that speed, a 32-tap Blackman-windowed sinc limits the source
+bandwidth. The cutoff follows pitch and bend. A short blend near unity
+keeps vibrato from switching filters abruptly. Out-of-range taps read
+silence on one-shots. On loops they wrap around the repeat region,
+including the attack in the history only on the first pass. Filter
+coefficients occupy 141,440 bytes per module.
+
+One-shots honor XOF, the ignore-key-off flag. A melodic loop honors XOF
+when its envelope can reach silence on its own. If decay stalls before
+sustain or the sustain level would stay audible indefinitely, key-off
+still starts release. With the damper pedal down (CC64), a melodic loop
+needs SUS for the pedal to defer its release. The page and the server
+apply the same rule to individual note-offs and All Notes Off.
+Reconnecting positions a note from its age and current bend.
 Earlier bends and vibrato phases cannot be recovered. The existing 200 ms
 drum admission window also limits which hits can resume. When a drum
 sample or substitute honors note-off, its live release continues on the
@@ -546,10 +562,13 @@ page. Like other release tails, it is omitted from reconstruction.
 An XOF hit remains eligible until the window ends.
 
 IDs `80`–`86` in hexadecimal name ROM entries. For bank MSB `7D` on
-extended drum keys outside 35–81, the page approximates them with its
-own kick, snare, tom, closed hat, open hat, ride and crash. Key zero
-remains the kit default. Standard keys keep using the kit directly.
-The selector preserves the sample register's XOF bit. With it set,
+nonzero keys, the page approximates them with its own kick, snare, tom,
+closed hat, open hat, ride and crash. A version 4 definition tunes the
+substitute relative to the usual rate for its kit key. The file's level
+and envelope scale the combined strike while the preset supplies its
+natural decay. Key zero keeps the kit default. With unusable registers,
+keys 35–81 keep the ordinary kit and extended keys use version 3.
+Both substitute formats preserve the sample register's XOF bit. With it set,
 the individual note-off leaves the hit ringing. All Notes Off still
 releases it, and a closed hi-hat still damps an open one on the same lane.
 A file voice on mobile key 31 can sound alongside key 47 even though
@@ -586,7 +605,19 @@ need two or four, and a repeating half cycle is stored once. Waveform
 sample storage starts at 16 KiB for the sine and is bounded at 159,784
 bytes for all selections. The session still sends only operator parameters
 for FM voices.
-See the [FM comparisons](testing.md#fm-operator-comparisons).
+
+High operator frequencies, wide modulation sidebands and harmonically
+rich waves can fold energy into the audible range. The renderer checks
+at note-on and on pitch bends. A selected voice renders all operators at
+twice the output rate, sums the carriers and filters them with a 33-tap
+half-band filter before returning to the original rate. A bend that
+first triggers this path fades the filter in over 32 output frames.
+The voice keeps that rate until it ends. The filter adds eight output
+frames of delay. Envelopes, fades and command timing stay on the output
+clock. This reduces aliasing but cannot remove harmonics already folded
+at twice the output rate.
+See the [filter and playback measurements](history/audio.md#pitch-filtering-and-loop-envelopes)
+and [FM comparisons](testing.md#fm-operator-comparisons).
 
 ## Why translating to MIDI is not a relabelling
 
@@ -1025,12 +1056,12 @@ attack fell in decibels on an exponential curve over the same time and
 velocity scaled the level linearly. The rate curves follow family conventions.
 Measurement and listening against an MA handset remain open.
 
-Only phase and waveform run every sample. Envelopes, LFOs and pitch modulation
-move eight samples at a time with each operator's gain ramping linearly
-between, each operator renders those eight samples before the next operator
-does, and a voice ends once every carrier is 80 dB below full scale, envelope
-and total level together, rather than finishing its release tail to 96 dB. On
-the development machine, rendering 28 local songs costs on average 1.0% of one
+Phase and waveform run at the selected synthesis rate. Envelopes, LFOs
+and pitch modulation move eight output frames at a time. Each operator
+renders the whole period with a linear gain ramp before the next starts.
+A voice ends once every carrier is 80 dB below full scale, envelope and
+total level together. In the original measurements before selective
+oversampling, rendering 28 local songs cost on average 1.0% of one
 core for the handset songs and 2.5% for the mobile ones, whose channels hold
 about 21 voices at once; the heaviest song costs 7.5%, and 24 held voices, half
 of them four-operator, 3.7%. Before those three changes the same songs cost

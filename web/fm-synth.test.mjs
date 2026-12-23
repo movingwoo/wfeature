@@ -706,3 +706,195 @@ test("All Notes Off releases a kick before its natural tail ends", () => {
   assert.ok(peak(kick(false)) > 0.00005);
   assert.equal(peak(kick(true)), 0);
 });
+
+// Measure one frequency over an integral number of cycles after the gain ramp.
+const toneLevel = (samples, cyclesPerFrame) => {
+  let real = 0, imaginary = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const angle = 2 * Math.PI * cyclesPerFrame * i;
+    real += samples[i] * Math.cos(angle);
+    imaginary += samples[i] * Math.sin(angle);
+  }
+  return 2 * Math.hypot(real, imaginary) / samples.length;
+};
+
+test("downsampling rejects folded sample tones while retaining the passband", () => {
+  for (const rate of [44100, 48000]) {
+    const play = frequency => {
+      const target = new FMSynth(rate);
+      define(target, sampleVoice(new Uint8Array(128), { rate, loop: 0 }));
+      // Isolate the resampler from ADPCM quantization.
+      const { samples } = target.patches.get("5:1");
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.round(16384 * Math.sin(2 * Math.PI * i * frequency));
+      on(target, { pitch: 72 });
+      const out = new Float32Array(2048);
+      target.render([out], out.length, 0);
+      return out.subarray(BLOCK);
+    };
+    const low = toneLevel(play(1 / 16), 1 / 8);
+    const folded = toneLevel(play(3 / 8), 1 / 4);
+    assert.ok(Math.abs(low - 0.125) < 0.002, `passband ${low}`);
+    assert.ok(folded < low / 100, `folded tone ${folded} at ${rate}`);
+  }
+});
+
+test("a downsampled loop wraps filter taps without replaying the attack", () => {
+  const play = (age, split) => {
+    const target = synth();
+    define(target, sampleVoice(new Uint8Array(12), { rate: RATE, loop: 19 }));
+    const { samples } = target.patches.get("5:1");
+    samples.fill(-16384);
+    samples.fill(16384, 19);
+    on(target, { pitch: 72, age });
+    const out = new Float32Array(256);
+    target.render([out], split, 0);
+    target.render([out.subarray(split)], out.length - split, split / RATE);
+    return out;
+  };
+  const samples = play(0, 53);
+  assert.deepEqual(samples, play(0, BLOCK));
+  assert.ok(samples[8] < 0);
+  for (const frame of play(60, 47).subarray(BLOCK)) assert.ok(Math.abs(frame - 0.125) < 1e-6);
+  for (const frame of samples.subarray(BLOCK)) assert.ok(Math.abs(frame - 0.125) < 1e-6);
+});
+
+test("a live bend enters the sample low-pass path and leaves it at unity", () => {
+  const target = synth();
+  define(target, sampleVoice(new Uint8Array(32), { rate: RATE, loop: 0 }));
+  const { samples } = target.patches.get("5:1");
+  for (let i = 0; i < samples.length; i++) samples[i] = i % 2 ? 16384 : -16384;
+  on(target, { pitch: 60 });
+  target.handle({ op: "bend", at: BLOCK / RATE, lane: 0, ratio: 2 });
+  target.handle({ op: "bend", at: 2 * BLOCK / RATE, lane: 0, ratio: 1 });
+  const out = render(target, 3 * BLOCK / RATE);
+  assert.equal(out[100], -0.125);
+  assert.ok(peak(out.subarray(BLOCK, 2 * BLOCK)) < 0.001);
+  assert.deepEqual(out.subarray(32, BLOCK), out.subarray(2 * BLOCK + 32));
+});
+
+const romDrum = (selector, { rate = 12000, flags = 8, level = 4, attack = 15, decay = 0, sustain = 0, release = 15 } = {}) =>
+  Uint8Array.of(4, rate >> 8, rate, 0, flags, release << 4 | decay, attack << 4 | sustain, level << 2, 0, selector);
+
+test("ROM drum definitions validate the register layout and retain old selectors", () => {
+  for (let selector = 0; selector < 7; selector++) {
+    const patch = decodeVoice(romDrum(selector));
+    assert.equal(patch.pitch, decodeVoice([3, selector]).pitch);
+    assert.ok(!patch.samples);
+  }
+  for (const bad of [romDrum(7), romDrum(0, { rate: 0 }), romDrum(0, { rate: 48001 }),
+    romDrum(1, { attack: 0 }), romDrum(1).subarray(0, 9), [...romDrum(1), 0]]) assert.equal(decodeVoice(bad), null);
+});
+
+test("the ROM kick follows file tuning, level, envelope and key-off", () => {
+  const play = (options, gate = false, age = 0) => {
+    const target = synth();
+    define(target, romDrum(0, options));
+    drumHit(target, 17, { slot: 1, age });
+    if (gate) target.handle({ op: "off", id: 1, at: 0.04 });
+    return render(target, 0.2);
+  };
+  const base = play({}), higher = play({ rate: 18000 });
+  const body = a => a.subarray(2400, 7200);
+  assert.ok(Math.abs(crossings(body(higher)) - crossings(body(base)) * 1.5) <= 2);
+  const quiet = play({ level: 12 });
+  assert.ok(Math.abs(peak(body(quiet)) / peak(body(base)) - 10 ** (-6 / 20)) < 1e-5);
+  assert.deepEqual(play({}, true), base);
+  assert.equal(peak(play({ flags: 0 }, true).subarray(4800)), 0);
+  assert.ok(peak(play({ attack: 6 }).subarray(0, BLOCK)) < peak(base.subarray(0, BLOCK)) / 20);
+  assert.equal(peak(play({ flags: 0xf8 }).subarray(4800)), 0);
+  assert.equal(peak(play({ flags: 0xf8 }, false, 0.1)), 0);
+});
+
+test("a register-controlled hat damps only its own lane even when the MIDI key differs", () => {
+  const target = synth();
+  define(target, romDrum(4, { rate: 15500 }), 1);
+  define(target, romDrum(3, { rate: 15000 }), 2);
+  drumHit(target, 42, { slot: 1 });
+  drumHit(target, 42, { id: 2, lane: 1, slot: 1 });
+  drumHit(target, 17, { id: 3, at: 0.04, slot: 2 });
+  render(target, 0.048);
+  assert.ok(target.ended.includes(1));
+  assert.ok(!target.ended.includes(2));
+});
+
+test("high FM sidebands are filtered before returning to the output rate", () => {
+  for (const rate of [44100, 48000]) {
+    const target = new FMSynth(rate);
+    // At 48 kHz the 12 kHz carrier and 18 kHz modulator produce a
+    // 6 kHz sideband and a 30 kHz one that would fold back to 18 kHz.
+    define(target, encode(0, [operator({ multiple: 15, totalLevel: 42 }), operator({ multiple: 10 })]));
+    target.handle({ op: "lane", lane: 0, ratio: rate / (40 * 440) });
+    on(target);
+    const out = new Float32Array(4096);
+    target.render([out], out.length, 0);
+    const body = out.subarray(256);
+    const low = toneLevel(body, 5 / 40), folded = toneLevel(body, 15 / 40);
+    assert.ok(low > 0.06 && low < 0.09, `sideband level ${low}`);
+    assert.ok(folded < low / 10, `folded sideband ${folded} at ${rate}`);
+    assert.ok(toneLevel(body, 10 / 40) > 0.20);
+  }
+});
+
+test("oversampled FM preserves output timing across calls, bends and a cut", () => {
+  const play = split => {
+    const target = synth();
+    define(target, encode(1, [operator({ multiple: 15 }), operator()]));
+    on(target);
+    target.handle({ op: "bend", lane: 0, ratio: 2000 / 440, at: 64 / RATE });
+    target.handle({ op: "cut", id: 1, at: 960 / RATE, fade: 32 / RATE });
+    const out = new Float32Array(1024);
+    target.render([out], split, 0);
+    target.render([out.subarray(split)], out.length - split, split / RATE);
+    assert.deepEqual(target.ended, [1]);
+    return out;
+  };
+  const out = play(1024);
+  assert.deepEqual(play(163), out);
+  assert.ok(peak(out.subarray(976, 989)) > 0);
+  assert.equal(peak(out.subarray(992)), 0);
+  const body = out.subarray(192, 960);
+  assert.ok(Math.abs(toneLevel(body, 1 / 24) - 0.25) < 0.003);
+  assert.ok(toneLevel(body, 3 / 8) < 0.025);
+});
+
+test("oversampling selects high harmonics and strong modulation and resets on reuse", () => {
+  const target = synth();
+  const play = (data, pitch) => {
+    define(target, data);
+    on(target, { pitch, at: target.time });
+    render(target, BLOCK / RATE, target.time);
+    const oversampled = target.findVoice(1).oversample;
+    target.handle({ op: "cut", id: 1, at: target.time, fade: 0 });
+    render(target, BLOCK / RATE, target.time);
+    return oversampled;
+  };
+  assert.ok(play(sine({ multiple: 8, wave: 6 }), 69));
+  assert.ok(!play(sine({ multiple: 8 }), 69));
+  assert.ok(play(encode(0, [operator({ multiple: 3 }), operator()]), 69));
+  assert.ok(!play(encode(0, [operator({ multiple: 3, totalLevel: 42 }), operator()]), 69));
+  assert.ok(!play(sine({ wave: 6 }), 60));
+});
+
+test("XOF lets a fading sample loop finish but a stationary loop still releases", () => {
+  const play = ({ flags = 0xba, decay = 11, level = 3, gate = true, age = 0, all = false } = {}) => {
+    const target = synth();
+    const data = sampleVoice([0x77, 0x77, 0x77, 0x77], { rate: RATE, loop: 0, flags });
+    data[5] |= decay;
+    data[6] |= level;
+    define(target, data);
+    on(target, { pitch: 60, age });
+    if (gate) target.handle({ op: "off", at: 0.002, id: 1, allNotesOff: all });
+    const out = render(target, 0.08);
+    assert.deepEqual(target.ended, [1]);
+    assert.equal(peak(out.subarray(-BLOCK)), 0);
+    return out;
+  };
+  const held = play({ gate: false });
+  assert.ok(peak(held.subarray(320, 480)) > 0.001);
+  assert.equal(peak(play({ flags: 0xb2 }).subarray(320)), 0);
+  assert.equal(peak(play({ all: true }).subarray(320)), 0);
+  assert.equal(peak(play({ decay: 0 }).subarray(320)), 0);
+  assert.equal(peak(play({ age: 1 })), 0);
+  assert.deepEqual(play(), held);
+  assert.deepEqual(play({ decay: 0, level: 0 }), play({ decay: 0, level: 0, gate: false }));
+});

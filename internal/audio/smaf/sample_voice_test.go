@@ -46,14 +46,14 @@ func TestSampleVoiceRejectsBadDataWithoutLosingTheNote(t *testing.T) {
 	def := sampleMessage(7, 38, 1, 6, 6)
 	block := sampleBlock(7, 1, 0, 1, 2, 3)
 	for name, messages := range map[string][][]byte{
-		"missing":       {def},
-		"wrong id":      {def, sampleBlock(6, 0, 0, 1, 2, 3)},
-		"ROM collision": {sampleMessage(7, 38, 0x81, 6, 6), block},
-		"ambiguous":     {def, block, sampleBlock(6, 1, 0, 3, 2, 1)},
-		"unsupported":   {def, sampleBlock(6, 1, 2, 1, 2, 3)},
-		"truncated":     {def, sampleBlock(7, 1, 0, 1, 2)},
-		"reversed":      {sampleMessage(7, 38, 1, 5, 4), block},
-		"bad packing":   {def, {0x43, 0x79, 6, 0x7f, 3, 1, 0, 0, 1, 2, 0x80, 0xf7}},
+		"missing":     {def},
+		"wrong id":    {def, sampleBlock(6, 0, 0, 1, 2, 3)},
+		"unknown ROM": {sampleMessage(7, 38, 0x87, 6, 6), block},
+		"ambiguous":   {def, block, sampleBlock(6, 1, 0, 3, 2, 1)},
+		"unsupported": {def, sampleBlock(6, 1, 2, 1, 2, 3)},
+		"truncated":   {def, sampleBlock(7, 1, 0, 1, 2)},
+		"reversed":    {sampleMessage(7, 38, 1, 5, 4), block},
+		"bad packing": {def, {0x43, 0x79, 6, 0x7f, 3, 1, 0, 0, 1, 2, 0x80, 0xf7}},
 	} {
 		events := Play(smafFile(mobileScore(mobileSetup(messages...), drumSequence(38))))
 		notes := voiceNotes(events)
@@ -124,7 +124,8 @@ func TestExtendedDrumPreservesIgnoreKeyOff(t *testing.T) {
 			def := sampleMessage(form, 17, id, 0, 0)
 			events := Play(smafFile(mobileScore(mobileSetup(def), drumSequence(17))))
 			got := voiceDefinitions(events)[1]
-			if !bytes.Equal(got, []byte{3, 8 | (id & 7)}) || !ValidVoiceEncoding(got) {
+			want := []byte{4, 0x1f, 0x40, 1, 8, 0xf0, 0xf0, 4, 0, id & 7}
+			if !bytes.Equal(got, want) || !ValidVoiceEncoding(got) || DrumUsesKeyOff(got) {
 				t.Fatalf("form %d, ROM %x: encoding %x", form, id, got)
 			}
 		}
@@ -158,5 +159,66 @@ func TestMobileDrumGatesKeepSeparateKeysOnTheSameMIDIKey(t *testing.T) {
 	plain := voiceNotes(Play(smafFile(mobileScore(sequence))))
 	if len(plain) != 2 || plain[0].Note != 47 || plain[1].Note != 47 {
 		t.Fatalf("ordinary kit notes %+v", plain)
+	}
+}
+
+func TestROMDrumOnOrdinaryKeyUsesItsRegistersEvenWithALocalBlock(t *testing.T) {
+	def := sampleMessage(7, 38, 0x81, 6, 6)
+	copy(def[10:], []byte{0x4a, 0x38, 0, 0x80, 0x50, 0xd6, 0x92, 0x24, 0x11})
+	events := Play(smafFile(mobileScore(mobileSetup(def, sampleBlock(7, 1, 0, 1, 2, 3)), drumSequence(38))))
+	got := voiceDefinitions(events)[1]
+	want := []byte{4, 0x4a, 0x38, 2, 0x50, 0xd6, 0x92, 0x24, 0x11, 1}
+	if !bytes.Equal(got, want) || !ValidVoiceEncoding(got) || !DrumUsesKeyOff(got) || IsSampleVoice(got) {
+		t.Fatalf("snare definition %x", got)
+	}
+	notes := voiceNotes(events)
+	if len(notes) != 1 || notes[0].Note != 38 || notes[0].Program != 1 {
+		t.Fatalf("snare notes %+v", notes)
+	}
+	for pos, bad := range map[int]byte{1: 0xff, 3: 4, 6: 0, 9: 7} {
+		data := bytes.Clone(want)
+		data[pos] = bad
+		if ValidVoiceEncoding(data) {
+			t.Fatalf("accepted invalid register at %d", pos)
+		}
+	}
+	if ValidVoiceEncoding(want[:9]) || ValidVoiceEncoding(append(want, 0)) || !ValidVoiceEncoding([]byte{3, 9}) {
+		t.Fatal("invalid drum layout accepted or saved selector rejected")
+	}
+}
+
+func TestROMDrumWithoutUsableRegistersKeepsTheKitFallback(t *testing.T) {
+	for _, key := range []byte{17, 38} {
+		def := sampleMessage(7, key, 0x81, 0, 0)
+		def[10], def[11] = 0, 0
+		events := Play(smafFile(mobileScore(mobileSetup(def), drumSequence(key))))
+		got := voiceDefinitions(events)[1]
+		notes := voiceNotes(events)
+		if len(notes) != 1 {
+			t.Fatalf("key %d lost its hit", key)
+		}
+		if key == 17 && (!bytes.Equal(got, []byte{3, 9}) || notes[0].Program != 1) {
+			t.Fatalf("lost extended selector: %x, %+v", got, notes)
+		}
+		if key == 38 && (got != nil || notes[0].Program != 0) {
+			t.Fatalf("replaced the ordinary kit: %x, %+v", got, notes)
+		}
+	}
+}
+
+func TestSampleIgnoresPedalOnlyForValidLoopsWithoutSustain(t *testing.T) {
+	data := []byte{2, 0x1f, 0x40, 0, 0, 0xf0, 0xf0, 0, 0, 0, 3, 0, 6, 1, 2, 3}
+	for end := range len(data) {
+		if SampleIgnoresPedal(data[:end]) {
+			t.Fatalf("truncated patch of %d bytes ignored the pedal", end)
+		}
+	}
+	for _, flags := range []byte{0, 2, 8, 10} {
+		for loop := byte(0); loop <= 7; loop++ {
+			data[4], data[10] = flags, loop
+			if SampleIgnoresPedal(data) != (loop < 4 && flags&2 == 0) {
+				t.Fatalf("wrong pedal behavior for flags %x, loop %d", flags, loop)
+			}
+		}
 	}
 }

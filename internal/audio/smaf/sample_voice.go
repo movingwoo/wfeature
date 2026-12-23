@@ -5,7 +5,10 @@ import "encoding/binary"
 const (
 	sampleEncodingVersion = 2
 	drumEncodingVersion   = 3
+	romVoiceVersion       = 4
+	romVoiceBytes         = 10
 	ignoreKeyOff          = 1 << 3
+	sustainWithPedal      = 1 << 1
 	sampleHeaderBytes     = 13
 	maxSampleBlockBytes   = 8 << 10
 	// MaxSampleVoiceBytes bounds all compressed instruments in one sound,
@@ -15,9 +18,13 @@ const (
 
 // ValidVoiceEncoding checks the self-contained voice data a checkpoint or
 // owned sink can carry. An extended drum names a preset, never ROM bytes.
+// The same applies to records with the drum's own synthesis registers.
 func ValidVoiceEncoding(data []byte) bool {
 	if IsSampleVoice(data) {
 		return len(data) > sampleHeaderBytes && validSampleHeader(data, len(data)-sampleHeaderBytes)
+	}
+	if len(data) == romVoiceBytes && data[0] == romVoiceVersion {
+		return validSampleRegisters(data) && data[9] < 7
 	}
 	if len(data) == 2 && data[0] == drumEncodingVersion {
 		return data[1]&^ignoreKeyOff < 7
@@ -30,7 +37,7 @@ func ValidVoiceEncoding(data []byte) bool {
 // enters release at the score's note-off. Ordinary kit hits ring out.
 func DrumUsesKeyOff(data []byte) bool {
 	switch {
-	case IsSampleVoice(data) && len(data) > sampleHeaderBytes:
+	case IsSampleVoice(data) && len(data) > sampleHeaderBytes, len(data) == romVoiceBytes && data[0] == romVoiceVersion:
 		return data[4]&ignoreKeyOff == 0
 	case len(data) == 2 && data[0] == drumEncodingVersion:
 		return data[1]&ignoreKeyOff == 0
@@ -38,11 +45,26 @@ func DrumUsesKeyOff(data []byte) bool {
 	return false
 }
 
-func validSampleHeader(data []byte, size int) bool {
-	rate := binary.BigEndian.Uint16(data[1:])
+// SampleIgnoresPedal reports whether this melodic loop lacks SUS. The
+// renderer treats the last two frames or fewer as a one-shot instead.
+func SampleIgnoresPedal(data []byte) bool {
+	if !IsSampleVoice(data) || !ValidVoiceEncoding(data) || data[4]&sustainWithPedal != 0 {
+		return false
+	}
 	loop := binary.BigEndian.Uint16(data[9:])
 	end := binary.BigEndian.Uint16(data[11:])
-	return rate > 0 && rate <= 48000 && data[3] < 4 && data[6]>>4 != 0 &&
+	return end-loop > 2
+}
+
+func validSampleRegisters(data []byte) bool {
+	rate := binary.BigEndian.Uint16(data[1:])
+	return rate > 0 && rate <= 48000 && data[3] < 4 && data[6]>>4 != 0
+}
+
+func validSampleHeader(data []byte, size int) bool {
+	loop := binary.BigEndian.Uint16(data[9:])
+	end := binary.BigEndian.Uint16(data[11:])
+	return validSampleRegisters(data) &&
 		loop <= end && end > 0 && size <= maxSampleBlockBytes && int(end) <= 2*size
 }
 
@@ -127,11 +149,22 @@ func (table *voiceTable) sampleVoice(key voiceKey, body []byte) []byte {
 	id := body[15]
 	// Outside the standard kit a key alone says little about the hit.
 	// Preserve the key for note ownership and use the ROM selector only
-	// to choose the Host's own substitute. Ordinary keys need no slot.
-	if id >= 0x80 && id <= 0x86 && key.bankMSB == 0x7d && key.drumNote != 0 &&
-		(key.drumNote < 35 || key.drumNote > 81) {
-		// Bit 3 follows the same XOF register as a local sample.
-		return []byte{drumEncodingVersion, id&7 | body[4]&ignoreKeyOff}
+	// to choose the Host's own substitute. Ordinary keys need no slot
+	// unless the file supplies usable pitch, level and envelope registers.
+	if id >= 0x80 && id <= 0x86 && key.bankMSB == 0x7d && key.drumNote != 0 {
+		// A kit key with its own registers can tune a different substitute
+		// even inside the standard kit. Share the local sample register layout.
+		var data [romVoiceBytes]byte
+		data[0], data[9] = romVoiceVersion, id&7
+		copySampleRegisters(data[:], body)
+		if validSampleRegisters(data[:]) {
+			return data[:]
+		}
+		if key.drumNote < 35 || key.drumNote > 81 {
+			// Bit 3 follows the same XOF register as a local sample.
+			return []byte{drumEncodingVersion, id&7 | body[4]&ignoreKeyOff}
+		}
+		return nil
 	}
 	if id >= 128 || body[3]&3 != 0 {
 		return nil
@@ -146,13 +179,18 @@ func (table *voiceTable) sampleVoice(key voiceKey, body []byte) []byte {
 	// Version, rate at middle C, LFO, envelope and level registers,
 	// loop and end in decoded frames, then the low-nibble-first ADPCM.
 	var data [sampleHeaderBytes]byte
-	data[0], data[3] = sampleEncodingVersion, body[3]>>6
-	copy(data[1:3], body[:2])
-	copy(data[4:9], body[4:9])
+	data[0] = sampleEncodingVersion
+	copySampleRegisters(data[:], body)
 	copy(data[9:13], body[11:15])
 	if !validSampleHeader(data[:], len(samples)) {
 		return nil
 	}
 	table.sampleBytes += len(data) + len(samples)
 	return append(data[:], samples...)
+}
+
+func copySampleRegisters(data, body []byte) {
+	copy(data[1:3], body[:2])
+	data[3] = body[3] >> 6
+	copy(data[4:9], body[4:9])
 }
