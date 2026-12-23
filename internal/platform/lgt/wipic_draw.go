@@ -7,6 +7,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/armcore"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/curve"
+	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 )
 
 // handleDraw services the graphics slots that write pixels.
@@ -265,15 +266,17 @@ func (client *Client) readString(pointer uint32, length int32) (string, error) {
 	if length == 0 {
 		return "", nil
 	}
-	// The count is the guest's own, and the buffer is sized from it before
-	// guest memory says whether the bytes are there. A line of text drawn or
+	// The count is the guest's own. Bound it before scanning guest memory
+	// or allocating a buffer for the bytes found. A line of text drawn or
 	// measured on a handset is nowhere near the bound a strlen has, so a
 	// count past it is a bad argument rather than a string.
 	if uint32(length) > maxCStringLength {
 		return "", fmt.Errorf("LGT string of %d bytes at %#x exceeds the limit", length, pointer)
 	}
-	text := make([]byte, length)
-	if err := client.core.Memory().Read(pointer, text); err != nil {
+	// The count caps a C string. A Clet can pass the total byte count for
+	// two dialogue lines while drawing the first from a NUL-padded slot.
+	text, _, err := wipicrt.ReadGuestString(client.core.Memory(), pointer, uint32(length), 1)
+	if err != nil {
 		return "", err
 	}
 	return backend.DecodeEUCKR(text), nil

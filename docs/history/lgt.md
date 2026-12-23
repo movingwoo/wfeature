@@ -70,6 +70,7 @@ This consolidation adds no execution or acceptance evidence.
 - [An 18-row scene shift leaves a gap below the score panel — 2026-11-23](#lgt-bottom-anchored-scene-origin)
 - [Translucent overlays, save dates and CLI checkpoint recovery — 2026-11-26](#lgt-overlay-date-cli-2026-11-26)
 - [Card-owned names and a compiled keypad — 2026-11-30](#lgt-compiled-keypad)
+- [Adjacent dialogue lines in a counted string — 2026-12-23](#lgt-counted-dialogue)
 
 <a id="lgt-date-keypad"></a>
 
@@ -9451,3 +9452,81 @@ Only `b7699c10dfd1` contained the compiled keypad signature. Four additional
 call sites in that module share its input routine. Their screens and the
 response-dependent Java branch described in the text-input reference remain
 unverified.
+
+<a id="lgt-counted-dialogue"></a>
+
+## Adjacent dialogue lines in a counted string — 2026-12-23
+
+In [#316](https://github.com/movingwoo/wfeature/issues/316), skipping the
+tutorial on a Clet (archive `1045007289d8`) exposed a repeated fragment at
+the right edge of the first line. The guest draws at x=6 on rows 269 and
+284. The strings start 72 bytes apart. During the typewriter effect the
+first call can pass the count for both lines. Decoding that entire range
+picked up text from the next slot beyond the first NUL and its padding.
+The second call then drew that text again.
+
+| Scene at 240×320 | First line bytes | Count passed | Width before | Width after |
+| --- | ---: | ---: | ---: | ---: |
+| Tutorial | 43 | 61 | 210 px | 210 px |
+| Village entry | 43 | 85 | 276 px | 208 px |
+| First resident | 43 | 81 | 256 px | 208 px |
+| Quest shop | 42 | 85 | 266 px | 204 px |
+
+At 176×220 the entry count was 60, short of the next slot. Reducing the
+display size hid the overread. The [graphics specification](https://mirusu400.github.io/wipi-wiki/c-api/graphics/)
+describes a C string. The archive shows why even a positive count needs a
+NUL check. The reader now stops at either boundary before decoding, keeping
+[prefix measurements](#implementation-a-width-that-ignored-the-count-it-was-given)
+and the existing font metrics. A terminator at the last mapped byte suffices.
+An unreadable byte before either boundary still fails the call.
+
+On identical input from empty saves, eight of 41 captures changed, all
+within x=209–239 and y=270–278. The tutorial and all 37 captures at
+176×220 matched. The two conversations also worked after relaunch.
+Continuing an ordinary save restored the village position. Chromium and
+WebKit loaded both reported scenes from older checkpoints. The stored
+frame retains its original pixels until the guest redraws. The redrawn
+text matched the corrected session and both scenes accepted touch input.
+
+The uncached LGT comparison against `45c9145` kept the same results for
+180 archives. Of the 178 that booted and sustained a frame, 174 answered
+input and four were still animating when the input probe stopped. One
+Java package outside the ELF probe and one data export remained excluded.
+All 356 paired startup images matched across the two builds, covering the
+first launch on an empty save root and a second launch on its writes.
+For 29 that exit on confirmation, the first image precedes that key.
+
+### Checking the KTF and SKT paths
+
+The same two-line input through the KTF and SKT Clet graphics tables
+reproduced the overread on both. Each line in the fixture has one ASCII
+letter and one Korean syllable. With the count spanning both slots, entry
+30 returned 30 pixels and entry 17 drew both lines on the same baseline.
+Both now agree with the first line alone at 15 pixels. A byte count that
+ends before the NUL still selects a prefix. A counted UTF-16 run keeps its
+embedded zero. Java string widths on all three carriers still include the
+letter after an embedded zero.
+
+The local set had only the LGT release of the reported episode. Two related
+KTF archives reached two-line dialogue from an empty slot. Neither called
+these text entries on that route. All 15 captures per archive matched before
+and after the change. Another LGT archive matched in 33 captures through
+the prologue skip and the following conversation. A fourth matched in 19
+captures through a server refusal, which left its dialogue unverified.
+
+Of 119 KTF Clets and 23 SKT Clets, 26 reached a narrow text call on the
+startup route. Longer runs of those 26 reached positive byte counts in
+16 KTF and three SKT archives. One passed a trailing NUL. None supplied
+another line after a NUL in the counted range. All 52 final frames from
+the longer runs matched across builds, including a relaunch on each
+archive's own writes. These routes establish the call-site risk on both
+carriers and a visible in-game failure only on the reported LGT archive.
+
+Uncached acceptance kept the same highest stage for all 142 Clets and
+four controls. Of the Clets, 102 answered a key and 40 were still
+animating at the input check. One SKT boot check captured a black frame
+on the earlier build. Both builds passed it in isolation. Of the 292
+startup frame pairs, one showed a menu background at different positions.
+Repeating the same build reproduced that variation without a narrow text
+call. The 41 captures from the original LGT route still matched the LGT
+fix after the shared engine change.
