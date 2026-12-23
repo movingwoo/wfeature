@@ -90,7 +90,7 @@ export class FMHost {
         this.node = null;
         this.ended([...this.live]);
         this.attachScript();
-        for (const command of this.definitions.values()) this.post(command);
+        for (const command of this.definitions.values()) this.synth?.handle(command);
         for (const [lane, state] of this.laneStates) this.post({ op: "lane", lane, ...state });
       };
       this.connect(node);
@@ -127,6 +127,7 @@ export class FMHost {
         this.report(`audio synthesizer failed and was reset: ${error.message}`);
         for (const lane of lanes) lane.fill(0);
         synth.handle({ op: "reset" });
+        this.definitions.clear();
       }
       this.deliver(ended);
     };
@@ -157,7 +158,7 @@ export class FMHost {
   // were posted: directly on the page's thread, or in one message per task
   // to the worklet.
   post(command) {
-    this.remember(command);
+    if (!this.remember(command)) return;
     if (command.op === "on") this.live.add(command.id);
     if (this.synth) {
       this.synth.handle(command);
@@ -181,9 +182,14 @@ export class FMHost {
 
   remember(command) {
     switch (command.op) {
-      case "define":
-        this.definitions.set(`${command.sound}:${command.slot}`, command);
+      case "define": {
+        // A stream reference reuses the same immutable byte array. Avoid a
+        // worklet copy and another ADPCM decode when a score repeats.
+        const key = `${command.sound}:${command.slot}`;
+        if (this.definitions.get(key)?.data === command.data) return false;
+        this.definitions.set(key, command);
         break;
+      }
       case "forget":
         for (const key of [...this.definitions.keys()]) if (key.startsWith(`${command.sound}:`)) this.definitions.delete(key);
         break;
@@ -203,6 +209,7 @@ export class FMHost {
         this.laneStates.delete(command.lane);
         break;
     }
+    return true;
   }
 
   flush() {

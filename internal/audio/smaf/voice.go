@@ -269,8 +269,12 @@ type voiceDefinition struct {
 // messages by time. A definition takes the next slot, so a voice redefined
 // mid-song gets a new slot and notes before it keep the old one.
 type voiceTable struct {
-	byKey  map[voiceKey][]voiceDefinition // In definition order.
-	voices [][]byte                       // Encoded voice per slot; index zero is unused.
+	file        *File
+	blocks      map[byte][]byte // Unpacked blocks, scoped to this score.
+	sampleBytes int
+	fallbacks   int
+	byKey       map[voiceKey][]voiceDefinition // In definition order.
+	voices      [][]byte                       // Encoded voice per slot; index zero is unused.
 }
 
 func (table *voiceTable) define(time uint32, message []byte) (uint8, []byte, bool) {
@@ -278,20 +282,40 @@ func (table *voiceTable) define(time uint32, message []byte) (uint8, []byte, boo
 		return 0, nil, false
 	}
 	key, voice, ok := parseVoiceExclusive(message)
-	if !ok {
-		return 0, nil, false
+	var encoded []byte
+	if ok {
+		encoded = voice.Encode()
+	} else {
+		var body []byte
+		key, body = parseSampleExclusive(message)
+		if body == nil {
+			return 0, nil, false
+		}
+		encoded = table.sampleVoice(key, body)
+		if encoded == nil {
+			// A replacement that needs a stand-in must retire the old
+			// slot. Bound these markers separately from playable voices.
+			if table.fallbacks < maxVoiceSlots && (time > 0 || len(table.byKey[key]) > 0) {
+				table.fallbacks++
+				table.bind(key, time, 0)
+			}
+			return 0, nil, false
+		}
 	}
 	if len(table.voices) == 0 {
 		table.voices = append(table.voices, nil)
 	}
 	slot := uint8(len(table.voices))
-	encoded := voice.Encode()
 	table.voices = append(table.voices, encoded)
+	table.bind(key, time, slot)
+	return slot, encoded, true
+}
+
+func (table *voiceTable) bind(key voiceKey, time uint32, slot uint8) {
 	if table.byKey == nil {
 		table.byKey = make(map[voiceKey][]voiceDefinition)
 	}
 	table.byKey[key] = append(table.byKey[key], voiceDefinition{time: time, key: key, slot: slot})
-	return slot, encoded, true
 }
 
 // lookup answers the slot of the latest definition of key in force at time.
@@ -302,7 +326,7 @@ func (table *voiceTable) lookup(key voiceKey, time uint32) uint8 {
 	var found uint8
 	var foundTime uint32
 	for _, definition := range table.byKey[key] {
-		if definition.time <= time && (found == 0 || definition.time >= foundTime) {
+		if definition.time <= time && definition.time >= foundTime {
 			found, foundTime = definition.slot, definition.time
 		}
 	}

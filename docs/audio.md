@@ -297,7 +297,19 @@ next capture keeps those events. A checkpoint holds decoded events, not a
 sound's bytes, so the voices cannot be recovered for it; versions 6–9 may not
 carry voice events at all. In the same way a sound restored from versions 6–10
 plays its stream waves at full level, and those versions may not carry wave
-velocities. The next capture writes v11.
+velocities. The next capture writes v11. The event list now also accepts
+sampled instruments and drum selectors in the existing voice field. A
+build that understands only FM definitions rejects a checkpoint containing
+either new encoding. Existing checkpoints keep their original instrument
+choices until the game loads the sound again.
+
+A remapped mobile drum with a file voice stores the score key in `Note`
+and its General MIDI substitute in the optional `MIDINote` field on both
+events, active keys and retained output. Missing or zero means to use
+`Note` throughout. Older records keep the keys and gate behavior they
+encoded. An older reader can reject records containing the new field
+or a flagged drum selector.
+
 Versions below 6 are refused. Older binaries refuse v11, so rollback requires a
 pre-upgrade checkpoint or a normal start; checkpoint files and ordinary saves
 are left in place. Debug and release use the same format.
@@ -486,7 +498,7 @@ so notes before it keep the old voice. A note on a mobile drum kit takes the
 voice defined for its key before one defined for the whole kit. A file may
 define at most 255 voices; later definitions are ignored.
 
-Each definition becomes an `EventVoice` carrying its slot and `Voice.Encode`
+Each definition becomes an `EventVoice` carrying its slot and versioned
 bytes, ordered before anything else at its instant. A note-on that plays one
 carries the slot in `Program` and the pitch it sounds in `Value`. The pitch is
 not always the note: a handset rhythm note's MIDI note is its drum key, which
@@ -495,10 +507,55 @@ the score wrote — the two KTF drum tracks checked play kicks around D#2 and
 hi-hats around D4. The ambience voice's two stand-in layers are not added when
 the file defines that voice itself.
 
-Not read: sampled voices (voice type other than FM), the bulk wave blocks
-(`43 79 06|07 7F 03`), the short `43 05` form and the device commands
-(`7F 7F`, `7F 07`, `7F 00 value`, which looks like a master volume). Notes
-that select them play the page's stand-in for their program or drum key.
+### Sampled instruments and drum selectors
+
+Mobile type 1 has a 16-byte body in the same two packing forms. Lookup
+uses the original bank, program and drum key before kit remapping.
+`sample_voice.go` indexes wave blocks (`43 79 06|07 7F 03 id tag`) on
+demand across tracks of the same score. Only a single declaration at time
+zero, with a local ID below 128 and tag zero in both messages, supplies
+ADPCM-B. The block may follow the instrument. Missing, repeated, late
+or unsupported blocks leave the note available for a stand-in.
+
+| First byte of a voice definition | Remaining data |
+| --- | --- |
+| 1 | FM fields from `Voice.Encode` |
+| 2 | Rate in Hz (two bytes), LFO, five envelope and level bytes, loop and end in decoded frames (two bytes each), then mono ADPCM-B |
+| 3 | One byte with substitute drum index 0–6 in bits 0–2 and XOF in bit 3. Bits 4–7 must be zero. |
+
+Two-byte fields are big-endian. The rate must be positive and at most
+48 kHz, the attack nonzero and the loop at or before the positive,
+exclusive end within the decoded frames. Each block holds at most 8 KiB
+of compressed samples. The score has 16 KiB for version 2 definitions
+including headers and repeated references. The existing SysEx budget
+also counts them. Restoring a checkpoint checks these limits again.
+
+The page decodes low nibbles first into one signed 16-bit array per
+definition. All its notes share it. Each has a fractional cursor, linear
+interpolation, one envelope and the usual music channel controls. Drums
+play once at the declared rate. Melodic instruments use it at note 60
+and follow pitch and bend. A loop longer than two frames repeats from
+the loop point after the attack, interpolating back to its first frame.
+Shorter intervals play once to avoid repeating a constant or alternating
+pair. One-shots honor the ignore-key-off flag. Loops always release on
+key-off. Reconnecting positions a note from its age and current bend.
+Earlier bends and vibrato phases cannot be recovered. The existing 200 ms
+drum admission window also limits which hits can resume. When a drum
+sample or substitute honors note-off, its live release continues on the
+page. Like other release tails, it is omitted from reconstruction.
+An XOF hit remains eligible until the window ends.
+
+IDs `80`–`86` in hexadecimal name ROM entries. For bank MSB `7D` on
+extended drum keys outside 35–81, the page approximates them with its
+own kick, snare, tom, closed hat, open hat, ride and crash. Key zero
+remains the kit default. Standard keys keep using the kit directly.
+The selector preserves the sample register's XOF bit. With it set,
+the individual note-off leaves the hit ringing. All Notes Off still
+releases it, and a closed hi-hat still damps an open one on the same lane.
+A file voice on mobile key 31 can sound alongside key 47 even though
+both use tom 47 on a plain MIDI sink. Each note-off addresses its own key.
+See the [sample matching evidence](history/audio.md#matching-a-voice-to-its-samples)
+for the inferred fields and the cases that remain uncertain.
 
 ### FM multiplier codes and waveforms
 
@@ -908,11 +965,13 @@ that contract, the negotiated protocol and the queue/reconnect repair.
 synthesizer (`web/fm-synth.js`). The music was written for FM chips and almost
 every score carries [its own voices](#the-files-own-voices), so the page plays
 those; a note whose file defines no voice plays one of the synthesizer's
-stand-ins, one per General MIDI family and one per drum group (kick, snare,
-hats, toms, cymbals, clap, metal, wood), built from the same operators plus a
-noise wave. A sound bank of about ten megabytes was the other answer, and it
+stand-ins. The 16 General MIDI family defaults have 27 program-specific
+overrides. On struck and plucked voices a softer strike also reduces the
+modulator level. The drum groups use the same operators with white or
+high-pass filtered noise. Closed and pedal hats damp an open hat over
+5 ms on their own lane. A sound bank of about ten megabytes was the other answer, and it
 costs every phone that download and memory; an iOS tab that heavy can lose
-sound entirely. Sampled sounds go straight into an `AudioBuffer`. MIDI and PCM
+sound entirely. Separate PCM waves go straight into an `AudioBuffer`. MIDI and PCM
 feed separate gain nodes so the page's 🎵 music and 🔊 effects sliders can
 trade against each other.
 
@@ -938,8 +997,9 @@ long the posting waited and a buffer later again after one they silenced, so
 rendering at the report placed a buffer's notes early by its wait. Commands
 carry the presentation time the rest of the page schedules with and take effect
 at their sample; a late command starts its note that far into its envelope.
-`fm-host.js` picks the host, `?voice=1` asks the server for the voices, and
-`0x17`–`0x19` carry them ([session protocol](session.md#protocol-2-sound)).
+`fm-host.js` picks the host and reuses an unchanged slot on repeated plays.
+`voice=1` asks for definitions and `compactvoice=1` shortens note messages
+when the key equals the pitch ([session protocol](session.md#protocol-2-sound)).
 
 The operator model uses phase modulation. Feedback uses the average of
 the last two outputs with 4π for feedback 7. A full-level modulator moves
@@ -1619,9 +1679,10 @@ empty media is refused rather than yielding an inert player.
 - **User FM waveforms.** Slots 15, 23 and 31 refer to user samples. The
   browser uses wave 7 for them until the sample data is supported.
 - **Voice pan, sustain bit and device commands.** The mobile voice's pan and
-  pan-enable bits, the handset operators' sustain bit, the MA-3 device commands
-  (including what looks like a master volume) and sampled voices are read past,
-  not applied.
+  pan-enable bits, the handset operators' sustain bit, the short `43 05`
+  form and the MA-3 device commands (including what looks like a master
+  volume) remain unused. Sample tags 2 and 3, timed wave replacement and
+  the exact ROM sounds remain unsupported.
 
 - **`Player.record`** answers false: no microphone can be offered.
 - **Clip helper hooks.** `Clip.playStart(boolean)` and `Clip.playUpdate(int,int)`

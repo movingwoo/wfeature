@@ -138,7 +138,7 @@ func (output *audioOutput) pauseSound(sound AudioHandle, now time.Time) {
 	} else if output.sink != nil {
 		for _, note := range output.notes {
 			if note.Sound == sound {
-				output.destination(sound).MIDINoteOff(note.Channel, note.Note, 0)
+				emitAudioEvent(output.sink, sound, note.noteOff())
 			}
 		}
 	}

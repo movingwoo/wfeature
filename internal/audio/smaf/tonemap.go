@@ -359,6 +359,15 @@ func (tones *toneMap) mapNote(channel uint8, note int16) uint8 {
 	if !tones.isRhythm(index) {
 		return mapped
 	}
+	return mobileDrumNote(mapped)
+}
+
+// ValidMIDINote permits a substitute only for a remapped mobile drum.
+func ValidMIDINote(channel, note, substitute uint8) bool {
+	return substitute == 0 || channel == midiDrumChannel && note != substitute && mobileDrumNote(note) == substitute
+}
+
+func mobileDrumNote(mapped uint8) uint8 {
 	// A few MA drum keys land on General MIDI keys that are silent; these are
 	// the ones worth moving.
 	switch mapped {

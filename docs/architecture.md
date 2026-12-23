@@ -713,7 +713,10 @@ remaining passes, completion counts, media position, pitch sensitivity, RPN and
 NRPN selectors, released keys held by sustain, independent PCM group controls,
 original wave byte charges and fractional sample-frame positions; version 10
 adds the FM voice each sounding note plays and each channel's modulation, and
-version 11 the velocity of each sounding wave. Genuine version 6 to 10 records
+version 11 the velocity of each sounding wave. Versioned voice definitions
+also carry [sampled instruments and drum selectors](audio.md#sampled-instruments-and-drum-selectors)
+within the same event fields. A reader supporting only FM rejects those
+definitions. Genuine version 6 to 10 records
 remain readable, versions 6–8 at their saved whole frames and every one before
 11 with its waves at full level; versions 6 and 7 derive charges from the
 available tails, and version 6 invents no PCM routing. Earlier versions and

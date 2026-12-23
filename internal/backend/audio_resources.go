@@ -61,6 +61,7 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 	}
 	var keys [16][128]bool
 	keyCount := 0
+	sampleBytes := 0
 	mark := func(channel, note uint8) {
 		if !keys[channel][note] {
 			keys[channel][note] = true
@@ -73,7 +74,13 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 			return audioResourceUsage{}, fmt.Errorf("audio events have an unsupported type or order")
 		}
 		if event.Type == smaf.EventVoice {
-			if _, ok := smaf.DecodeVoice(event.SysEx); !ok || event.Program == 0 {
+			if smaf.IsSampleVoice(event.SysEx) {
+				sampleBytes += len(event.SysEx)
+				if sampleBytes > smaf.MaxSampleVoiceBytes {
+					return audioResourceUsage{}, fmt.Errorf("%w: too many sampled voice bytes", ErrAudioResourceLimit)
+				}
+			}
+			if !smaf.ValidVoiceEncoding(event.SysEx) || event.Program == 0 {
 				return audioResourceUsage{}, fmt.Errorf("audio voice definition is invalid")
 			}
 		}
@@ -91,6 +98,10 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 				return audioResourceUsage{}, err
 			}
 			groups[event.PCMChannel] = true
+		}
+		if event.MIDINote != 0 && (!smaf.ValidMIDINote(event.Channel, event.Note, event.MIDINote) ||
+			event.Type != smaf.EventNoteOff && (event.Type != smaf.EventNoteOn || event.Program == 0 || event.Value != event.Note)) {
+			return audioResourceUsage{}, fmt.Errorf("audio event has an invalid drum substitute")
 		}
 		if event.Type == smaf.EventNoteOn || event.Type == smaf.EventNoteOff {
 			if event.Channel >= 16 || event.Note >= 128 || event.Velocity >= 128 {
@@ -120,7 +131,7 @@ func soundResourceUsage(events []smaf.Event, active []AudioNoteState) (audioReso
 	}
 	var held [16][128]bool
 	for _, note := range active {
-		if note.Channel >= 16 || note.Note >= 128 || held[note.Channel][note.Note] {
+		if note.Channel >= 16 || note.Note >= 128 || !smaf.ValidMIDINote(note.Channel, note.Note, note.MIDINote) || held[note.Channel][note.Note] {
 			return audioResourceUsage{}, fmt.Errorf("audio active key is invalid or duplicated")
 		}
 		held[note.Channel][note.Note] = true

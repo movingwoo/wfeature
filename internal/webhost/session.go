@@ -160,6 +160,7 @@ func (s *Server) serveSession(writer http.ResponseWriter, request *http.Request,
 	runner.soundPCM = negotiatedPCM(request.URL.Query().Get("pcm"), runner.soundOwnership)
 	runner.soundWavePhase = negotiatedWavePhase(request.URL.Query().Get("phase"), runner.soundOwnership)
 	runner.soundVoice = negotiatedStreamFeature(request.URL.Query().Get("voice"), runner.soundOwnership, runner.protocol)
+	runner.audioDefinitions.compactVoice = runner.soundVoice && request.URL.Query().Get("compactvoice") == "1"
 	runner.soundWaveVelocity = negotiatedStreamFeature(request.URL.Query().Get("wavevelocity"), runner.soundOwnership, runner.protocol)
 	runner.run(ctx)
 }
@@ -915,7 +916,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	r.token = token
 	r.saveDirectory = directory
 
-	r.audio = &audioCollector{legacyReplay: !r.soundOwnership, pcmChannels: r.soundPCM}
+	r.audio = &audioCollector{legacyReplay: !r.soundOwnership, pcmChannels: r.soundPCM, voiceSlots: r.soundVoice}
 	// The game's context keeps the request's values and drops its
 	// cancellation: what ends this game is closing it, not the page that
 	// happened to start it going away.
@@ -1138,6 +1139,7 @@ func (r *sessionRunner) resumeGame(ctx context.Context, message clientMessage) {
 		r.audio.mutex.Lock()
 		r.audio.legacyReplay = !r.soundOwnership
 		r.audio.pcmChannels = r.soundPCM
+		r.audio.voiceSlots = r.soundVoice
 		r.audio.mutex.Unlock()
 	}
 	r.started = parked.started
@@ -2030,6 +2032,7 @@ type audioCollector struct {
 	replaying    bool
 	legacyReplay bool
 	pcmChannels  bool
+	voiceSlots   bool
 	at           *float64
 }
 
@@ -2098,7 +2101,7 @@ func (a *audioCollector) AudioEvent(sound backend.AudioHandle, event smaf.Event)
 }
 
 func (a *audioCollector) queueAudioEvent(sound backend.AudioHandle, event smaf.Event, framePhase uint32) {
-	queued := audioEvent{Sound: uint32(sound), Channel: event.Channel}
+	queued := audioEvent{Sound: uint32(sound), Channel: event.Channel, midiNote: event.MIDINote}
 	switch event.Type {
 	case smaf.EventWave:
 		if len(event.Wave) == 0 {
@@ -2132,6 +2135,16 @@ func (a *audioCollector) queueAudioEvent(sound backend.AudioHandle, event smaf.E
 	case smaf.EventSysEx:
 		if len(event.SysEx) == 0 {
 			return
+		}
+		// Preserve the raw setup for diagnostic and legacy sinks. A voice
+		// stream already has the playable definitions, including ADPCM.
+		if smaf.IsMobileVoiceSetup(event.SysEx) {
+			a.mutex.Lock()
+			skip := a.voiceSlots
+			a.mutex.Unlock()
+			if skip {
+				return
+			}
 		}
 		queued.Kind, queued.raw = audioSysEx, bytes.Clone(event.SysEx)
 	default:

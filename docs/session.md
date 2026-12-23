@@ -13,7 +13,7 @@ routes (`/api/saves`, `/api/savepack`, `/api/games`, `/api/status`,
 
 The page opens a WebSocket at `/api/session`. Text messages carry JSON commands
 and results in both directions. The query string negotiates everything else; the
-current page asks for `protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1`, and adds
+current page asks for `protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1&compactvoice=1`, and adds
 `pictures=webp` when its browser decodes lossless WebP:
 
 | Query | Effect | Requires |
@@ -25,7 +25,8 @@ current page asks for `protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wa
 | `timing=1` | Presentation timestamps and a clock frontier. | `sound=resume` |
 | `pcm=1` | Independent PCM channels. | `sound=owned` or `sound=resume` |
 | `phase=1` | Fractional PCM resume positions. | `sound=owned` or `sound=resume` |
-| `voice=1` | The FM voices a score defines for itself, and the notes that play them. | `protocol=2` and `sound=owned` or `sound=resume` |
+| `voice=1` | FM voices, sampled instruments, drum selectors and their notes. | `protocol=2` and `sound=owned` or `sound=resume` |
+| `compactvoice=1` | Four-byte note-ons for voices played at the note's own pitch. | Negotiated `voice=1` |
 | `wavevelocity=1` | The velocity of the stream note behind each wave, which sets its level. | `protocol=2` and `sound=owned` or `sound=resume` |
 
 An unknown value is answered with the older behavior rather than refused, so
@@ -533,6 +534,7 @@ operation byte and its operands, with multibyte fields big-endian.
 | `0x18` | voice note on | channel, note, velocity, voice slot, pitch |
 | `0x19` | resume voice note | channel, note, velocity, 32-bit age in milliseconds, voice slot, pitch |
 | `0x1a` | wave velocity | velocity (1–127) of the next operation, which is `0x11`, `0x14` or `0x16` |
+| `0x20`–`0x2f` | compact voice note on | channel in low four bits of opcode, then note, velocity, voice slot |
 
 A sampled sound or SysEx message travels once as a definition under an id and is
 named afterwards; ids are never reused. The definitions a page holds are bounded
@@ -576,15 +578,31 @@ without changing its presentation timestamp. Old pages receive the same
 whole-frame suffix without phase metadata, old servers ignore the query, and a
 reconnect adopts the new page's capability.
 
-`voice=1`, binary only, carries the [FM voices](audio.md#the-files-own-voices)
+`voice=1`, binary only, carries the [voices](audio.md#the-files-own-voices)
 a score defines for itself. `0x17` names a slot of the selected sound and the
-id of a definition holding `smaf.Voice.Encode` bytes, so a voice repeated across
-sounds or loops travels once. `0x18` and `0x19` are `0x01` and `0x0a` with the
+id of a definition holding [versioned instrument data](audio.md#sampled-instruments-and-drum-selectors).
+A voice repeated across sounds or loops travels once while cached. The
+collector skips the original mobile voice and wave setup messages on
+these connections. Other SysEx messages still travel. Older synthesizers
+ignore unknown voice encodings and use their program or kit defaults.
+`0x18` and `0x19` are `0x01` and `0x0a` with the
 voice slot and the pitch it sounds; a note whose file defines no voice keeps the
 ordinary operations. The page refuses slot zero and a pitch above 127, and
 skips a voice whose definition it does not hold. A page that did not ask
 receives the same notes as ordinary operations and no voices, an older server
 ignores the query, and a reconnect adopts the new page's capability.
+
+For a mobile drum with a file voice, note-on, note-off and resume use
+the original key. A page without `voice=1` receives the General MIDI
+substitute on all three operations. The substitute stays on the server
+until the batch is adapted for the receiving page.
+
+`compactvoice=1` requires negotiated voices. For a voiced note-on whose
+pitch equals its note, `0x20` through `0x2f` carry the channel in the low
+four bits, followed by note, velocity and slot. This keeps the same size
+as an ordinary note-on. Remapped pitches still use `0x18` and resumed
+notes still use `0x19`. Without this query the server keeps both longer
+forms even when the pitch equals the note.
 
 `wavevelocity=1`, binary only, carries the velocity of the stream note that
 triggered a wave, from which the page sets its

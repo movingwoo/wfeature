@@ -202,6 +202,22 @@ test("whole-cycle modulation preserves fractional phases at both output rates", 
   }
 });
 
+test("whole-cycle feedback matches the path without feedback at middle C", () => {
+  // At feedback 7 a full-level square shifts its phase by the sum
+  // of its two previous samples, always a whole number of cycles.
+  const play = feedback => {
+    const target = synth();
+    define(target, encode(1, [operator({ wave: 6, feedback }), operator({ attack: 0 })]));
+    on(target, { pitch: 60 });
+    const samples = new Float32Array(RATE);
+    target.render([samples], samples.length, 0);
+    return samples.subarray(BLOCK);
+  };
+  const plain = play(0), fedBack = play(7);
+  assert.ok(peak(plain) > 0);
+  assert.equal(fedBack.findIndex((value, i) => value !== plain[i]), -1);
+});
+
 test("algorithm 3 sums both modulator outputs before driving the carrier", () => {
   const target = synth();
   const pulse = operator({ wave: 6, totalLevel: 34 });
@@ -471,4 +487,222 @@ test("a note resumed during its attack continues the same straight line", () => 
   assert.equal(left.stage, 1);
   assert.equal(right.stage, 1);
   assert.ok(Math.abs(amplitude(left) - amplitude(right)) < 0.002, `${amplitude(left)} vs ${amplitude(right)}`);
+});
+
+const drumHit = (target, drumKey, fields = {}) => on(target, { slot: 0, drumKey, pitch: drumKey, ...fields });
+
+test("closing a stand-in hi-hat damps only the open hat on its own lane", () => {
+  for (const key of [42, 44]) {
+    const target = synth();
+    drumHit(target, 46);
+    drumHit(target, 46, { id: 2, lane: 1 });
+    drumHit(target, key, { id: 3, at: 0.04 });
+    render(target, 0.048);
+    assert.ok(target.ended.includes(1));
+    assert.ok(!target.ended.includes(2));
+  }
+});
+
+test("stand-in hats have bright attacks and distinct closed, pedal and open tails", () => {
+  const tails = [42, 44, 46].map(key => {
+    const target = synth();
+    drumHit(target, key);
+    const samples = render(target, 0.4);
+    assert.deepEqual(target.ended, [1]);
+    // Successive differences emphasize the top of the band. Unfiltered
+    // white noise gives a difference-to-signal energy ratio of about two.
+    const attack = samples.subarray(0, 480);
+    const power = attack.reduce((sum, value) => sum + value ** 2, 0);
+    const brightness = attack.reduce((sum, value, i) => i ? sum + (value - attack[i - 1]) ** 2 : sum, 0);
+    assert.ok(brightness > 2.15 * power);
+    return samples.findLastIndex(value => Math.abs(value) > 0.0001);
+  });
+  assert.ok(tails[0] < tails[1] && tails[1] < tails[2]);
+});
+
+test("stand-in kicks settle to a low fundamental after the beater strike", () => {
+  for (const key of [35, 36]) {
+    const target = synth();
+    drumHit(target, key);
+    const samples = render(target, 0.5);
+    assert.ok(crossings(samples.subarray(0, 720)) >= 4);
+    const body = samples.subarray(1440, 6240);
+    assert.ok(Math.abs(crossings(body) - 13) <= 2);
+    assert.deepEqual(target.ended, [1]);
+  }
+});
+
+test("an extended key can select a different drum in each owner without borrowing a sample", () => {
+  const target = synth();
+  for (const [id, key] of [36, 38, 45, 42, 46, 51, 49].entries()) {
+    define(target, Uint8Array.of(3, id), 1, id);
+    drumHit(target, 13, { sound: id, slot: 1, id });
+    assert.deepEqual(target.queue.at(-1).patch, { ...fallbackVoice(0, key), pitch: key });
+  }
+  for (const bad of [7, 15, 16, 128, 255]) assert.equal(decodeVoice([3, bad]), null);
+  assert.equal(decodeVoice([3, 0, 1]), null);
+});
+
+test("an XOF closed hat chokes the same lane's XOF open hat", () => {
+  const target = synth();
+  define(target, Uint8Array.of(3, 8 | 4), 1);
+  define(target, Uint8Array.of(3, 8 | 3), 2);
+  drumHit(target, 13, { slot: 1 });
+  drumHit(target, 13, { slot: 1, lane: 1, id: 2 });
+  drumHit(target, 14, { slot: 2, at: 0.04, id: 3 });
+  render(target, 0.048);
+  assert.ok(target.ended.includes(1));
+  assert.ok(!target.ended.includes(2));
+});
+
+// At 24 kHz each input frame occupies two samples of the 48 kHz output.
+const sampleVoice = (data, { rate = 24000, end = data.length * 2, loop = end, flags = 8, release = 15 } = {}) =>
+  Uint8Array.from([2, rate >> 8, rate, 0, flags, release << 4, 0xf0, 0, 0, loop >> 8, loop, end >> 8, end, ...data]);
+
+test("sampled voices decode low nibbles first, respect bounds and share the decoded frames", () => {
+  const data = sampleVoice([0x01, 0x8f, 0x77, 0x77], { end: 6 });
+  const patch = decodeVoice(data);
+  assert.deepEqual([...patch.samples], [46, 61, -175, -213, 298, 1523]);
+  for (const bad of [data.slice(0, 15), sampleVoice([1], { rate: 0 }), sampleVoice([1], { rate: 48001 }),
+    sampleVoice([1], { end: 3 }), sampleVoice([1], { loop: 3 }), sampleVoice([1], { end: 0 }),
+    sampleVoice(new Uint8Array(8193))]) assert.equal(decodeVoice(bad), null);
+  const target = synth();
+  define(target, data);
+  on(target);
+  on(target, { id: 2 });
+  assert.equal(target.queue[0].patch.samples, target.queue[1].patch.samples);
+});
+
+test("a sampled drum plays at its declared rate, ignores early release when flagged and ends once", () => {
+  for (const key of [18, 70]) {
+    const target = synth();
+    define(target, sampleVoice(new Array(64).fill(0x17), { end: 100 }));
+    drumHit(target, key, { slot: 1 });
+    target.handle({ op: "off", id: 1, at: 0.0005 });
+    const out = render(target, 2 * BLOCK / RATE);
+    assert.ok(out[198] > 0.24);
+    assert.equal(peak(out.subarray(200)), 0);
+    assert.deepEqual(target.ended, [1]);
+  }
+});
+
+test("a sampled one-shot resumes by age without restarting an expired hit", () => {
+  const target = synth();
+  define(target, sampleVoice(new Array(64).fill(0x17)));
+  on(target, { pitch: 60, age: 128 / RATE });
+  on(target, { pitch: 60, age: 10, id: 2 });
+  const out = render(target, 2 * BLOCK / RATE);
+  assert.ok(out[126] > 0.24);
+  assert.equal(peak(out.subarray(128)), 0);
+  assert.deepEqual(target.ended.sort(), [1, 2]);
+});
+
+test("sampled instruments play the attack once, interpolate across the loop and release", () => {
+  const target = synth();
+  define(target, sampleVoice([0x71, 0x47, 0xdb, 0x2d, 0x77], { loop: 3, end: 8 }));
+  on(target, { pitch: 60 });
+  target.handle({ op: "off", id: 1, at: 0.05 });
+  const out = render(target, 0.1);
+  const samples = target.patches.get("5:1").samples;
+  for (let i = 10; i < 2000; i++) {
+    const position = 3 + ((i / 2 - 3) % 5);
+    const a = Math.floor(position), b = a === 7 ? 3 : a + 1;
+    const value = samples[a] + (samples[b] - samples[a]) * (position - a);
+    assert.equal(out[i], value / 131072, `frame ${i}`);
+  }
+  assert.equal(peak(out.subarray(-BLOCK)), 0);
+  assert.deepEqual(target.ended, [1]);
+});
+
+test("sample pitch, live bend and a long resume all wrap within the same loop", () => {
+  const patch = sampleVoice([0x71, 0x43, 0xb9, 0xfa, 0x79], { loop: 3, end: 10 });
+  const play = (pitch, age = 0, bend = false) => {
+    const target = synth();
+    define(target, patch);
+    on(target, { pitch, age });
+    if (bend) target.handle({ op: "bend", at: BLOCK / RATE, lane: 0, ratio: 2 });
+    return render(target, 3 * BLOCK / RATE);
+  };
+  const up = play(72), bent = play(60, 0, true);
+  assert.deepEqual(bent.subarray(BLOCK), up.subarray(BLOCK / 2, BLOCK * 2.5));
+  assert.deepEqual(play(72, 7 * 3600).subarray(BLOCK), up.subarray(BLOCK));
+  assert.ok(peak(up.subarray(BLOCK)) > 0);
+});
+
+test("one-frame tails, drums and cancelled samples never loop forever", () => {
+  for (const [loop, drum, cut] of [[7, false, false], [0, true, false], [1, false, true]]) {
+    const target = synth();
+    define(target, sampleVoice([0x17, 0x77, 0x77, 0xff], { loop }));
+    on(target, { pitch: 60, drumKey: drum ? 60 : undefined });
+    if (cut) target.handle({ op: "cut", at: 0.001, fade: 0.002, id: 1 });
+    const out = render(target, 0.03);
+    assert.deepEqual(target.ended, [1]);
+    assert.equal(peak(out.subarray(-BLOCK)), 0);
+  }
+});
+
+const programNote = (program, velocity = 127) => {
+  const target = synth();
+  on(target, { slot: 0, pitch: 60, program, velocity });
+  return render(target, 0.25);
+};
+
+test("stand-in programs distinguish plucked, sustained and struck notes within each family", () => {
+  for (const group of [[0, 1, 4], [10, 11, 12, 13], [24, 25, 26, 27, 29, 30], [32, 33, 38],
+    [48, 49, 52], [56, 57, 58], [80, 81, 87]]) {
+    const patches = group.map(program => fallbackVoice(program));
+    assert.equal(new Set(patches).size, group.length);
+    for (const program of group) {
+      const out = programNote(program);
+      assert.ok(peak(out) > 0.02 && peak(out) < 0.4 && out.every(Number.isFinite), `program ${program}`);
+    }
+  }
+  assert.ok(peak(programNote(13).subarray(-BLOCK)) < peak(programNote(11).subarray(-BLOCK)) / 4);
+  assert.ok(peak(programNote(49).subarray(0, 512)) < peak(programNote(48).subarray(0, 512)) / 2);
+});
+
+test("stand-in square and saw leads keep distinct waveforms at the note pitch", () => {
+  const square = programNote(80).subarray(4800), saw = programNote(81).subarray(4800);
+  for (const out of [square, saw]) assert.ok(Math.abs(crossings(out) - 2 * 261.63 * out.length / RATE) < 2);
+  const nearZero = out => {
+    const threshold = peak(out) * 0.3;
+    return out.filter(value => Math.abs(value) < threshold).length;
+  };
+  assert.ok(nearZero(square) < 0.05 * square.length);
+  assert.ok(nearZero(saw) > 0.2 * saw.length);
+});
+
+test("soft strikes attenuate the overtones of the stand-in piano and steel guitar", () => {
+  const brightness = samples => {
+    let delta = 0, power = 0;
+    for (let i = 1; i < 960; i++) {
+      delta += (samples[i] - samples[i - 1]) ** 2;
+      power += samples[i] ** 2;
+    }
+    return delta / power;
+  };
+  for (const program of [0, 25]) {
+    assert.ok(brightness(programNote(program)) > brightness(programNote(program, 32)) * 1.5);
+  }
+});
+
+test("an unsupported sample replacement leaves earlier notes alone and later notes use the kit", () => {
+  const target = synth();
+  define(target, sampleVoice([0x78, 0x45]));
+  drumHit(target, 38, { slot: 1 });
+  define(target, sampleVoice([0x78], { end: 20 }));
+  drumHit(target, 38, { id: 2, slot: 1 });
+  assert.ok(target.queue[0].patch.samples instanceof Int16Array);
+  assert.equal(target.queue[1].patch, fallbackVoice(0, 38));
+});
+
+test("All Notes Off releases a kick before its natural tail ends", () => {
+  const kick = release => {
+    const target = synth();
+    drumHit(target, 35);
+    if (release) target.handle({ op: "off", id: 1, at: 0.025 });
+    return render(target, 0.35).subarray(0.30 * RATE);
+  };
+  assert.ok(peak(kick(false)) > 0.00005);
+  assert.equal(peak(kick(true)), 0);
 });

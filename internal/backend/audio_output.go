@@ -56,6 +56,16 @@ type AudioVoiceState struct {
 	// Voice is the slot of the owner's own FM voice the note plays, and Pitch
 	// the note it sounds; zero plays the Host's instrument for the program.
 	Voice, Pitch uint8
+	MIDINote     uint8 `json:",omitzero"`
+}
+
+func (note AudioVoiceState) noteOn() smaf.Event {
+	return smaf.Event{Type: smaf.EventNoteOn, Channel: note.Channel, Note: note.Note, MIDINote: note.MIDINote,
+		Velocity: note.Velocity, Program: note.Voice, Value: note.Pitch}
+}
+
+func (note AudioVoiceState) noteOff() smaf.Event {
+	return smaf.Event{Type: smaf.EventNoteOff, Channel: note.Channel, Note: note.Note, MIDINote: note.MIDINote}
 }
 
 type AudioWaveState struct {
@@ -179,11 +189,14 @@ func (output *audioOutput) pruneNotes(now time.Time) {
 }
 
 func (output *audioOutput) MIDINoteOn(channel, note, velocity uint8) {
-	output.noteOn(channel, note, velocity, 0, 0)
+	output.noteOn(AudioNoteState{Channel: channel, Note: note}, velocity, 0, 0)
 }
 
 // noteOn is MIDINoteOn for a note that may play its owner's own voice.
-func (output *audioOutput) noteOn(channel, note, velocity, voice, pitch uint8) {
+func (output *audioOutput) noteOn(key AudioNoteState, velocity, voice, pitch uint8) {
+	channel, note := key.Channel, key.Note
+	state := AudioVoiceState{Sound: output.sound, Channel: channel, Note: note, MIDINote: key.MIDINote,
+		Velocity: velocity, Voice: voice, Pitch: pitch}
 	now := output.eventTime()
 	output.pruneNotes(now)
 	if channel >= 16 || note >= 128 || velocity >= 128 || pitch >= 128 || voice == 0 && pitch != 0 {
@@ -191,15 +204,15 @@ func (output *audioOutput) noteOn(channel, note, velocity, voice, pitch uint8) {
 	} else if velocity == 0 {
 		output.releaseNote(channel, note)
 	} else {
-		current := audioOutputNote{AudioVoiceState: AudioVoiceState{Channel: channel, Note: note, Velocity: velocity, Sound: output.sound, StartedWith: output.currentChannels()[channel], Voice: voice, Pitch: pitch}}
-		current.started = now
+		state.StartedWith = output.currentChannels()[channel]
+		current := audioOutputNote{AudioVoiceState: state, started: now}
 		if channel == 9 {
 			current.ends = current.started.Add(drumDuration)
 		}
 		output.appendNote(current)
 	}
 	if output.sink != nil {
-		output.destination(output.sound).voiceNoteOn(channel, note, velocity, voice, pitch)
+		output.destination(output.sound).voiceNoteOn(state.noteOn())
 	}
 }
 
@@ -229,13 +242,18 @@ func (output *audioOutput) defineVoice(slot uint8, data []byte) {
 }
 
 func (output *audioOutput) MIDINoteOff(channel, note, velocity uint8) {
+	output.noteOff(AudioNoteState{Channel: channel, Note: note}, velocity)
+}
+
+func (output *audioOutput) noteOff(key AudioNoteState, velocity uint8) {
+	channel, note := key.Channel, key.Note
 	if channel >= 16 || note >= 128 || velocity >= 128 {
 		output.invalid = true
 	} else {
 		output.releaseNote(channel, note)
 	}
 	if output.sink != nil {
-		output.destination(output.sound).MIDINoteOff(channel, note, velocity)
+		emitAudioEvent(output.sink, output.sound, key.noteOff(velocity))
 	}
 }
 
@@ -448,6 +466,9 @@ func (saved AudioOutputState) validate(version uint32) error {
 		if note.Released && (note.Channel == 9 || channels[note.Sound][note.Channel].Sustain < 64) {
 			return invalid()
 		}
+		if note.MIDINote != 0 && (!smaf.ValidMIDINote(note.Channel, note.Note, note.MIDINote) || note.Voice == 0 || note.Pitch != note.Note) {
+			return invalid()
+		}
 		if note.Pitch >= 128 || note.Voice == 0 && note.Pitch != 0 || version < 10 && note.Voice != 0 {
 			return invalid()
 		}
@@ -649,6 +670,7 @@ func (output *audioOutput) replay(now time.Time, sound AudioHandle, only bool) {
 			state.Program = note.StartedWith.Program
 			replayAudioChannel(output.destination(note.Sound), note.Channel, state)
 		}
+		event := note.noteOn()
 		if sink, ok := output.sink.(AudioResumeSink); ok {
 			velocity := note.Velocity
 			if _, raw := output.sink.(AudioGainSink); !raw {
@@ -656,12 +678,16 @@ func (output *audioOutput) replay(now time.Time, sound AudioHandle, only bool) {
 			}
 			age := max(0, now.Sub(note.started))
 			if voiced, ok := sink.(AudioVoiceResumeSink); ok && note.Voice != 0 {
-				voiced.ResumeVoiceNote(note.Sound, note.Channel, note.Note, velocity, note.Voice, note.Pitch, age)
+				event.Velocity = velocity
+				voiced.ResumeVoiceNote(note.Sound, event, age)
 			} else {
-				sink.ResumeNote(note.Sound, note.Channel, note.Note, velocity, age)
+				if event.MIDINote != 0 {
+					event.Note = event.MIDINote
+				}
+				sink.ResumeNote(note.Sound, note.Channel, event.Note, velocity, age)
 			}
 		} else {
-			output.destination(note.Sound).voiceNoteOn(note.Channel, note.Note, note.Velocity, note.Voice, note.Pitch)
+			output.destination(note.Sound).voiceNoteOn(event)
 		}
 		if note.Released {
 			output.destination(note.Sound).MIDINoteOff(note.Channel, note.Note, 0)

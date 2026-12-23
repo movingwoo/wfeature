@@ -35,7 +35,7 @@ func TestStreamAudioDefinesEachVoiceOnceAndNamesItsSlot(t *testing.T) {
 	voice[0] = 9 // The collector owns a copy; the timeline's bytes may change.
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 36, Velocity: 90, Program: 7, Value: 39})
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 0, Note: 60, Velocity: 80})
-	collector.ResumeVoiceNote(3, 2, 64, 70, 7, 52, 1500*time.Millisecond)
+	collector.ResumeVoiceNote(3, smaf.Event{Type: smaf.EventNoteOn, Channel: 2, Note: 64, Velocity: 70, Program: 7, Value: 52}, 1500*time.Millisecond)
 	collector.AudioEvent(3, smaf.Event{Type: smaf.EventVoice, Program: 8, SysEx: []byte{1, 0, 0, 1}})
 	events, _ := collector.takeBatch()
 	var definitions audioDefinitions
@@ -77,6 +77,73 @@ func TestPagesWithoutVoicesHearTheSameNotes(t *testing.T) {
 	for _, operation := range readAudio(t, definitions.encode(events)) {
 		if operation.op == audioOpVoice || operation.op == audioOpVoiceNoteOn || operation.op == audioOpVoiceResume {
 			t.Fatalf("a page without voices received % x", operation.op)
+		}
+	}
+}
+
+func TestVoiceStreamOmitsRawSetupAndReusesCompressedDefinitions(t *testing.T) {
+	raw := []byte{0xf0, 0x43, 0x79, 6, 0x7f, 3, 1, 0, 0, 1, 2, 3, 0xf7}
+	patch := []byte{2, 0x1f, 0x40, 1, 8, 0xf0, 0xf0, 4, 0, 0, 6, 0, 6, 1, 2, 3}
+	c := &audioCollector{voiceSlots: true}
+	c.AudioEvent(1, smaf.Event{Type: smaf.EventSysEx, SysEx: raw})
+	c.AudioEvent(1, smaf.Event{Type: smaf.EventVoice, Program: 2, SysEx: patch})
+	c.AudioEvent(1, smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 45, Velocity: 64, Program: 2, Value: 18})
+	events, _ := c.takeBatch()
+	var defs audioDefinitions
+	first := readAudio(t, defs.encode(events))
+	again := readAudio(t, defs.encode(events))
+	if len(first) != 4 || first[1].op != audioOpDefine || !bytes.Equal(first[1].data, patch) ||
+		len(again) != 3 || again[1].op != audioOpVoice || again[1].id != first[1].id || again[2].op != audioOpVoiceNoteOn {
+		t.Fatalf("initial %+v, repeated %+v", first, again)
+	}
+	c.MIDISysEx([]byte{0xf0, 0x43, 0x79, 6, 0x7f, 0x7f, 0xf7})
+	c.voiceSlots = false
+	c.MIDISysEx(raw)
+	events, _ = c.takeBatch()
+	if len(events) != 2 || !bytes.Equal(events[1].raw, raw) {
+		t.Fatalf("device and legacy messages = %+v", events)
+	}
+}
+
+func TestCompactVoicePreservesDifferentPitchesAndPlainNotes(t *testing.T) {
+	events := []audioEvent{
+		{Kind: audioNoteOn, Channel: 15, Note: 70, Velocity: 100, Voice: 255, Pitch: 70},
+		{Kind: audioNoteOn, Channel: 9, Note: 45, Velocity: 42, Voice: 1, Pitch: 18},
+		{Kind: audioNoteOn, Note: 60, Velocity: 30},
+	}
+	compact := audioDefinitions{compactVoice: true}
+	ordinary := audioDefinitions{}
+	want := []byte{0x2f, 70, 100, 255, 0x18, 9, 45, 42, 1, 18, 1, 0, 60, 30}
+	if got := compact.encode(events)[4:]; !bytes.Equal(got, want) {
+		t.Fatalf("compact notes %x", got)
+	}
+	if got := ordinary.encode(events)[4:]; !bytes.Equal(got, append([]byte{0x18, 15, 70, 100, 255, 70}, want[4:]...)) {
+		t.Fatalf("unnegotiated notes %x", got)
+	}
+}
+
+func TestDrumKeyFallbackCoversOnOffAndResume(t *testing.T) {
+	c := &audioCollector{voiceSlots: true}
+	hit := smaf.Event{Type: smaf.EventNoteOn, Channel: 9, Note: 31, MIDINote: 47, Velocity: 90, Program: 1, Value: 31}
+	c.AudioEvent(3, hit)
+	c.ResumeVoiceNote(3, hit, 20*time.Millisecond)
+	c.AudioEvent(3, smaf.Event{Type: smaf.EventNoteOff, Channel: 9, Note: 31, MIDINote: 47})
+	events, _ := c.takeBatch()
+	for _, voiced := range []bool{true, false} {
+		want := byte(31)
+		if !voiced {
+			want = 47
+			events = withoutVoices(events)
+		}
+		var definitions audioDefinitions
+		operations := readAudio(t, definitions.encode(events))
+		if len(operations) != 4 {
+			t.Fatalf("stream operations %+v", operations)
+		}
+		for _, op := range operations[1:] {
+			if op.operands[0] != 9 || op.operands[1] != want {
+				t.Fatalf("voiced %t, operation %+v, want key %d", voiced, op, want)
+			}
 		}
 	}
 }

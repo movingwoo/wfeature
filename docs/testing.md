@@ -3352,7 +3352,7 @@ sound unless a test calls it, so the harness takes a local archive through
 `WFEATURE_AUDIO_ARCHIVE`, copies it into a scratch library, presses OK three
 times like the real-scene probe, and removes the copy and its save tree
 afterwards. It checks that the socket negotiates
-`protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1`, that binary sound
+`protocol=2&sound=resume&timing=1&pcm=1&phase=1&voice=1&wavevelocity=1&compactvoice=1`, that binary sound
 batches reach a running context, that the FM synthesizer's worklet module
 loads, and that every source and every synthesizer note the page schedules
 starts ahead of the render clock; notes are counted from the commands posted to
@@ -3513,6 +3513,30 @@ run two timed commands arrived up to 4.13 ms behind the render clock, within
 the harness's 5 ms note tolerance. Neither a control run nor the repeat
 showed that delay. Two archives per platform reached the same acceptance
 stage as before and restored a previous quick save in a fresh process.
+
+### Sampled instruments and substitute voices
+
+Run `go test ./internal/audio/smaf ./internal/backend ./internal/webhost`
+and `node --test web/fm-synth.test.mjs web/fm-host.test.mjs web/audio-voice.test.mjs web/audio-ownership-stream.test.mjs`.
+The authored scores cover both packing forms, a block in another
+track, replacement, missing and ambiguous IDs, and the compressed
+byte limits. Restoration must define the sample before the resumed
+note. Check both compact notes and remapped pitches.
+
+The renderer tests check a known ADPCM sequence, reuse of the decoded
+frames, note ages, loop interpolation, bend, key-off and cancellation.
+For the substitutes they check hat damping on one lane, kick attack and
+decay, note velocity and program differences. Keep the MIDI controller
+acceptance check in both hosts. Its unreleased kick must still have
+energy when the released kick has gone silent.
+
+For [live playback](#live-audio-session-acceptance), check the game's
+own volume and music settings in an isolated save. Some archives start
+with zero gain. Compare a repeated run after changing the setting.
+Count note-ons by their definition version and measure the mixed
+output. Receiving a definition alone does not establish playback.
+See the [local comparison](history/audio.md#playback-and-cost-after-implementation)
+for the coverage and transfer measurements.
 
 ### Settings file
 

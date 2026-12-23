@@ -198,6 +198,14 @@ export class AudioStream {
           if (waveVelocity === 0 || waveVelocity > 127) throw new Error("sound message has an invalid wave velocity");
           break;
         default:
+          if ((operation & 0xf0) === 0x20) {
+            need(3);
+            const note = bytes[at], velocity = bytes[at + 1], voice = bytes[at + 2];
+            if (note > 127 || velocity > 127 || !voice) throw new Error("sound message has an invalid compact voice note");
+            emit({ kind: "noteOn", channel: operation & 15, note, velocity, voice, pitch: note });
+            at += 3;
+            break;
+          }
           throw new Error(`unknown sound operation ${operation}`);
       }
     }

@@ -95,7 +95,7 @@ func (output *audioOutput) setGain(sound AudioHandle, gain uint16) {
 		// notes, but cannot adjust already emitted PCM or revive a held note.
 		for _, note := range output.notes {
 			if note.Sound == sound {
-				output.destination(sound).MIDINoteOff(note.Channel, note.Note, 0)
+				emitAudioEvent(output.sink, sound, note.noteOff())
 			}
 		}
 	}

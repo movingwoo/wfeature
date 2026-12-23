@@ -357,7 +357,7 @@ try {
   result.batches = observed.batches;
 
   const query = new URL(observed.url).searchParams;
-  for (const [key, value] of [["protocol", "2"], ["sound", "resume"], ["timing", "1"], ["pcm", "1"], ["phase", "1"], ["voice", "1"], ["wavevelocity", "1"]]) {
+  for (const [key, value] of [["protocol", "2"], ["sound", "resume"], ["timing", "1"], ["pcm", "1"], ["phase", "1"], ["voice", "1"], ["wavevelocity", "1"], ["compactvoice", "1"]]) {
     assert.equal(query.get(key), value, `${key} in ${observed.url}`);
   }
   check("the page negotiated protocol 2 with resumable, timed, routed, phased, voiced and wave-velocity sound");

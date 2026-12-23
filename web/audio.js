@@ -961,7 +961,8 @@ export class PageAudio {
     const now = Math.max(voice.sourceStart, at ?? this.eventTime());
     if (now >= (voice.end ?? Infinity)) return;
     if (keyOff) {
-      this.fm?.post({ op: "off", id: voice.fm, at: now });
+      // Only All Notes Off reaches this path for drums, overriding XOF.
+      this.fm?.post({ op: "off", id: voice.fm, at: now, allNotesOff: voice.drum });
       return;
     }
     voice.end = now + release + 0.01;
