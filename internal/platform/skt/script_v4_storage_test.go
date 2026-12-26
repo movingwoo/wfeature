@@ -69,6 +69,19 @@ func TestWideFreeStaticAddress(t *testing.T) {
 	})
 }
 
+func TestWideFileCapacity(t *testing.T) {
+	runWideStorageTest(t, nil, func(vm *sgsvm.WideVM) {
+		if err := vm.Push(42); err != nil {
+			t.Fatal(err)
+		}
+		s := new(ScriptSession)
+		testWideStorageResult(t, s, vm, wideFileLimit, 0x61)
+		if out, err := vm.Args(1); err != nil || out[0] != 42 || s.options.SaveStore != nil {
+			t.Fatalf("capacity changed stack or created store: %v, %v", out, err)
+		}
+	})
+}
+
 func TestWideFilePersistenceAndSeed(t *testing.T) {
 	store, err := backend.NewMemorySaveStore(nil)
 	if err != nil {

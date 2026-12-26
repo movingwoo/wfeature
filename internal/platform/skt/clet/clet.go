@@ -51,7 +51,9 @@ type CletProgram struct {
 	RootSlot uint32
 	// PointerEvents means the event entry reads handset touch coordinate records.
 	PointerEvents bool
-	Entries       CletEntries
+	// TimerReturnsOne selects a nonzero success result for kernel slot 45.
+	TimerReturnsOne bool
+	Entries         CletEntries
 	// Resources answer MC_knlGetResourceID and MC_knlGetResource; Files are
 	// the program's own files, which its storage held on the handset.
 	Resources map[string][]byte

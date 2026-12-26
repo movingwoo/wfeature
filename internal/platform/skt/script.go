@@ -47,6 +47,7 @@ type ScriptSession struct {
 	yield         func()
 	screen        *wideScreen
 	wideFiles     [15]wideFileHandle
+	wideWatchBase [4]time.Duration
 	wideHeld      int16
 	wideKeyDue    time.Duration
 	wideKeyUnread bool // timer zero has not yet sampled the last press
@@ -363,18 +364,8 @@ func (s *ScriptSession) Call(op byte, vm *sgsvm.VM) error {
 		vm.Push(result)
 	case 0x51:
 		address := vm.Pop()
-		w, h := s.graphics.width, s.graphics.height
-		class := int16(1)
-		if w >= 80 && h >= 120 {
-			class = 2
-		}
-		if w >= 128 && h >= 128 {
-			class = 4
-		}
-		if w >= 176 && h >= 176 {
-			class = 8
-		}
-		return scriptDeviceResult(vm, address, []int16{class, 4, 256, 1})
+		class := scriptLCDClass(s.graphics.width, s.graphics.height)
+		return scriptDeviceResult(vm, address, []int16{int16(class), 4, 256, 1})
 	case 0x52:
 		resource := vm.Resource(int(vm.Pop()))
 		if err := vm.Error(); err != nil {

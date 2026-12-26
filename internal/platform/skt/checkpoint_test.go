@@ -63,6 +63,34 @@ func TestRestoreFixedCanvasRebindsGraphicsAndBuffers(t *testing.T) {
 	}
 }
 
+func TestRestoreBoardCanvasRecomputesCachedGeometry(t *testing.T) {
+	vm := jvm.New(nil, jvm.Options{})
+	defer vm.Close()
+	origin, err := vm.NewArray(jvm.Type{Kind: jvm.TypeInt}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jvm.SetArrayRange(origin, 0, []jvm.Value{jvm.IntValue(-302), jvm.IntValue(-238)}); err != nil {
+		t.Fatal(err)
+	}
+	canvas := &jvm.Object{ClassName: "b"}
+	canvas.SetFieldValue("b.k:[I", jvm.ReferenceValue(origin))
+	for name, value := range map[string]int32{"j": 240, "k": 320, "h": 120, "i": 160, "N": 33, "S": 1} {
+		canvas.SetFieldValue("b."+name+":I", jvm.IntValue(value))
+	}
+	if err := restoreBoardCanvas(canvas, 176, 220); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int32{"j": 176, "k": 220, "h": 88, "i": 110, "N": 23, "S": 0} {
+		if got, ok := canvas.FieldValue("b." + name + ":I"); !ok || got != jvm.IntValue(want) {
+			t.Errorf("field %s = %v, want %d", name, got, want)
+		}
+	}
+	if got, err := jvm.ArrayRange(origin, 0, 2); err != nil || got[0] != jvm.IntValue(-334) || got[1] != jvm.IntValue(-288) {
+		t.Fatalf("board origin = %v, %v", got, err)
+	}
+}
+
 func checkpointJavaInt(t *testing.T, runtime *Runtime, field string) int32 {
 	t.Helper()
 	value, err := runtime.VM.StaticField("CheckpointMIDlet", field, "I")

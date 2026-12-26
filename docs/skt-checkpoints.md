@@ -30,6 +30,14 @@ already-popped arguments restored to the logical stack; the body has not run.
 A second capture before a restored worker's first grant retains its continuation.
 The standalone heap API remains strict and the KTF/AOT heap schema is unchanged.
 
+Two registered Java class sets migrate older 240×320 checkpoints on the
+automatic handset. While workers are parked, the 176×178 layout resets its
+cached translation and clipping height. The [176×220 layout](history/testing.md#automatic-screen-selection)
+restores the Canvas dimensions, center, board origin, layout flag and paint
+band count. Both center-crop the saved display planes independently, rebind
+the screen graphics and queue a repaint. Explicit handset choices skip this
+step. The checkpoint format is unchanged.
+
 A WIPI `Graphics`' XOR mode and stroke style are entries in the object's own
 field map under undeclared `host:` keys, which the heap record keeps like any
 field; a quick save from before they existed restores them off and SOLID. A
@@ -124,7 +132,9 @@ persistent file handles.
 
 Version 4 uses the same slot with a separate runtime record. It preserves
 32-bit variable banks and their address relationships, mutable media and its
-allocated capacity, keypad repeat timing and any open text editor. For a
+allocated capacity, keypad repeat timing and any open text editor. Stopwatch
+start times use the saved guest clock and must lie between zero and that
+clock. Older records omit the field and use zero for each start time. For a
 [polling script](history/test-corpus-2026-12-12.md#word-script-play), an
 optional flag records a press awaiting its first timer poll. Older records
 omit it and resume with no pending poll. The game

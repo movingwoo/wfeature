@@ -59,10 +59,18 @@ func openScript(data []byte) (*Archive, error) {
 			program.Width, program.Height = 176, 201
 		} else if compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptDisplay176x180) {
 			program.Width, program.Height = 176, 180
+		} else if compatibility.HasFix("skt", compatibility.ScriptImage, archive.scriptDigest, compatibility.SKTScriptDisplay120x146) {
+			program.Width, program.Height = 120, 146
 		}
 		archive.Entries, err = scriptInstalledFiles(reader, path.Dir(scriptName))
 		if err != nil {
 			return nil, err
+		}
+		for name, file := range program.Wide.Files {
+			if _, exists := archive.Entries[name]; exists {
+				return nil, fmt.Errorf("SGS: duplicate installed file %q", name)
+			}
+			archive.Entries[name] = file
 		}
 		descriptor := strings.TrimSuffix(scriptName, path.Ext(scriptName)) + ".mod"
 		for _, file := range reader.File {

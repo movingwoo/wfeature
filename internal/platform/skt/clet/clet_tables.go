@@ -225,7 +225,11 @@ func (runtime *initializationRuntime) handleCletCall(thread *armcore.Thread, id 
 			if option != 0 {
 				return wipicrt.WIPICErrorInvalid, nil
 			}
-			return runtime.HandleWIPICCall(thread, wipicrt.WIPICKernelSetTimer)
+			result, err := runtime.HandleWIPICCall(thread, wipicrt.WIPICKernelSetTimer)
+			if err == nil && result == 0 && runtime.client.clet.program.TimerReturnsOne {
+				return 1, nil
+			}
+			return result, err
 		}
 		if function == sktKernelLaunch {
 			runtime.CountDiagnostic("SKT launch refused" + runtime.CallerMark(thread))

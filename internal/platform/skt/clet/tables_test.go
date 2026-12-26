@@ -205,6 +205,13 @@ func TestSKTKernelTimerWithOption(t *testing.T) {
 		timers[0].Delay != delay || timers[0].Param != 0x1234 {
 		t.Fatalf("rearmed timer: %+v", timers)
 	}
+	session.Client.clet.program.TimerReturnsOne = true
+	for _, tc := range []struct{ slot, want uint32 }{{45, 1}, {wipicrt.WIPICKernelSetTimer, 0}} {
+		got, err := runtime.handleCletCall(thread, tc.slot)
+		if err != nil || got != tc.want || len(runtime.PendingTimers) != 1 || runtime.PendingTimers[0].Delay != delay {
+			t.Fatalf("timer slot %d: %#x, %v, timers %+v", tc.slot, got, err, runtime.PendingTimers)
+		}
+	}
 	if err := runtime.WriteWord(stack, 1); err != nil {
 		t.Fatal(err)
 	}

@@ -170,7 +170,7 @@ func wideStateIdentity(p *Program) ([32]byte, int, error) {
 	number(len(p.Resources))
 	total := 0
 	for _, r := range p.Resources {
-		if len(r.Data) > MaxWideSize-total || r.Kind > 2 || !r.Mutable && cap(r.Data) > MaxWideSize {
+		if len(r.Data) > MaxWideSize-total || !validWideMedia(r.Kind, r.Mutable, len(r.Data)) || !r.Mutable && cap(r.Data) > MaxWideSize {
 			return [32]byte{}, 0, fmt.Errorf("SGS v4 state program has invalid resource")
 		}
 		total += len(r.Data)

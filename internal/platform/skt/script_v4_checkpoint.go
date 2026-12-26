@@ -13,12 +13,13 @@ import (
 type wideScriptCheckpoint = scriptCheckpointRecord[wideExecutionState, wideScreenState]
 
 type wideExecutionState struct {
-	Machine   sgsvm.WideState
-	Files     [15]wideFileCheckpoint
-	Held      int16
-	KeyDue    time.Duration
-	KeyUnread bool `json:",omitzero"`
-	Editor    *wideEditorState
+	Machine     sgsvm.WideState
+	Files       [15]wideFileCheckpoint
+	Stopwatches [4]time.Duration `json:",omitzero"`
+	Held        int16
+	KeyDue      time.Duration
+	KeyUnread   bool `json:",omitzero"`
+	Editor      *wideEditorState
 }
 
 type wideEditorState struct {
@@ -91,7 +92,8 @@ func (s *ScriptSession) captureWideCheckpoint() ([]byte, error) {
 		return nil, err
 	}
 	saved := wideScriptCheckpoint{Version: 2, Graphics: s.screen.checkpoint(),
-		VM: wideExecutionState{Machine: machine, Files: s.captureWideFiles(), Held: s.wideHeld, KeyDue: s.wideKeyDue, KeyUnread: s.wideKeyUnread}}
+		VM: wideExecutionState{Machine: machine, Files: s.captureWideFiles(), Stopwatches: s.wideWatchBase,
+			Held: s.wideHeld, KeyDue: s.wideKeyDue, KeyUnread: s.wideKeyUnread}}
 	if e := s.wideEditor; e != nil {
 		saved.VM.Editor = &wideEditorState{e.media, e.limit, e.mode}
 	}
@@ -117,6 +119,7 @@ func prepareWideCheckpoint(archive *Archive, data []byte, options ScriptOptions)
 	if s.screen, err = saved.Graphics.restore(); err != nil {
 		return nil, err
 	}
+	s.screen.mirrorEdge = archive.wideMirrorEdge()
 	if s.wide, err = restoreProgram(s, func(program *sgsvm.Program) (*sgsvm.WideVM, error) {
 		return sgsvm.RestoreWideState(program, s.wideService, v.Machine)
 	}); err != nil {
@@ -128,6 +131,12 @@ func prepareWideCheckpoint(archive *Archive, data []byte, options ScriptOptions)
 	if err := validateWideFiles(v.Files); err != nil {
 		return nil, err
 	}
+	for _, start := range v.Stopwatches {
+		if start < 0 || start > s.clock {
+			return nil, fmt.Errorf("SGS v4 checkpoint has invalid stopwatch")
+		}
+	}
+	s.wideWatchBase = v.Stopwatches
 	if v.Held < 0 || v.Held == 15 || v.Held > 22 || v.KeyDue < 0 || v.KeyDue > s.clock+500*time.Millisecond ||
 		v.Held != 0 && v.KeyDue == 0 {
 		return nil, fmt.Errorf("SGS v4 checkpoint has invalid key repeat state")

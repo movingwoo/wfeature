@@ -194,9 +194,7 @@ func TestScriptSessionLargeLCDAndExplicitScreen(t *testing.T) {
 	}
 }
 
-// Exercise the word interpreter through the same archive detector, framebuffer,
-// clock and private save store that a player opens from the browser.
-func TestWideScriptSessionLifecycle(t *testing.T) {
+func wideScriptFixture() []byte {
 	data := make([]byte, 128)
 	data[0], data[5] = 4, 4
 	copy(data[10:26], "Wide fixture")
@@ -219,6 +217,49 @@ func TestWideScriptSessionLifecycle(t *testing.T) {
 		binary.LittleEndian.PutUint32(data[72+i*4:], uint32(n))
 	}
 	binary.LittleEndian.PutUint32(data[120:], uint32(len(data)))
+	return data
+}
+
+func TestWideScriptFileNamesDoNotSelectScreen(t *testing.T) {
+	data := wideScriptFixture()
+	names := []string{"a_176.dat", "b_176.dat"}
+	tableSize := 0
+	for _, name := range names {
+		tableSize += 12 + len(name) + 1
+	}
+	start := len(data) + 8 + tableSize
+	put := func(n int) { data = binary.LittleEndian.AppendUint32(data, uint32(n)) }
+	put(tableSize)
+	put(len(names))
+	for i, name := range names {
+		put(len(name) + 1)
+		data = append(data, name...)
+		data = append(data, 0)
+		put(start + i)
+		put(1)
+	}
+	archive := packScriptFixture(t, append(data, 1, 2))
+	summary, err := Inspect(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ScreenWidth != 240 || summary.ScreenHeight != 320 {
+		t.Errorf("Inspect selected %dx%d, want 240x320", summary.ScreenWidth, summary.ScreenHeight)
+	}
+	running, err := Start(t.Context(), archive, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+	if w, h := running.Screen(); w != 240 || h != 320 {
+		t.Errorf("Start selected %dx%d, want 240x320", w, h)
+	}
+}
+
+// Exercise the word interpreter through the same archive detector, framebuffer,
+// clock and private save store that a player opens from the browser.
+func TestWideScriptSessionLifecycle(t *testing.T) {
+	data := wideScriptFixture()
 	wrapper := make([]byte, 32)
 	wrapper[0], wrapper[8] = 32, 111
 	archive := packScriptFixture(t, append(wrapper, data...))

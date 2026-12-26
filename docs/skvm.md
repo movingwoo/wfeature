@@ -238,7 +238,9 @@ path components ending in `_<width>`, counting only the widths 128, 176, 240
 and 320 (a suffix such as `_120` is ignored rather than counted against them);
 when every counted component agrees and at least two state it, it selects
 128x160, 176x208, 240x320 or 320x480. An SKT descriptor declares no screen
-size. A Host's `-screen` flag or page setting overrides the selection.
+size. Without a size from resources, the [registry](platform-compatibility.md#registered-fixes)
+can select 128×146, 128×160, 176×178 or 176×220 for a recognized fixed Java layout.
+A Host's `-screen` flag or page setting overrides the selection.
 Supplying `-screen 320x240` is a diagnostic override, not proof that a
 package declares landscape operation.
 

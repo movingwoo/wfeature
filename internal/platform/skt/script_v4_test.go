@@ -52,6 +52,22 @@ func TestWidePlatformInfo(t *testing.T) {
 	}
 }
 
+func TestWideSign(t *testing.T) {
+	s := new(ScriptSession)
+	vm := new(sgsvm.WideVM)
+	for value, want := range map[int32]int32{math.MinInt32: -1, -2: -1, 0: 0, 2: 1, math.MaxInt32: 1} {
+		if err := vm.Push(value); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.wideService(0xcc, vm); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := vm.Args(1); err != nil || got[0] != want {
+			t.Fatalf("sign(%d) = %v, %v", value, got, err)
+		}
+	}
+}
+
 func TestWideRandomBounds(t *testing.T) {
 	source := rand.NewPCG(1, 2)
 	s := &ScriptSession{randomSource: source, random: rand.New(source)}

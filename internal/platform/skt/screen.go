@@ -61,7 +61,8 @@ import (
 // one. If the archive supplies no size, the registry can identify a fixed
 // layout by its complete class set.
 func PackagedScreen(archive *Archive) (width, height int, ok bool) {
-	if archive == nil {
+	// SGS entries are private files. The script supplies its own LCD size.
+	if archive == nil || archive.Script != nil {
 		return 0, 0, false
 	}
 	if archive.Descriptor.EZJava {
@@ -81,8 +82,12 @@ func PackagedScreen(archive *Archive) (width, height int, ok bool) {
 		switch {
 		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTCompactDisplay):
 			return 128, 160, true
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay128x146):
+			return 128, 146, true
 		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x178):
 			return 176, 178, true
+		case compatibility.HasFix("skt", compatibility.JavaClassSet, digest, compatibility.SKTDisplay176x220):
+			return 176, 220, true
 		}
 	}
 	return 0, 0, false

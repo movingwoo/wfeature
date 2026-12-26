@@ -52,6 +52,19 @@
       "evidence": "docs/history/test-corpus-2026-12-12.md#fixed-displays"
     },
     {
+      "id": "skt-script-display-120x146-001",
+      "platform": "skt",
+      "match": {
+        "kind": "script_image",
+        "sha256": "429d4d831faf735da41b32ba2b40a7e23ab6426a7a4572e2ae9b429af9c4264e"
+      },
+      "fixes": [
+        "skt.script_display_120x146",
+        "skt.script_mirror_edge"
+      ],
+      "evidence": "docs/history/testing.md#automatic-screen-selection"
+    },
+    {
       "id": "skt-script-slot-sentinel-001",
       "platform": "skt",
       "match": {
@@ -112,6 +125,66 @@
         "skt.compact_display"
       ],
       "evidence": "docs/history/test-corpus-2026-12-07.md#skt-map-handset"
+    },
+    {
+      "id": "skt-native-timer-returns-one-001",
+      "platform": "skt",
+      "match": {
+        "kind": "native_module",
+        "sha256": "1652eace2e7cf5689629ddc92f37cc5bccb6346a031d26ab810339fb0f272367"
+      },
+      "fixes": [
+        "skt.native_timer_returns_one"
+      ],
+      "evidence": "docs/history/testing.md#timer-return-value"
+    },
+    {
+      "id": "skt-display-128x146-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "c05b0e072f2ac9921d9ba79234f18f59e3a967fd8b676d9045539bb9f27992f9"
+      },
+      "fixes": [
+        "skt.display_128x146"
+      ],
+      "evidence": "docs/history/testing.md#automatic-screen-selection"
+    },
+    {
+      "id": "skt-compact-display-004",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "74d9b7905723b7a8f4bfcb50ad4ba3ddf68f2c66e02309e40178f487161bc57e"
+      },
+      "fixes": [
+        "skt.compact_display"
+      ],
+      "evidence": "docs/history/testing.md#automatic-screen-selection"
+    },
+    {
+      "id": "skt-compact-display-005",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "6048e4911091320055825bea2c5fcfc6d3c23b9b7b05935a7f4bc90b0f9d0d82"
+      },
+      "fixes": [
+        "skt.compact_display"
+      ],
+      "evidence": "docs/history/testing.md#automatic-screen-selection"
+    },
+    {
+      "id": "skt-display-176x220-001",
+      "platform": "skt",
+      "match": {
+        "kind": "java_class_set",
+        "sha256": "f86e746850435be87e54fa222778a5622a7961b5215ee776ba4d756aaf5aedd9"
+      },
+      "fixes": [
+        "skt.display_176x220"
+      ],
+      "evidence": "docs/history/testing.md#automatic-screen-selection"
     },
     {
       "id": "ktf-brew-map-tile-bounds-001",

@@ -41,22 +41,18 @@ type Resource struct {
 
 // Parse validates a script before exposing its code or allocating runtime banks.
 func Parse(data []byte) (*Program, error) {
-	if len(data) >= 33 && data[32] == 4 && binary.LittleEndian.Uint32(data) == 32 {
-		if !bytes.Equal(data[4:8], []byte{0, 0, 0, 0}) || !bytes.Equal(data[24:32], make([]byte, 8)) {
-			return nil, fmt.Errorf("SGS: invalid version 4 wrapper")
+	// Some downloads prepend a 32-byte, zero-filled wrapper whose first word
+	// identifies its length. Internal addresses remain relative to the script.
+	// Versions two and four can also carry sixteen opaque bytes at offset 8.
+	if len(data) >= 33 && binary.LittleEndian.Uint32(data) == 32 {
+		if binary.LittleEndian.Uint32(data[4:]) != 0 || binary.LittleEndian.Uint64(data[24:]) != 0 ||
+			(data[32] != 2 && data[32] != 4 && !bytes.Equal(data[8:24], make([]byte, 16))) {
+			return nil, fmt.Errorf("SGS: invalid version %d wrapper", data[32])
 		}
-		return parseWide(data[32:])
+		data = data[32:]
 	}
 	if len(data) != 0 && data[0] == 4 {
 		return parseWide(data)
-	}
-	if len(data) > 128*1024+32 {
-		return nil, fmt.Errorf("SGS: script exceeds 128 KiB plus wrapper")
-	}
-	// Some downloads prepend a 32-byte, zero-filled wrapper whose first word
-	// identifies its length. Internal addresses remain relative to the script.
-	if len(data) >= 32 && binary.LittleEndian.Uint32(data) == 32 && bytes.Equal(data[4:32], make([]byte, 28)) {
-		data = data[32:]
 	}
 	if len(data) < 52 || len(data) > 128*1024 {
 		return nil, fmt.Errorf("SGS: invalid script size %d", len(data))

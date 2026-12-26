@@ -70,6 +70,28 @@ func TestParseBanksAndWrapper(t *testing.T) {
 	}
 }
 
+func TestVersionTwoDownloadPrefix(t *testing.T) {
+	b := append(make([]byte, 32), parserFixture(2)...)
+	b[0], b[8], b[23] = 32, 1, 2
+	p, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Data) != len(b)-32 || p.Data[0] != 2 || p.Entries[0] != 100 {
+		t.Fatal("prefix changed the program or its entry point")
+	}
+	for _, at := range []int{1, 4, 7, 24, 31} {
+		b[at] = 1
+		if _, err := Parse(b); err == nil {
+			t.Fatalf("accepted nonzero reserved byte %d", at)
+		}
+		b[at] = 0
+	}
+	if _, err := Parse(append(b[:32:32], parserFixture(1)...)); err == nil {
+		t.Fatal("accepted a nonzero version one prefix")
+	}
+}
+
 func TestParseMutableInitializer(t *testing.T) {
 	data := parserFixture(1)
 	vd := int(binary.LittleEndian.Uint16(data[44:]))
