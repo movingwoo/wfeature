@@ -516,7 +516,7 @@ graceful stop rather than a `taskkill`.
 A checkout has no Windows equivalent of these scripts; the PowerShell block
 above and Ctrl-C in its window are the procedure there (closing the window cuts
 the drain short; see [above](#stopping-a-server)). A release archive carries
-`start`, `stop` and `status` for all three systems (see
+`start`, `stop`, `status` and `update` for all three systems (see
 [`packaging/README.md`](../packaging/README.md)).
 
 ### Behind a reverse proxy, on a Unix socket
@@ -628,8 +628,8 @@ has the measurements.
 ## The release archives
 
 `make dist` writes what a user downloads: one archive per entry of
-`DIST_PLATFORMS` under `build/dist`, each holding the release server, its three
-launchers (`start`, `stop`, `status`), the notices and an empty `games/` tree,
+`DIST_PLATFORMS` under `build/dist`, each holding the release server, its four
+launchers (`start`, `stop`, `status`, `update`), the notices and an empty `games/` tree,
 then writes `SHA256SUMS` (`make checksums`). The version is stamped into the
 binary (`-X main.version`) and the archive names. Pass the intended version
 without the leading `v` to override the Makefile default. A tag build takes
@@ -649,7 +649,7 @@ SHA256SUMS                                 checksums for everything beside it
 
 ```text
 wfeature-server[.exe]      the release binary stamped with the version
-start, stop, status        launchers ending in .command, .sh or .bat
+start, stop, status, update  launchers ending in .command, .sh or .bat
 README.txt                 Korean, for the person who downloaded it
 LICENSE.txt, THIRD-PARTY-NOTICES.md
 games/{ktf,lgt,skt}/       empty, plus a README naming what goes where
@@ -751,6 +751,39 @@ The archives are unsigned on macOS and Windows, so a first run is refused until
 the user overrides Gatekeeper's "unidentified developer" or SmartScreen's
 banner. Each `README.txt` says how, and the macOS launcher clears the quarantine
 flag from the rest of the folder, which the binary cannot do for itself.
+
+## Updating a desktop installation
+
+Save progress and stop all servers running from the extracted folder, including
+shared servers. Run `update.bat` on Windows, `update.command` on macOS or
+`./update.sh` on Linux. Start the server again with the same options. Reload
+any open tabs. A folder from before the updater shipped needs a one-time copy
+of both the new server and its matching update launcher from a release archive.
+
+The launchers use `wfeature-server -update`. Only an explicit local run checks
+for a release. There is no background check, HTTP endpoint, forced shutdown or
+automatic restart. Development builds, debug builds and phone apps do not use
+this path. A release stamp has three numeric components. An installed
+`-pre` or `-rc` preview can also advance to the final release of that version.
+
+1. Read [the latest release's SHA256SUMS](https://github.com/movingwoo/wfeature/releases/latest/download/SHA256SUMS).
+   Require one matching desktop archive for the running binary's OS and CPU.
+   Skip archive transfer if the installed version is current or newer.
+2. Request that exact archive from the versioned release URL. Both requests
+   use HTTPS and allow redirects only to GitHub and its release asset hosts.
+   Compare SHA-256 before opening the archive. This trusts the project's GitHub
+   release and its checksum list together. There is no separate publisher signature.
+3. Stage only the exact regular server file in a private directory beside the
+   installed copy. Run its `-version` with a 10-second deadline and require the
+   advertised release. Replace the installed executable with a same-filesystem
+   rename. A failed download, checksum or probe leaves the installed binary in
+   place. The updater keeps no rollback copy and does not change the scripts,
+   readmes, games, saves, accounts or certificates. Keep independent backups.
+
+Each download has a two-minute deadline. The checksum list is limited to
+64 KiB, the archive to 64 MiB, the server to 96 MiB, the expanded tar stream
+to 128 MiB and either archive to 128 entries. See
+[packaging](../packaging/README.md) for the running-server checks.
 
 ## The native CLI
 
@@ -904,12 +937,12 @@ release workflow runs it before publishing. It automates what the 0.3.0 and
 0.3.1 sets were read by hand for:
 
 - every entry extracts inside the archive's own folder, and none is a link;
-- each archive holds the server, its three launchers, both READMEs, the licence
+- each archive holds the server, its four launchers, both READMEs, the licence
   and the notices, and the empty `games/{ktf,lgt,skt}` tree, and nothing else;
 - the launchers and the binary in a Unix archive keep their executable bit and
   nothing else in it has one;
 - Windows text is converted and Unix text is not: the two Korean READMEs open
-  with a UTF-8 BOM and are CRLF throughout, the three `.bat` launchers are CRLF
+  with a UTF-8 BOM and are CRLF throughout, the four `.bat` launchers are CRLF
   and ASCII without one, and no file in a `.tar.gz` carries a CR;
 - the licence, the notices and both READMEs are byte-identical to this
   repository's files;

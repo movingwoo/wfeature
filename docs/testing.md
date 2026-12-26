@@ -83,6 +83,9 @@ kept it that way while the tree grew. The `smoke` job builds the release server 
 [`account-database.mjs`](../web/acceptance/account-database.mjs) against two
 servers using the same database, then checks the archive layout, `-version`,
 `/api/status`, the embedded page, the data root, `status` and `stop`.
+Each desktop runner also runs `go test ./internal/launcher/update` with a
+local executable fixture. The tests run the host's update launcher and exercise
+replacement and failure cases without contacting GitHub.
 The Ubuntu runner also cross-compiles the server for
 `android/arm64`, and the macOS runner compiles the iOS library and app. No
 archive in the repository is a real game, so every local-archive probe runs by
@@ -103,6 +106,17 @@ the server built for this machine, unpacked into a temporary directory, reports
 the stamped version (`-run=false` skips that step). `DISTCHECK_FLAGS=-phones`
 also requires the APK and IPA, as the release workflow does. It checks
 packaging, not runtime behavior.
+
+For the [desktop update](running.md#updating-a-desktop-installation) check on
+2026-12-26, the updater read all five locally built archives and selected
+the matching cgo-free server in each. On macOS arm64, a test build stamped
+`0.6.1` refused an update while serving on a non-default port. After a normal
+stop, `update.command` installed the published `0.7.0` server. Its `-version`,
+`/api/status` and embedded page worked after restart. Hashes matched for the
+four scripts, the readme and sample files in place of games, saves, accounts
+and TLS data. This used a newly built updater with an older stamp. The actual
+`0.7.0` binary predates the flag and rejected it. Windows and Linux execution
+remained for the native CI jobs.
 
 ## Test boundaries
 

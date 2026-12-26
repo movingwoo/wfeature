@@ -41,6 +41,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -427,11 +428,11 @@ func readPackagingSources(repository string) (sources, error) {
 func launchers(goos string) []string {
 	switch goos {
 	case "windows":
-		return []string{"start.bat", "status.bat", "stop.bat"}
+		return []string{"start.bat", "status.bat", "stop.bat", "update.bat"}
 	case "darwin":
-		return []string{"start.command", "status.command", "stop.command"}
+		return []string{"start.command", "status.command", "stop.command", "update.command"}
 	default:
-		return []string{"start.sh", "status.sh", "stop.sh"}
+		return []string{"start.sh", "status.sh", "stop.sh", "update.sh"}
 	}
 }
 
@@ -563,8 +564,7 @@ func inspect(name string, target platform, items []item, from sources) []string 
 			}
 		}
 		for present, entry := range files {
-			if present == binary || strings.HasPrefix(present, "start") ||
-				strings.HasPrefix(present, "stop") || strings.HasPrefix(present, "status") {
+			if present == binary || slices.Contains(launchers(target.os), present) {
 				continue
 			}
 			if entry.mode&0o111 != 0 {

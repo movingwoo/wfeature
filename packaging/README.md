@@ -5,9 +5,9 @@ stages one directory per platform out of this tree and archives it; nothing
 here is compiled or read at runtime.
 
 ```
-packaging/macos/    start.command  stop.command  status.command  README.txt
-packaging/linux/    start.sh       stop.sh       status.sh       README.txt
-packaging/windows/  start.bat      stop.bat      status.bat      README.txt
+packaging/macos/    start.command  stop.command  status.command  update.command  README.txt
+packaging/linux/    start.sh       stop.sh       status.sh       update.sh       README.txt
+packaging/windows/  start.bat      stop.bat      status.bat      update.bat      README.txt
 packaging/games/    README.txt     shared by every platform, staged as games/README.txt
 ```
 
@@ -45,6 +45,22 @@ prompt in `status.command`) — and one line saying what is starting and how to
 stop it. That line is English, like the server's own output beneath it; the
 Korean in a release is in the `README.txt` beside these, not in the window they
 open.
+
+**`update` installs one desktop executable.** The launcher invokes
+`wfeature-server -update` from the extracted folder. An older server can
+mistake an unknown positional command for a normal start. The flag makes it
+stop with a usage error if only the new script was copied. The update logic
+ships inside the server so the next upgrade uses the new implementation.
+
+On macOS and Linux each packaged server holds a shared lock on its executable
+through shutdown. Updating takes an exclusive lock on that file. This also
+covers non-default ports and Unix sockets without a process list or a state
+file. On Windows the batch file runs a private copy from a temporary child
+directory, so the installed executable is free for replacement. The copy
+requires write access to the original, checks that both files match, and
+releases its handle just before the rename. The batch file then removes the
+copy and preserves the exit status. See [updating a desktop installation](../docs/running.md#updating-a-desktop-installation)
+for the download source, bounds and checks.
 
 The repository's own `build.sh` and `start.sh` are a different set for a
 different job: they take a profile and build from source, neither of which

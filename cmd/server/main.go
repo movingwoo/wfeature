@@ -29,6 +29,7 @@ import (
 	"github.com/movingwoo/wfeature/internal/accounts"
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/launcher"
+	"github.com/movingwoo/wfeature/internal/launcher/update"
 	"github.com/movingwoo/wfeature/internal/webhost"
 	"github.com/movingwoo/wfeature/internal/wipic"
 	"github.com/movingwoo/wfeature/web"
@@ -94,7 +95,7 @@ func dataRoot() (root string, layout string) {
 // flag package says about a mistyped flag. `-version` is an answer, so it has
 // to be readable through a pipe; the log is not, so it stays out of one.
 func run(arguments []string, answer, output *os.File) error {
-	// Two of the three things a launcher does are questions about a server
+	// Two of the four things a launcher does are questions about a server
 	// rather than a server to run, and they are answered here so that the
 	// double-click scripts beside a release are a line each instead of a
 	// per-operating-system reimplementation. See internal/launcher.
@@ -133,8 +134,22 @@ func run(arguments []string, answer, output *os.File) error {
 	multi := flags.Bool("multi", false, "serve the read-only library with player accounts and private saves")
 	bindOwner := flags.String("bind-personal-saves", "", "with -multi, bind the personal save tree to this login ID and exit")
 	showVersion := flags.Bool("version", false, "print the version and exit")
+	// Older servers start serving on an unknown positional argument. A new
+	// launcher must fail safely if copied next to one of those binaries.
+	installUpdate := flags.Bool("update", false, "install the latest desktop release and exit (use the update launcher)")
 	if err := flags.Parse(arguments); err != nil {
 		return err
+	}
+	if *installUpdate {
+		if len(arguments) != 1 {
+			return errors.New("-update takes no other arguments")
+		}
+		if backend.BuildProfile() != "release" {
+			return errors.New("update requires a packaged desktop release")
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return update.Run(ctx, version, answer)
 	}
 	numberChosen := os.Getenv("WFEATURE_PHONE_NUMBER") != ""
 	bindRequested := false
@@ -156,6 +171,15 @@ func run(arguments []string, answer, output *os.File) error {
 
 	if bindRequested && (!*multi || *bindOwner == "") {
 		return errors.New("-bind-personal-saves requires -multi and a login ID")
+	}
+	if version != "dev" {
+		held, err := update.HoldServer()
+		if err != nil {
+			return err
+		}
+		if held != nil {
+			defer held.Close()
+		}
 	}
 	logger := backend.NewLogger(output)
 	// The one move an upgrade makes: games added from the page before there
