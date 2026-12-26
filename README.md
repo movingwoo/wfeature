@@ -39,9 +39,17 @@ KTF · LGT · SKT 피처폰 게임 지원
 |---|---|---|
 | Windows | `start.bat` 더블 클릭 | SmartScreen에서 **추가 정보**를 누른 뒤 **실행** 선택 |
 | macOS | `start.command` 더블 클릭 | 실행이 차단되면 Control 키를 누른 채 클릭하고 **열기** 선택 |
-| Linux | `./start.sh` | 실행 권한이 없으면 `chmod +x start.sh stop.sh status.sh wfeature-server` |
+| Linux | `./start.sh` | 실행 권한이 없으면 `chmod +x start.sh stop.sh status.sh update.sh wfeature-server` |
 | Android | `.apk` 설치 | 출처를 알 수 없는 앱 허용 |
 | iOS | `.ipa` 사이드로드 | AltStore·Sideloadly로 본인 Apple ID 서명 |
+
+### PC 버전 업데이트
+
+게임을 저장하고 서버를 종료한 뒤, 설치 폴더에서 Windows는 `update.bat`, macOS는 `update.command`를 더블 클릭합니다. Linux는 `./update.sh`를 실행합니다.
+
+새 정식판이 있으면 자동으로 내려받아 검증한 뒤 서버 실행 파일만 교체합니다. 게임, 세이브, 계정과 인증서는 그대로 유지됩니다. 완료되면 평소처럼 서버를 시작합니다.
+
+`update` 파일이 없는 구버전은 처음 한 번만 [업데이터가 포함된 배포본](https://github.com/movingwoo/wfeature/releases)에서 **서버 실행 파일(`wfeature-server` 또는 `wfeature-server.exe`)과 `update` 파일**을 함께 기존 폴더에 복사하세요.
 
 ### 게임 추가와 실행
 
