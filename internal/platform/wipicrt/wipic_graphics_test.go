@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
+	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt"
 	"github.com/movingwoo/wfeature/internal/platform/wipicrt/wipicrttest"
 )
@@ -37,6 +38,77 @@ func tableCall(t *testing.T, runtime *wipicrt.Runtime, function uint32, argument
 		t.Fatalf("graphics function %d: %v", function, err)
 	}
 	return result
+}
+
+// A Clet can pass the byte count for two lines when drawing the first
+// from a NUL-padded slot. Both graphics calls must stop in that slot.
+func TestWIPICCountedTextStopsAtFirstNUL(t *testing.T) {
+	_, runtime := wipicrttest.NewRuntime(t)
+	const first = "A\uac00"
+	lines := backend.EncodeEUCKR(first + "\x00\x00\ub098B")
+	address := wipicrttest.GuestBytes(t, runtime, lines)
+	count := uint32(len(lines))
+	if got, want := tableCall(t, runtime, 30, 0, address, count), uint32(runtime.GraphicsTextWidth([]rune(first))); got != want {
+		t.Errorf("width across two lines = %d, want %d", got, want)
+	}
+	if got, want := tableCall(t, runtime, 30, 0, address, 1), uint32(runtime.GraphicsTextWidth([]rune("A"))); got != want {
+		t.Errorf("prefix width = %d, want %d", got, want)
+	}
+
+	context := wipicrttest.GuestBytes(t, runtime, make([]byte, wipicrt.WIPICGraphicsContextSize))
+	contextCall(t, runtime, true, context, 1, 0xffff)
+	draw := func(length uint32) []uint16 {
+		t.Helper()
+		handle, err := runtime.NewWIPICFramebufferRecord(64, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tableCall(t, runtime, 17, handle, 0, 14, address, length, context)
+		framebuffer, err := runtime.ReadWIPICFramebuffer(handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wipicrttest.ReadSurfacePixels(t, runtime, framebuffer)
+	}
+	want := draw(^uint32(0))
+	if !slices.Contains(want, 0xffff) {
+		t.Fatal("the terminated string drew no pixels")
+	}
+	if !slices.Equal(draw(count), want) {
+		t.Error("counted draw differs from the first line alone")
+	}
+}
+
+func TestWIPICCountedTextBoundaries(t *testing.T) {
+	client, runtime := wipicrttest.NewRuntime(t)
+	memory := client.Core().Memory()
+	const base = 0x10000
+	if err := memory.Map(base, 2, armcore.PermissionReadWrite); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(base, []byte("A\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runtime.WIPICReadString(base, 3, false); err != nil || string(got) != "A" {
+		t.Errorf("terminated line = %q, %v", string(got), err)
+	}
+	if _, err := runtime.WIPICReadString(base, wipicrt.MaxGuestStringLength+1, false); err == nil {
+		t.Error("accepted an excessive byte count")
+	}
+	if err := memory.Write(base+1, []byte("B")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runtime.WIPICReadString(base, 2, false); err != nil || string(got) != "AB" {
+		t.Errorf("unterminated prefix = %q, %v", string(got), err)
+	}
+	if _, err := runtime.WIPICReadString(base, 3, false); err == nil {
+		t.Error("accepted an unreadable byte before the count or a terminator")
+	}
+
+	wide := wipicrttest.GuestBytes(t, runtime, []byte{'A', 0, 0, 0, 'B', 0})
+	if got, err := runtime.WIPICReadString(wide, 3, true); err != nil || string(got) != "A\x00B" {
+		t.Errorf("counted UTF-16 = %q, %v", string(got), err)
+	}
 }
 
 // surface makes a framebuffer holding pixels, one row of them.

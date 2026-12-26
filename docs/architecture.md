@@ -313,6 +313,14 @@ is one function the platforms call; where they differ in what a title sees, they
 stay apart until a decision says which is right. Both lists, with the reasons,
 are in [the maintenance history](history/maintenance.md#maintenance-shared-core-2026-10-31).
 
+On all three carriers, `MC_grpDrawString` and `MC_grpGetStringWidth` read
+EUC-KR up to the first NUL or the positive byte count, whichever comes
+first. Counts above 1 MiB are refused. With `-1`, KTF and SKT use up to
+1,024 bytes and [LGT](lgt.md#lgt-counted-text) requires a terminator within
+4,096 bytes. Counted UTF-16 calls on the shared engine keep the specified
+number of code units, including embedded zeros. See the
+[two-line dialogue check](history/lgt.md#lgt-counted-dialogue).
+
 Titles run rather than only start: input, timers, guest threads, archive
 resources, sound and persistence are on the path a played game takes. This
 project publishes no per-title answer; the kept claim is what a sweep of a whole

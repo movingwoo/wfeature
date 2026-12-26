@@ -490,10 +490,11 @@ func (runtime *Runtime) OutlineFramebufferRect(framebuffer WIPICFramebuffer, cli
 	return nil
 }
 
-// WIPICReadString reads guest text for MC_grpDrawString variants. A null
-// pointer draws nothing (one title lays out menus with one), a positive
-// length reads that many bytes or UTF-16 units, and -1 reads to the
-// terminator like the original runtime.
+// WIPICReadString reads guest text for MC_grpDrawString variants and their
+// width calls. A null pointer draws nothing (one title lays out menus with
+// one). A positive length caps a NUL-terminated EUC-KR string in bytes or
+// specifies an exact count of UTF-16 units. With -1 both variants read to
+// the terminator like the original runtime.
 func (runtime *Runtime) WIPICReadString(pointer uint32, length int32, unicode bool) ([]rune, error) {
 	if pointer == 0 || length == 0 || length < -1 {
 		return nil, nil
@@ -504,7 +505,7 @@ func (runtime *Runtime) WIPICReadString(pointer uint32, length int32, unicode bo
 		unit = 2
 	}
 	var data []byte
-	if length > 0 {
+	if unicode && length > 0 {
 		// The length is the guest's, so the range has to exist before a host
 		// buffer that size does; a garbage length otherwise asks the host for
 		// up to 4 GiB just to be refused by the read.
@@ -517,9 +518,17 @@ func (runtime *Runtime) WIPICReadString(pointer uint32, length int32, unicode bo
 			return nil, fmt.Errorf("read %s draw string: %w", runtime.platformName(), err)
 		}
 	} else {
-		// Up to 1024 units: a longer run draws its first 1024 rather than
-		// failing.
-		text, _, err := ReadGuestString(memory, pointer, 1024*unit, unit)
+		// With -1, read up to 1024 units: a longer run draws its first 1024
+		// rather than failing. A positive byte count can span more than one
+		// line in guest memory, so it too must stop at the first NUL.
+		limit := 1024 * unit
+		if length > 0 {
+			if length > MaxGuestStringLength {
+				return nil, fmt.Errorf("read %s draw string: %d bytes at %#x exceeds the limit", runtime.platformName(), length, pointer)
+			}
+			limit = uint32(length)
+		}
+		text, _, err := ReadGuestString(memory, pointer, limit, unit)
 		if err != nil {
 			return nil, fmt.Errorf("read %s draw string: %w", runtime.platformName(), err)
 		}

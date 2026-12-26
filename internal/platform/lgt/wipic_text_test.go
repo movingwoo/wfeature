@@ -3,9 +3,11 @@ package lgt
 import (
 	"context"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/movingwoo/wfeature/internal/armcore"
+	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/glyph"
 	"golang.org/x/text/encoding/korean"
 )
@@ -65,6 +67,60 @@ func TestStringWidthMeasuresOnlyTheCountItIsGiven(t *testing.T) {
 	}
 	if none := callSlot(t, client, slotGetStringWidth, 0, pointer, 0); none != 0 {
 		t.Fatalf("a count of zero measures %d, want 0", none)
+	}
+}
+
+// A Clet keeps dialogue lines in adjacent slots. The count for the first
+// line can reach into the next slot after the first line's NUL and padding.
+func TestCountedTextStopsAtFirstNUL(t *testing.T) {
+	client := fixtureClient(t)
+	const first = "A\uac00"
+	lines := backend.EncodeEUCKR(first + "\x00\x00\ub098B")
+	pointer, err := client.allocateBytes(lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := uint32(len(lines))
+	if got, want := callSlot(t, client, slotGetStringWidth, 0, pointer, count), uint32(textWidth(first)); got != want {
+		t.Errorf("width across two lines = %d, want %d", got, want)
+	}
+
+	draw := func(length uint32) []uint16 {
+		t.Helper()
+		target, err := client.newFramebuffer(64, 20, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callDrawSlot(t, client, slotDrawString, target.handle, 0, 0, pointer, length, 0)
+		return target.pixels
+	}
+	want := draw(^uint32(0))
+	if !slices.Contains(want, 0xffff) {
+		t.Fatal("the terminated string drew no pixels")
+	}
+	if !slices.Equal(draw(count), want) {
+		t.Error("counted draw differs from the first line alone")
+	}
+}
+
+func TestCountedTextAtMappingEnd(t *testing.T) {
+	client := &Client{core: armcore.NewCore(armcore.CoreOptions{})}
+	const base = 0x10000
+	memory := client.core.Memory()
+	if err := memory.Map(base, 2, armcore.PermissionReadWrite); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(base, []byte("A\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.readString(base, 3); err != nil || got != "A" {
+		t.Errorf("terminated line = %q, %v", got, err)
+	}
+	if err := memory.Write(base+1, []byte("B")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.readString(base, 3); err == nil {
+		t.Error("accepted an unreadable byte before the count or a terminator")
 	}
 }
 

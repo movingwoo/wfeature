@@ -284,6 +284,14 @@ selects that convention, and earlier wide contexts retain inclusive stored
 ends. Arbitrary mixed compact/direct contexts and the previously proposed
 alternate 52-byte layout remain unverified.
 
+<a id="lgt-counted-text"></a>
+
+For LGT `MC_grpDrawString` and `MC_grpGetStringWidth`, a positive length
+limits the number of EUC-KR bytes. Both stop at the first NUL within that
+limit. A shorter count still selects a prefix, even without a terminator.
+The maximum count is 1 MiB. With `-1` the terminator must occur within
+4,096 bytes. See [adjacent dialogue lines](history/lgt.md#lgt-counted-dialogue).
+
 In both layouts, setting `MC_GRP_CONTEXT_ALPHA_IDX` also selects the built-in
 RGB565 blend and sets `PIXEL_PARAM1` to the supplied alpha. In the 56-byte
 layout it also clears XOR mode. The `PIXELOP` pointer returned by
