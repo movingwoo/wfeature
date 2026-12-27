@@ -748,15 +748,21 @@ body {
 .settings-scope label:first-of-type { border-radius: 6px 0 0 6px; }
 .settings-scope label:last-of-type { border-radius: 0 6px 6px 0; }
 
-/* The native radio covers the whole segment for touch and keyboard input. */
 .settings-scope input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
   margin: 0;
-  opacity: 0;
   cursor: pointer;
+}
+
+/* Keep the radio visible unless the label can show which option is checked. */
+@supports selector(label:has(:checked)) {
+  /* The native radio covers the whole segment for touch and keyboard input. */
+  .settings-scope input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
 }
 
 .settings-scope label:has(:checked) {

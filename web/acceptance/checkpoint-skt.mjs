@@ -239,6 +239,13 @@ try {
     assert.equal(await all(group).isChecked(), true);
     assert.equal(await perGame(group).isChecked(), false);
   }
+  // Simulate a browser that rejects :has() in selectors and feature queries.
+  const fallback = await context.newPage();
+  const css = await (await page.request.get(`${origin}/style.css`)).text();
+  await fallback.setContent(await volume.evaluate(group => group.outerHTML));
+  await fallback.addStyleTag({ content: css.replaceAll(":has(", ":unsupported(") });
+  assert.equal(await all(fallback).evaluate(input => getComputedStyle(input).opacity), "1");
+  await fallback.close();
   const midi = page.locator("#volume-midi"), pcm = page.locator("#volume-pcm");
   const shape = page.locator("#keypad-shape-settings");
   const keyboard = page.locator("#key-bindings-list .key-binding-code").last();
