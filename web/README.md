@@ -38,7 +38,7 @@ rules before serving the page or answering an account request.
 - **Layout** — one column below 900px wide. From 900px the settings and cheat
   panels are docked in a column right of the game, read beside it rather than
   over it, and from 1180px a debug build adds the run log in a column on its
-  left; a release, which has no run log, keeps two columns at every width. The
+  left. Release builds keep two columns from 900px upward. The
   screen and the keypad are a 3:4 shape in the middle either way. Below 900px
   the same panels are centred modals over a dimmed page, because the body
   cannot scroll and anything anchored below the keypad would be unreachable. The rails hold the
@@ -86,8 +86,10 @@ rules before serving the page or answering an account request.
   descriptor and uses 176×220 for an early descriptor with neither
   `DisplaySize` nor `ResizeType`. Registered KTF BREW revisions use
   120×160 or 176×220. [LGT ezJava](../docs/lgt.md#packages-and-loading)
-  can supply the size in the JAD. SKT packages can identify a size through
-  resource names or a known revision. The default is 240×320. After launch, the
+  can supply the size in the JAD. [SKT Java](../docs/skvm.md#graphics-and-input)
+  uses resource names or a known revision. [SGS](../docs/sgs.md#version-4)
+  uses script defaults and registered sizes, ignoring Java filename hints.
+  The general fallback is 240×320. After launch, the
   option shows the resolved size, for example `자동 176×220`. Every
   started message includes `auto_width` and `auto_height`, even on a
   manual start or a quick load. An explicit choice always sends that
@@ -163,7 +165,8 @@ rules before serving the page or answering an account request.
   saved screen and state directly. A missing or incompatible slot reports a
   refusal. **실행** always requests ordinary startup.
   The picker and the running game's settings show the latest saved picture
-  and local time. Older slots display only the file time. A change of game
+  and local time. A slot without a matching preview shows only its file
+  modification time. A change of game
   or account clears the card and cancels the previous request.
   A successful load shows `퀵세이브 시점으로 돌아갔습니다.`: the game is back at the
   quick save, and its ordinary saves are left as they are (the load first
@@ -320,10 +323,15 @@ rules before serving the page or answering an account request.
   Switching controls releases held inputs and cancels key capture.
   Edits to a grid protected by its size or version stay in this tab,
   separately for shared settings and each game. The original stays intact.
-  The browser's settings backup includes both switches and the stored edits.
-  Exports and imports are limited to 1 MiB and 4,096 settings. Each key
-  allows 8,192 UTF-16 code units including its prefix and escaped path.
-  An overlong setting key stops the export to avoid a partial backup.
+  Browsers without CSS `:has()` show the native radio buttons so the
+  selected option stays visible.
+- **Settings backup** — the [JSON file](../docs/running.md#moving-the-pages-settings)
+  includes both scope choices and stored edits. Files are limited to 1 MiB.
+  A key can contain 8,192 UTF-16 code units including its prefix and escaped
+  path. Export rejects longer setting keys or more than 4,096 settings.
+  Import considers the first 4,096 entries and skips unknown or overlong
+  keys. Both directions skip non-string values and strings longer than
+  131,072 UTF-16 code units.
 - **Cheat panel (`🎯 치트`)** — a progressive memory search over the running
   game: type and endianness, the value filters, undo/reset, a freeze list whose
   values stay editable, write watching, and saving or loading a cheat table.
@@ -608,7 +616,7 @@ quick slots are private. The game list and archive responses carry
   an archive from the page (at most 32 MiB, written atomically), or remove one
   the page added. Nothing under `-games` can be removed this way. See
   [`../docs/running.md`](../docs/running.md#adding-a-game-from-the-page-and-taking-it-back-off).
-- `GET /api/checkpoint/preview?game=<path>` — the selected archive's
+- `GET` / `HEAD /api/checkpoint/preview?game=<path>` — the selected archive's
   [quick-save timestamp and optional image](../docs/session.md#checkpoints).
   During play the page also sends the session's `archive_id` to exclude
   a different archive uploaded at the same path.

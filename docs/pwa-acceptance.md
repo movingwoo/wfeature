@@ -13,8 +13,9 @@ release-profile server executables, first the previous release and then the
 candidate, on the same origin with one persistent browser profile (390×844,
 touch enabled). It passes `-web` a directory that does not exist, so each binary
 serves its own embedded client, including the old service worker. It uses only
-the authored `persistence-skt.zip` and `text-input-skt.zip` fixtures and never
-reads or changes a person's library or saves: the run's games are under
+the authored `persistence-skt.zip` and `text-input-skt.zip` fixtures in the
+library and uploads `canvas-skt.zip` through the picker. It uses isolated
+paths for games and saves. The run's games are under
 `var/games/.<run>`, its uploads under `var/ext/<run>` (removed at the end) and
 its saves under `var/savedata/<run>`. Logs, screenshots, browser storage and
 `result.json` stay under the ignored `var/acceptance/pwa-<engine>-<timestamp>/`.
@@ -74,7 +75,7 @@ example builds the current checkout with a dry-run version and keeps each
 run's files in a new directory under `build/`.
 
 ```sh
-baseline=v0.6.1
+baseline=v0.7.0
 candidate=0.0.0-dev
 mkdir -p build
 work=$(mktemp -d build/pwa-acceptance.XXXXXXXX)
@@ -116,6 +117,8 @@ observed results, without naming individual games in tracked documents.
 | --- | --- | --- |
 | Installation | Install through Chrome on Android and Add to Home Screen on iOS; close and open the installed icon. | Standalone view, usable safe areas, library available. |
 | Update | Install/open the previous release first; preserve origin and data, replace server binary, reopen the icon and reload. | New UI appears, settings/library/saves remain, no stale module errors. |
+| Settings | Change volume for one game and keep controls shared. Open another game, then return and switch the volume scope twice. | The second game uses shared volume. The first game's edits return when selected again. Controls stay shared. |
+| Quick save | Open an older slot without a preview. Make a new quick save, reconnect and return to the picker. | The old slot shows its file time. The new picture and time match in settings and in the picker. |
 | Touch | Hold, slide, release outside the pad, open settings while holding, and return from another app. | No stuck movement, duplicate press or accidental game input from settings. |
 | Audio | Start a known audible route through a user gesture; change both volumes, lock the phone, return, and press a game key. | Music/effects heard as expected and recover without duplicate playback. |
 | Text | Select a supported guest editor, open 🔤 text input, compose Korean, cancel once and submit once; try a screen without an editor. | Correct availability guidance, no leaked keypad input, complete text delivered once. |
@@ -359,3 +362,33 @@ progress in a fresh guest. The [shared hosting checks](testing.md#shared-hosting
 used the extracted macOS arm64 server. Both suites used authored fixtures.
 Physical devices, native app updates, audible output and real-game
 progression remain outside this check.
+
+## Upgrade from 0.7.0 (2026-12-27)
+
+The baseline was built from tag `v0.7.0`. The candidate was the server
+extracted from a local macOS arm64 archive stamped `0.7.1`, with the player
+from `693555d`. Both used Go 1.27.5 with cgo disabled. The normal upgrade
+retired `wfeature-pwa-v84` and kept `wfeature-pwa-v92`. The other two
+routes ran separately against the extracted server.
+
+| Browser | Upgrade | Upgrade duration | [Shared hosting](testing.md#shared-hosting-review) | [Checkpoints and settings](testing.md#skt-execution-checkpoints) |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium 161.0.8219.4 | 12/12 | 6.836 s | 13/13 | 20/20 |
+| WebKit 27.2 | 12/12 | 6.933 s | 13/13 | 20/20 |
+
+**Interrupted updates remain a known failure.** In a separate Chromium
+check, load the old shell and wait until the worker controls the page and
+has cached both `/` and `/app.js`. Replace the server on the same origin.
+On the first reload, abort only the worker's first network fetch for one
+of those URLs. Use a fresh browser profile for each case.
+
+- Losing `/` paired old HTML with the new script. The library failed to
+  initialize and the start button stayed disabled.
+- Losing `/app.js` paired the new HTML with the old script. The library
+  loaded but the settings scope controls stayed disabled.
+
+Both failures reproduced with either cache v84 or v91 as the starting
+point. A further online reload restored the library and both groups in
+all four runs without clearing site data. These checks used authored
+fixtures. Physical devices, native app upgrades, audible output and
+real-game progression were outside this run.

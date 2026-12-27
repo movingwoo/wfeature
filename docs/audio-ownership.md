@@ -6,7 +6,7 @@ that clip's MIDI voices, PCM, percussion and release tails. Natural score
 completion releases its MIDI voices without truncating PCM that extends past the
 score's last event, and a sound of PCM tracks alone lasts until its last
 sample has played ([PCM-only sound length](audio.md#a-sound-of-pcm-tracks-alone-lasts-as-long-as-its-samples)).
-Applying SMAF wave gates is separate open work
+Applying SMAF stream-wave gates is separate open work
 ([PCM timing](audio.md#deliberately-incomplete)). The contract comes from the
 2026-10-08 repair of the shared stop and ownership findings in the
 [sound audit](history/audio.md#cross-platform-sound-audit).
@@ -182,11 +182,10 @@ brings the audio timeline to the resumed guest clock.
 
 Collector overflow follows the same path. Normal batches are bounded to 4,096
 operations (`maxPendingAudio`). Reconstruction temporarily permits 262,144
-(`maxReplayAudio`), enough for the largest owned reconstruction, about 134,000
-operations: all 256 owners plus owner zero, each with sixteen channels of
-fifteen channel operations and up to 255 FM voice definitions, 32 notes and 256
-sampled sources, plus up to three controls for each of 2,048 PCM groups. The
-ordinary bound then applies again. Debug logs
+(`maxReplayAudio`). Each sound can define up to 255 voice slots for FM
+voices, [sampled instruments and drum selectors](audio.md#sampled-instruments-and-drum-selectors).
+Reconstruction also covers channel state, active notes, sampled sources
+and PCM group controls. The ordinary bound then applies again. Debug logs
 distinguish collector overflow, dropped audio batches and successful
 reconstruction. This keeps a missed note-off or stop from leaving a voice stuck
 once delivery resumes; it does not reproduce events missed while delivery was

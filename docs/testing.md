@@ -1749,7 +1749,10 @@ reload, including the resumed metadata, control and saved preference.
 Both engines also check the picker's explicit quick start with absent, damaged
 and valid slots, including first input and ordinary save hashes after restore.
 The same route switches between two games with separate control and volume
-preferences. It checks the thumbnail pixels and timestamp after saving, after
+preferences. It checks that the radio groups start on shared settings, that
+touch and keyboard changes affect only the selected group and that the
+native radio stays visible when the stylesheet cannot use `:has()`.
+It checks the thumbnail pixels and timestamp after saving, after
 reconnection and on return to the picker. The fixture rewrites the slot during
 the corruption test, so using the file's latest modification time in place of
 the original save time fails the check. The gamepad route switches preferences
@@ -3582,9 +3585,10 @@ for the coverage and transfer measurements.
 
 ### Settings file
 
-`web/game-settings.test.mjs` round-trips both switches with a muted
-channel and escaped paths long enough for a 1,024-character key limit
-to drop the switch alone. `web/keypad-editor.test.mjs` switches between
+`web/game-settings.test.mjs` round-trips both [scope choices](running.md#moving-the-pages-settings)
+with a muted channel and escaped paths long enough for the former
+1,024-character key limit to drop the choice alone.
+`web/keypad-editor.test.mjs` switches between
 shared settings and two games with a protected grid and checks each
 temporary edit before and after a usable record replaces the original.
 

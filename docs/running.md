@@ -18,24 +18,19 @@ client is a PWA and does not depend on which OS serves it.
 The Go code cross-compiles and vets clean for the five release targets in the
 `Makefile`'s `DIST_PLATFORMS` (`darwin/arm64`, `darwin/amd64`, `linux/amd64`,
 `linux/arm64`, `windows/amd64`) and for the phone builds, `android/arm64` and
-`ios/arm64`. Its `syscall` use is confined to file locks behind per-OS build
-files (`internal/backend/save_lock_unix.go`, `save_lock_windows.go`, and
-`save_lock_other.go` for a system with no known lock), error classification,
-the signals that stop the server (`SIGTERM`, and `SIGHUP` from a closed terminal
-window unless the server was started ignoring it; `SIGPIPE` is ignored) and the launcher's look at whether a stopped
-server's process is still running (`internal/launcher/process_*.go`). It has no hardcoded `/tmp` and no hand-built path separators: every
-path goes through `filepath.Join`, and save keys that cross the Host boundary
-are slash-separated names normalized on both sides. The one `exec.Command` in a
-shipped binary is `internal/launcher`'s, which opens a browser; the developer
-tools under `internal/tools` also run subprocesses.
+`ios/arm64`. Platform-specific files handle save locks
+(`internal/backend/save_lock_*.go`), executable locks during desktop updates
+(`internal/launcher/update/lock_*.go`) and process checks after a stop
+(`internal/launcher/process_*.go`). Save keys that cross the Host boundary
+use slash-separated names normalized on both sides. The desktop launcher
+can open a browser. The updater also runs the installed and staged
+executables with `-version` to check them before replacement.
 
 A phone runs the same server rather than a port of it; what each app does with
 it, and what iOS forbids that Android allows, is in [`mobile.md`](mobile.md).
 
-The server (`cmd/server`) carries the client files inside the binary, so
-nothing about it is shell- or runtime-specific. Every setting is a flag, which
-behaves the same in PowerShell, where a `VAR=value command` prefix does not
-exist.
+The server (`cmd/server`) embeds the client files. The command-line flags
+below also work in PowerShell.
 
 **The `Makefile` and the `*.sh` helpers are not portable** — the `Makefile` is
 POSIX shell. Windows does not need them: every target is one or two commands,
@@ -105,6 +100,7 @@ Command-line flags take precedence over environment variables.
 | `-logs` | `<data>/logs` | `WFEATURE_LOG_ROOT` | Write debug reports here. |
 | `-number` | `01000000000` | `WFEATURE_PHONE_NUMBER` | Set the handset's subscriber number to 1–11 digits. |
 | `-open` | off | `WFEATURE_OPEN` | Open the page in a browser. Any nonempty environment value enables this. |
+| `-update` | off | — | [Update a desktop installation](#updating-a-desktop-installation) and exit. Use the packaged update launcher without arguments. |
 | `-version` | off | — | Print `wfeature-server <version> (<profile>)` to stdout and exit. |
 
 `<data>` is `var` when the working directory has a `var/` directory, otherwise
@@ -200,7 +196,7 @@ host. [Session control](session.md#retention-and-control)
 | `GET /api/account` | Returns `{"user":null}` when signed out, or a user with immutable `id` and chosen `login`. |
 | `POST /api/register`, `POST /api/login` | Accept a JSON object with `id` and `password`, then set a Secure, HttpOnly, SameSite=Lax login cookie. |
 | `POST /api/logout` | Revokes the current login and clears its cookie. |
-| `/games.json`, `/games/`, `/api/session`, `/api/saves/`, `/api/savepack` and its preview and recovery routes, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
+| `/games.json`, `/games/`, `/api/session`, [`/api/checkpoint/preview`](session.md#checkpoints), `/api/saves/`, `/api/savepack` and its preview and recovery routes, enabled `/api/debug-log` | Require a valid login. Save and checkpoint operations use the authenticated account's tree. |
 
 The authenticated game list remains `no-store`. Lists of at least 1 KiB
 vary by `Accept-Encoding` and use gzip when accepted.
@@ -322,27 +318,29 @@ wfeature server is running.
 
 ### Moving the page's settings
 
-The page keeps its settings in the browser, and a browser keeps them apart
-per address: the same phone at `http://…:11541` and `https://…:11641`, or at
-two names of one machine, has two sets. **백업**, the divider under the game
-picker's add and delete buttons, opens the saves of the chosen game and these
-settings below it; its settings
-**내보내기** and **가져오기** carry them as one JSON file
-(`wfeature-settings.json`, `format: "wfeature-settings"`, `version: 1`):
-the keypad's type and arrangement, the keyboard's and the game controller's
-keys, the two volumes, picture against sound (`🎬 사운드 싱크`), the picture
-filter, the screen and speed of each game, vibration and fullscreen
-(`web/settings-file.js` lists the keys). The token that
-takes a parked game back, the last game picked, whether a keyboard or a
-controller has been used here and the copy of a damaged keypad record stay in
-the browser that has them.
+Settings live in the browser profile for one origin (scheme, host and port).
+Switching from HTTP to HTTPS, changing ports or using a different hostname
+gives the page a separate set. Accounts using the same browser profile and
+origin share these preferences. Game-specific entries use the full picker
+path, so keep the folder and filename the same when moving games.
 
-An import asks first, writes the file's settings over this browser's, leaves
-those the file does not hold, and opens the page again, which is when every
-setting is read. It reads only setting keys with string values of bounded size
-from a file of at most 1 MiB, refuses a newer version, and refuses a `.wfs`
-save backup, saying it is a game's save backup. A game's saves are not settings:
-they are on the server and travel from the game picker, one game at a time.
+In the picker's **백업** panel, use **내보내기** and **가져오기** under
+settings to transfer `wfeature-settings.json` (`format: "wfeature-settings"`,
+`version: 1`). It includes the following preferences.
+
+- Shared keypad type and layout, keyboard and gamepad mappings, music and
+  effects volumes, and each game's independent choices for controls and
+  volume. Switching back to shared values preserves earlier game-specific
+  edits in the browser and in the backup.
+- Each game's screen size and speed, plus audio sync, picture filter,
+  vibration and fullscreen.
+
+The last game picked, the session resume token, device detection flags and
+damaged keypad records stay in the original browser. After confirmation an
+import writes only recognized settings present in the file and reloads the
+page. It rejects files over 1 MiB and newer format versions. See the
+[client settings limits](../web/README.md#page). Transfer server saves
+separately, one game at a time, using a `.wfs` file.
 
 ### Adding a game from the page, and taking it back off
 
@@ -598,7 +596,7 @@ and the styles, and needs only a `games/` directory beside it.
 wfeature-server            desktop server with the embedded player
 games/ktf/<game>.zip       what to play
 ext/<game>.zip             what the page added, and what it may delete
-savedata/<profile>/...     ordinary saves, quick slots and recovery copies
+savedata/<profile>/...     ordinary saves, quick slots, previews and recovery copies
 accounts.sqlite            accounts and logins, created in shared mode
 logs/                      debug reports only
 tls/                       the HTTPS certificate, made at the first start
@@ -675,7 +673,7 @@ separate command because each needs a toolchain the desktop build does not — a
 Android SDK, and Xcode — and a machine with neither must still be able to build
 the desktop archives. See [`mobile.md`](mobile.md).
 
-`-version` prints what a user is running (`wfeature-server 0.1.0 (release)`),
+`-version` prints what a user is running (`wfeature-server 0.7.1 (release)`),
 and the startup log carries it too; a checkout reports `dev`. The version goes
 to stdout and the log to stderr, so `wfeature-server -version | …` reads only
 the answer, which the smoke job and version reports depend on.
@@ -700,7 +698,7 @@ them and the checks, gathers the seven files, runs `make checksums` over all of
 them, runs `make dist-check DISTCHECK_FLAGS=-phones`, and creates the GitHub
 release. **A failure in any build, check or app run publishes nothing**; a
 release missing its APK is the failure this shape prevents. The builds do not
-wait for the checks, because only the publish job needs both. The two app runs
+wait for the checks, because only the publish job needs both. The three app runs
 keep what their scripts wrote under `var/acceptance/` as the run's
 `android-lifecycle`, `ios-gamepad` and `ios-lifecycle` artifacts for a week.
 
@@ -755,10 +753,18 @@ flag from the rest of the folder, which the binary cannot do for itself.
 ## Updating a desktop installation
 
 Save progress and stop all servers running from the extracted folder, including
-shared servers. Run `update.bat` on Windows, `update.command` on macOS or
-`./update.sh` on Linux. Start the server again with the same options. Reload
-any open tabs. A folder from before the updater shipped needs a one-time copy
-of both the new server and its matching update launcher from a release archive.
+shared servers.
+
+- **Upgrading from 0.7.0 or earlier** requires one manual installation.
+  Extract the new release for the same OS and CPU. Copy both the server
+  executable and its matching update launcher into the existing folder.
+- **For subsequent upgrades**, run `update.bat` on Windows, `update.command`
+  on macOS or `./update.sh` on Linux.
+
+Start the server again with the same options and reload any open tabs.
+If an [interrupted update](pwa-acceptance.md#upgrade-from-070-2026-12-27)
+leaves the picker empty or disables the scope controls, reload again
+once the server is reachable. Keep the browser's site data intact.
 
 The launchers use `wfeature-server -update`. Only an explicit local run checks
 for a release. There is no background check, HTTP endpoint, forced shutdown or
@@ -910,19 +916,17 @@ source and build trees.
 | Go server serves index, `games.json`, save API | — | **run ✔** | — |
 | a real game over a session at ~19fps, 13KB frames | — | **run ✔** | — |
 | single release binary serving its embedded client | CI ✔ (smoke) | **run ✔**, CI ✔ (smoke) | CI ✔ (smoke) |
+| desktop updater tests and shared account database checks | CI ✔ (smoke) | CI ✔ (smoke) | CI ✔ (smoke) |
 | a `make dist` archive extracted and launched | cross-compiled ✔ | **run ✔** | cross-compiled ✔ |
 
 Only macOS was executed by hand: the repository is developed on one machine,
 and cross-compiling proves a build, not a run. The CI rows are
 `.github/workflows/checks.yml`: its `suite` job's three suites on Ubuntu, gathered into one `test` check, and its `smoke` job on
-Ubuntu, Windows and macOS runners, which builds only `./cmd/server` there, also
-cross-compiles the Android server on Linux and compiles the iOS library and app
-on macOS. The rest of the tree is compiled for Windows only by cross-compiling. `verify.yml` calls
-`checks.yml` on every pull request and every push to `main`, and `release.yml` calls it before
-it publishes, so no tag can ship a binary that was never started. What the table
-shows is that nothing in the Go tree is platform-specific enough to fail to
-compile or to trip `vet`, and that the paths and process handling the server
-depends on were written for all three.
+Ubuntu, Windows and macOS runners. Each runner builds `./cmd/server`, tests
+`./internal/launcher/update` and runs `web/acceptance/account-database.mjs`.
+Linux also cross-compiles the Android server and macOS compiles the iOS
+library and app. `verify.yml` calls `checks.yml` on every pull request and
+every push to `main`. The publish job in `release.yml` requires those checks.
 
 The `smoke` job builds the release server (`-X main.version=ci`), stages it
 with an empty `games/{ktf,lgt,skt}` tree as an archive does, and checks that it

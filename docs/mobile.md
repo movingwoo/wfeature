@@ -1,7 +1,9 @@
 # The phone builds
 
 Each Android or iOS app runs the personal Go server on loopback and opens
-its page in a web view. To play on a [shared server](running.md#shared-hosting),
+its page in a web view. Installing a new app build updates the embedded
+server. The [desktop updater](running.md#updating-a-desktop-installation)
+applies only to desktop archives. To play on a [shared server](running.md#shared-hosting),
 open the operator's HTTPS address in the phone's browser.
 
 The architecture was already arranged for this: the game runs on the server and
@@ -47,7 +49,7 @@ to the Wi-Fi. Both apps keep the screen on while they run.
 | Data root | the app's external files directory (`getExternalFilesDir`), or its private one when there is none | the app's Documents directory |
 | Server | `libwfeature.so` started with `-addr 127.0.0.1:11541`, `-games`, `-ext`, `-saves`, `-logs` under the root | `appserver.Start` with the root and port 11541 |
 | Layout under the root | `games/`, `ext/`, `savedata/ktf/` (other platforms beside it), `logs/` | the same |
-| Save export | the page calls a JavaScript bridge, which opens the system's create-document picker | the page posts a message, which opens a document picker |
+| Save and settings export | the page calls a JavaScript bridge, which opens the system's create-document picker | the page posts a message, which opens a document picker |
 
 The phone layout has no profile segment under `savedata/`: an app is always a
 release build.
@@ -59,7 +61,9 @@ and the limits of physical-device validation.
 
 Both apps serve the page from `http://127.0.0.1:11541` on every launch. The
 port is part of the page's origin, so keeping it stable lets web view storage
-retain volume, vibration, speed and keypad settings across a cold restart.
+retain shared and game-specific preferences across a cold restart.
+The [settings file](running.md#moving-the-pages-settings) carries both
+sets of preferences as JSON. A game's `.wfs` contains its ordinary saves.
 `mobile/origin_test.go` holds both apps to that port. If another process owns
 it, the app reports a startup failure rather than moving to a new origin and
 appearing to lose its settings. Games and in-game saves remain files in the

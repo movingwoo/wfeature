@@ -4,10 +4,9 @@ The server executes games through `internal/session`; the browser sends input
 and displays frames and audio. `internal/webhost` owns the HTTP and WebSocket
 transport and the encoder. Both the server and the CLI call the same platform
 composition. [Session history](history/session.md) keeps the protocol's
-rationale, earlier measurements and investigations. The server's other HTTP
-routes (`/api/saves`, `/api/savepack`, `/api/games`, `/api/status`,
-`/api/shutdown`, `/api/debug-log`) are described in [running](running.md) and
-[architecture](architecture.md#debug-run-logs).
+rationale, earlier measurements and investigations. See the
+[HTTP routes](../web/README.md#server), [server operation](running.md)
+and [debug run logs](architecture.md#debug-run-logs).
 
 ## Transport
 
@@ -303,14 +302,16 @@ and the same account and save directory as startup restore. During play
 the page adds `&archive_id=<archive_id>` from the session's `started`
 description, the lowercase hexadecimal SHA-256 of the running archive.
 The ID only restricts the lookup. The page hides the in-game preview when
-a host supplies no ID. Responses are never cached. HTTP 204 means the ID
+a host supplies no ID. Responses are never cached. `HEAD` performs the same
+lookup without a body. An unreadable archive returns HTTP 404. HTTP 204 means the ID
 does not match the file at that path or no preview information is available.
 HTTP 200 supplies JSON with `saved_at` in UTC and an optional base64 PNG in
 `image`. The session copies the unscaled frame while guest workers are
 parked. The host fits the copy within 160 × 160 pixels, preserving the
 aspect ratio. The timestamp survives copying the slot with its
 [preview file](architecture.md#envelope-and-slot).
-For older slots the page displays the slot file's modification time.
+Without a matching preview file, the page displays the slot file's
+modification time.
 Loading still performs all validation, including for slots that have a preview.
 
 A checkpoint is execution state only, and the game's own saves come first:

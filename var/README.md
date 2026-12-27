@@ -37,8 +37,12 @@ its executable. See [data root selection](../docs/running.md#a-release-build).
   moves its KTF tree (the other platforms are its siblings), and the CLI's
   `-save` flag moves its tree.
 - In both modes `.wfeature-quicksave/owners/<owner>/` under the platform
-  root holds quick slots and the [most recent recovery copy](../docs/session.md#backup-restore)
-  for each archive. Ordinary `.wfs` exports exclude both.
+  root holds each archive's quick slot, optional
+  [`<archive SHA-256>.preview`](../docs/architecture.md#envelope-and-slot)
+  and [most recent recovery copy](../docs/session.md#backup-restore).
+  Ordinary `.wfs` exports exclude all three. The browser stores its own
+  [settings](../docs/running.md#moving-the-pages-settings) and exports them
+  separately as JSON.
 - `savedata/pending-import/`: save data brought over from another emulator whose
   game this build cannot identify yet. It is kept in the layout it arrived in
   rather than converted, so `wfeature importsaves var/savedata/pending-import`
