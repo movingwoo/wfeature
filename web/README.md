@@ -301,18 +301,19 @@ rules before serving the page or answering an account request.
   volume), `🎬 사운드 싱크` (−500 to +1000 ms: holds the picture or the sound
   back, `av-sync.js`), `🔍 화질` (원본, hq2x, hq3x or hq4x magnification), `📱 화면`,
   `📳 진동`, `⏩ 속도` (0.25배 to 4배, per game), `🎮 키패드 타입` and
-  `🎮 키패드 세부 조정`, `⛶ 전체화면`, `⌨️ 키보드 매핑 변경`, `🕹️ 게임패드 매핑 변경`,
+  `🎮 키패드 세부 조정`, `⌨️ 키보드 매핑 변경`, `🕹️ 게임패드 매핑 변경`, `⛶ 전체화면`,
   `🎯 치트`, `🐞 디버그 로그 저장`, `🔤 문자 입력` and `🔄 재시작`. Both type lists
   (settings and editor) select the same stored type and show whether it was
   edited. The dark-red settings button starts at the first grid cell and can
   move or merge, but exactly one group always holds it, including in Type4.
   Debug reports join the server's runtime evidence with the page's own log.
-- **Per-game controls and volume** — under `이 게임만 따로 설정`, `조작` covers
-  the keypad type and grid, keyboard, standard controller and raw controller
-  bindings. `음량` covers the music and effects sliders. Both start off.
-  Enabling a group directs edits to this game's path. Each unset storage
-  entry inherits its shared value. Disabling the group restores the shared
-  settings and keeps previous edits for the next time it is enabled.
+- **Per-game controls and volume** — each group has its own choice of
+  `전체` (shared, the default) or `이 게임만` (this game only). `음량` covers
+  the music and effects sliders. `조작` covers the keypad type and grid,
+  keyboard, standard controller and raw controller bindings. Selecting
+  `이 게임만` directs edits to this game's path. Each unset storage entry
+  inherits its shared value. Selecting `전체` restores the shared settings
+  and keeps the game's edits for the next time `이 게임만` is selected.
   Selection, startup and reconnection use the selected or running game's
   full path. Taking control reloads stored values even when the path is
   unchanged. A pending picker refresh can no longer reset a running game.

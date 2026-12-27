@@ -244,10 +244,10 @@
             <span>{{settings.title}}</span>
             <button id="settings-close" class="panel-close">{{settings.close}}</button>
           </div>
-          <div class="game-settings" role="group" aria-labelledby="game-settings-title">
-            <span id="game-settings-title">{{settings.per-game}}</span>
-            <label><input id="per-game-controls" type="checkbox" disabled />{{settings.controls}}</label>
-            <label><input id="per-game-volume" type="checkbox" disabled />{{settings.volume}}</label>
+          <div class="settings-scope" role="radiogroup" aria-labelledby="volume-title">
+            <strong id="volume-title">{{settings.volume}}</strong>
+            <label><input id="all-volume" type="radio" name="volume-scope" checked disabled />{{settings.all}}</label>
+            <label><input id="per-game-volume" type="radio" name="volume-scope" disabled />{{settings.per-game}}</label>
           </div>
           <!-- The two sliders are the guest's two sound sources: its MIDI
                sequences, which on these games are the music, and its sampled
@@ -255,6 +255,7 @@
                rather than what they are made of. -->
           <label>{{settings.music}} <input type="range" id="volume-midi" min="0" max="100" value="50" /></label>
           <label>{{settings.effects}} <input type="range" id="volume-pcm" min="0" max="100" value="50" /></label>
+          <hr />
           <!-- Picture against sound (av-sync.js). The page draws a picture
                when it arrives and plays its sound a little later, and an
                output the browser cannot see into — a Bluetooth headset —
@@ -328,6 +329,12 @@
               <option value="4">{{settings.speed.4}}</option>
             </select>
           </label>
+          <hr />
+          <div class="settings-scope" role="radiogroup" aria-labelledby="controls-title">
+            <strong id="controls-title">{{settings.controls}}</strong>
+            <label><input id="all-controls" type="radio" name="controls-scope" checked disabled />{{settings.all}}</label>
+            <label><input id="per-game-controls" type="radio" name="controls-scope" disabled />{{settings.per-game}}</label>
+          </div>
           <label>{{settings.shape}}
             <!-- The shape, here as well as on the keypad screen. It is the one
                  control of the three that is worth reaching without opening
@@ -356,11 +363,6 @@
                two places, which meant changing one of them meant finding out
                which place it was in. -->
           <button id="keypad-arrange-open" class="panel-button">{{settings.arrange}}</button>
-          <!-- 전체화면 puts the keypad away and gives the game screen the
-               window: for a game controller or a keyboard, the keypad is only
-               what keeps the screen small. The label says which way a press
-               goes; app.js keeps it true. -->
-          <button id="fullscreen-toggle" class="panel-button" aria-pressed="false">{{fullscreen.enter}}</button>
           <!-- Only where there is a keyboard to press: on a phone this is a
                list of keys nobody can reach, in a panel that has to stay short
                enough for a thumb. It starts hidden everywhere and app.js
@@ -387,6 +389,12 @@
             <button id="pad-bindings-reset" class="panel-button">{{pad.reset}}</button>
           </details>
 
+          <hr />
+          <!-- 전체화면 puts the keypad away and gives the game screen the
+               window: for a game controller or a keyboard, the keypad is only
+               what keeps the screen small. The label says which way a press
+               goes; app.js keeps it true. -->
+          <button id="fullscreen-toggle" class="panel-button" aria-pressed="false">{{fullscreen.enter}}</button>
           <button id="cheat-toggle" class="panel-button hidden">{{settings.cheat}}</button>
           <button id="debug-log" class="panel-button hidden">{{settings.debug-log}}</button>
           <button id="text-input-toggle" class="panel-button hidden">{{settings.text-input}}</button>

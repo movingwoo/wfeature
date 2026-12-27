@@ -229,15 +229,32 @@ try {
   await refuseStart("checkpoint.refused.missing");
   check("missing quicksave leaves the picker usable without a normal launch");
 
-  const controls = page.locator("#per-game-controls");
-  const volume = page.locator("#per-game-volume");
+  const scope = group => page.getByRole("radiogroup", { name: phrase(group), exact: true });
+  const controls = scope("settings.controls");
+  const volume = scope("settings.volume");
+  const all = group => group.getByRole("radio", { name: phrase("settings.all"), exact: true });
+  const perGame = group => group.getByRole("radio", { name: phrase("settings.per-game"), exact: true });
+  for (const group of [controls, volume]) {
+    assert.equal(await group.getByRole("radio").count(), 2);
+    assert.equal(await all(group).isChecked(), true);
+    assert.equal(await perGame(group).isChecked(), false);
+  }
+  // Simulate a browser that rejects :has() in selectors and feature queries.
+  const fallback = await context.newPage();
+  const css = await (await page.request.get(`${origin}/style.css`)).text();
+  await fallback.setContent(await volume.evaluate(group => group.outerHTML));
+  await fallback.addStyleTag({ content: css.replaceAll(":has(", ":unsupported(") });
+  assert.equal(await all(fallback).evaluate(input => getComputedStyle(input).opacity), "1");
+  await fallback.close();
   const midi = page.locator("#volume-midi"), pcm = page.locator("#volume-pcm");
   const shape = page.locator("#keypad-shape-settings");
   const keyboard = page.locator("#key-bindings-list .key-binding-code").last();
   const pad = page.locator('#pad-bindings-list select[data-input="b0"]');
   const levels = async () => [await midi.inputValue(), await pcm.inputValue()];
-  await controls.check();
-  await volume.check();
+  await perGame(controls).check();
+  assert.equal(await all(volume).isChecked(), true);
+  await perGame(volume).tap();
+  assert.equal(await all(volume).isChecked(), false);
   await shape.selectOption("type3");
   await midi.fill("0");
   await pcm.fill("83");
@@ -253,8 +270,8 @@ try {
   });
   const bound = await keyboard.textContent();
   await page.selectOption("#game-select", "games/library/sgs.zip");
-  assert.equal(await controls.isChecked(), false);
-  assert.equal(await volume.isChecked(), false);
+  assert.equal(await all(controls).isChecked(), true);
+  assert.equal(await all(volume).isChecked(), true);
   assert.deepEqual(await levels(), ["50", "50"]);
   assert.notEqual(await keyboard.textContent(), bound);
   assert.equal(await pad.inputValue(), "OK");
@@ -265,9 +282,12 @@ try {
   assert.equal(await pad.inputValue(), "5");
   assert.deepEqual(await levels(), ["0", "83"]);
   await shape.selectOption("type1");
-  await volume.uncheck();
+  await all(volume).check();
+  assert.equal(await perGame(controls).isChecked(), true);
   assert.deepEqual(await levels(), ["50", "50"]);
-  await volume.check();
+  await all(volume).press("ArrowRight");
+  assert.equal(await perGame(volume).isChecked(), true);
+  assert.deepEqual(await levels(), ["0", "83"]);
   check("game-specific controls and two volume sliders switch independently and retain edits");
 
   for (const [kind, initial, changed] of [["java", [18, 52, 86], [101, 67, 33]], ["sgs", [255, 255, 255], [0, 0, 0]]]) {
@@ -374,7 +394,8 @@ try {
     await settings();
     assert.equal(await page.locator("#game-speed").inputValue(), "2");
     assert.equal(await page.evaluate(path => localStorage.getItem(`wfeature:speed:${path}`), path), "2");
-    assert.equal(await controls.isChecked(), kind === "java");
+    assert.equal(await perGame(controls).isChecked(), kind === "java");
+    assert.equal(await perGame(volume).isChecked(), kind === "java");
     assert.deepEqual(await levels(), kind === "java" ? ["0", "83"] : ["50", "50"]);
     assert.equal(await pad.inputValue(), kind === "java" ? "5" : "OK");
     assert.equal(await preview("#settings-panel", initial), savedAt);
