@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -63,6 +64,14 @@ func install(ctx context.Context, client *http.Client, held *os.File, current st
 	entry, err := os.Lstat(server)
 	if err != nil || !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
 		return errors.New("expected a regular server executable")
+	}
+	// A Unix launcher can start before another updater replaces the file
+	// and acquire the lock afterwards. Windows already checked the private
+	// copy against the locked file before entering install.
+	if runtime.GOOS != "windows" {
+		if err := checkVersion(ctx, server, current); err != nil {
+			return fmt.Errorf("check installed server (run update again): %w", err)
+		}
 	}
 	fmt.Fprintf(out, "Installed: %s (%s/%s). Checking GitHub for updates...\n", current, runtime.GOOS, runtime.GOARCH)
 	manifest, err := download(ctx, client, releases+"latest/download/SHA256SUMS", maxManifest)
@@ -118,11 +127,16 @@ func install(ctx context.Context, client *http.Client, held *os.File, current st
 }
 
 func stage(ctx context.Context, path string, mode os.FileMode, next release, archive []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	err = extract(archive, next.name, f)
+	if err == nil && runtime.GOOS != "windows" {
+		// Creation applies the updater's umask, which may exclude the
+		// account that normally runs the server.
+		err = f.Chmod(mode.Perm())
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -133,14 +147,28 @@ func stage(ctx context.Context, path string, mode os.FileMode, next release, arc
 	if closed != nil {
 		return closed
 	}
-	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	got, err := exec.CommandContext(probe, path, "-version").Output()
-	if err != nil {
+	if err := checkVersion(ctx, path, next.version); err != nil {
 		return fmt.Errorf("check new server: %w", err)
 	}
-	if strings.TrimSpace(string(got)) != "wfeature-server "+next.version+" (release)" {
-		return fmt.Errorf("new server did not report release %s", next.version)
+	return nil
+}
+
+func checkVersion(ctx context.Context, path, version string) error {
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probe, path, "-version")
+	// A normal launch may override a handset setting with -number. The
+	// version probe has no handset, including when probing older releases.
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, "WFEATURE_PHONE_NUMBER")
+	})
+	got, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(got)) != "wfeature-server "+version+" (release)" {
+		return fmt.Errorf("server did not report release %s", version)
 	}
 	return nil
 }

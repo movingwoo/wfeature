@@ -32,6 +32,11 @@ func lock(path string, exclusive bool) (*os.File, error) {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, errBusy
 		}
+		// Only an unsupported flock makes updates impossible for every
+		// account. A permission or resource failure may affect just this run.
+		if !exclusive && (errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return f, nil

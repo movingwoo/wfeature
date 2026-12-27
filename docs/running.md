@@ -765,6 +765,13 @@ for a release. There is no background check, HTTP endpoint, forced shutdown or
 automatic restart. Development builds, debug builds and phone apps do not use
 this path. A release stamp has three numeric components. An installed
 `-pre` or `-rc` preview can also advance to the final release of that version.
+Pass no arguments to the launcher. Even a repeated `-update=false` is
+rejected so the launcher cannot accidentally start the server.
+
+On macOS and Linux the server account needs read and execute permission on
+the executable. The updater checks the version again after locking the file.
+If the installed version changed, run the launcher again. Each version check
+ignores `WFEATURE_PHONE_NUMBER` and has a 10-second deadline.
 
 1. Read [the latest release's SHA256SUMS](https://github.com/movingwoo/wfeature/releases/latest/download/SHA256SUMS).
    Require one matching desktop archive for the running binary's OS and CPU.
@@ -774,7 +781,8 @@ this path. A release stamp has three numeric components. An installed
    Compare SHA-256 before opening the archive. This trusts the project's GitHub
    release and its checksum list together. There is no separate publisher signature.
 3. Stage only the exact regular server file in a private directory beside the
-   installed copy. Run its `-version` with a 10-second deadline and require the
+   installed copy. Restore the original Unix permission bits even under a
+   restrictive umask. Require the staged server's `-version` to report the
    advertised release. Replace the installed executable with a same-filesystem
    rename. A failed download, checksum or probe leaves the installed binary in
    place. The updater keeps no rollback copy and does not change the scripts,

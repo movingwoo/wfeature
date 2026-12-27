@@ -118,6 +118,16 @@ and TLS data. This used a newly built updater with an older stamp. The actual
 `0.7.0` binary predates the flag and rejected it. Windows and Linux execution
 remained for the native CI jobs.
 
+On 2026-12-27 the macOS arm64 launcher refused to update a server started
+by its usual name, a symlink or a differently capitalized name. An execute-only
+copy failed to start. In 20 runs where a newer server replaced the old one
+before the updater acquired its lock, the old updater stopped before the
+network request and the newer executable retained its hash. Use a fresh file
+and rename it into place for each trial. Overwriting an executable in place
+during test setup triggered a macOS code signature rejection before startup.
+The published `0.7.0` server installed and restarted with mode `0755` after
+the updater ran under umask `077` with an invalid `WFEATURE_PHONE_NUMBER`.
+
 ## Test boundaries
 
 | Area | Main evidence |

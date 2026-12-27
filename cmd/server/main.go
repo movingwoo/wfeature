@@ -140,8 +140,17 @@ func run(arguments []string, answer, output *os.File) error {
 	if err := flags.Parse(arguments); err != nil {
 		return err
 	}
-	if *installUpdate {
-		if len(arguments) != 1 {
+	numberChosen := os.Getenv("WFEATURE_PHONE_NUMBER") != ""
+	bindRequested, updateRequested := false, false
+	flags.Visit(func(f *flag.Flag) {
+		numberChosen = numberChosen || f.Name == "number"
+		bindRequested = bindRequested || f.Name == "bind-personal-saves"
+		updateRequested = updateRequested || f.Name == "update"
+	})
+	// The launcher supplies -update first. Even a second flag that sets
+	// it to false must never turn that invocation into a server start.
+	if updateRequested {
+		if len(arguments) != 1 || !*installUpdate {
 			return errors.New("-update takes no other arguments")
 		}
 		if backend.BuildProfile() != "release" {
@@ -151,12 +160,6 @@ func run(arguments []string, answer, output *os.File) error {
 		defer cancel()
 		return update.Run(ctx, version, answer)
 	}
-	numberChosen := os.Getenv("WFEATURE_PHONE_NUMBER") != ""
-	bindRequested := false
-	flags.Visit(func(f *flag.Flag) {
-		numberChosen = numberChosen || f.Name == "number"
-		bindRequested = bindRequested || f.Name == "bind-personal-saves"
-	})
 	if numberChosen {
 		if err := wipic.SetSubscriberNumber(*number); err != nil {
 			return err

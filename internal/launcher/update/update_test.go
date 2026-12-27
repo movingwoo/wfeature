@@ -21,7 +21,15 @@ import (
 // a compiler invocation, or a prebuilt executable in the repository.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "-version" {
-		fmt.Println("wfeature-server 0.10.0 (release)")
+		if _, set := os.LookupEnv("WFEATURE_PHONE_NUMBER"); set {
+			fmt.Fprintln(os.Stderr, "version probe inherited the handset setting")
+			os.Exit(1)
+		}
+		version := "0.10.0"
+		if stamp, err := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "fixture-version")); err == nil {
+			version = string(stamp)
+		}
+		fmt.Printf("wfeature-server %s (release)\n", version)
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "-update" {
@@ -47,6 +55,11 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestInstall(t *testing.T) {
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+	default:
+		t.Skip("no desktop archive for this system")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +87,11 @@ func TestInstall(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
 			server := filepath.Join(dir, executable)
-			if err := os.WriteFile(server, []byte("original"), 0o755); err != nil {
+			if test.name == "upgrade" {
+				t.Setenv("WFEATURE_PHONE_NUMBER", "invalid")
+			}
+			original := []byte("#!/bin/sh\necho 'wfeature-server " + test.current + " (release)'\n")
+			if err := os.WriteFile(server, original, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			for _, item := range []string{"games", "ext", "savedata", "tls"} {
@@ -130,7 +147,7 @@ func TestInstall(t *testing.T) {
 				t.Fatalf("expected %q in %v", test.failure, err)
 			}
 			got, err := os.ReadFile(server)
-			want := []byte("original")
+			want := original
 			if test.changed {
 				want = program
 			}
@@ -193,6 +210,9 @@ func TestPackagedLauncher(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture-version"), []byte("0.9.9"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for from, to := range map[string]string{exe: name, filepath.Join("..", "..", "..", "packaging", system, launcher): launcher} {
 		data, err := os.ReadFile(from)
 		if err != nil {
@@ -230,11 +250,11 @@ func TestPackagedLauncher(t *testing.T) {
 		cmd = exec.CommandContext(ctx, "cmd.exe", "/d", "/c", launcher)
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "TEST_RELEASE="+repo)
+	cmd.Env = append(os.Environ(), "TEST_RELEASE="+repo, "WFEATURE_PHONE_NUMBER=invalid")
 	if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("Updated W-Feature to 0.10.0")) {
 		t.Fatalf("launcher: %v, %s", err, out)
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
 		t.Errorf("launcher left unexpected files %v, %v", entries, err)
 	}
 }

@@ -299,7 +299,11 @@ func TestUpdateDoesNotStartADevelopmentServer(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("WFEATURE_ADDR", "invalid")
 	t.Setenv("WFEATURE_PHONE_NUMBER", "invalid")
-	for _, args := range [][]string{{"-update"}, {"-update", "elsewhere"}} {
+	for _, args := range [][]string{
+		{"-update"}, {"-update", "elsewhere"},
+		{"-update", "-update=false"}, {"--update=true", "--update=false"},
+		{"-update", "-version"}, {"-update=false", "-update"},
+	} {
 		err := run(args, os.Stdout, os.Stderr)
 		if err == nil || !strings.Contains(err.Error(), "update") {
 			t.Errorf("%v: expected an update refusal, got %v", args, err)

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -23,12 +22,12 @@ func HoldServer() (*os.File, error) {
 		return nil, nil
 	}
 	path, err := os.Executable()
-	if err != nil || filepath.Base(path) != "wfeature-server" {
-		return nil, nil
+	if err != nil {
+		return nil, fmt.Errorf("locate server for update lock: %w", err)
 	}
 	f, err := lock(path, false)
-	if errors.Is(err, errBusy) {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("lock running server: %w", err)
 	}
 	return f, nil
 }

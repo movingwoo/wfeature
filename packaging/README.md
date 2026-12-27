@@ -53,9 +53,14 @@ stop with a usage error if only the new script was copied. The update logic
 ships inside the server so the next upgrade uses the new implementation.
 
 On macOS and Linux each packaged server holds a shared lock on its executable
-through shutdown. Updating takes an exclusive lock on that file. This also
-covers non-default ports and Unix sockets without a process list or a state
-file. On Windows the batch file runs a private copy from a temporary child
+through shutdown, including when started through an alias. An unreadable
+executable or a busy lock prevents startup. A filesystem without `flock`
+support allows serving and refuses updates. Updating takes an exclusive
+lock on the file and verifies its version against the running updater before
+contacting GitHub. This also covers non-default ports and Unix sockets without
+a process list or a state file.
+
+On Windows the batch file runs a private copy from a temporary child
 directory, so the installed executable is free for replacement. The copy
 requires write access to the original, checks that both files match, and
 releases its handle just before the rename. The batch file then removes the
