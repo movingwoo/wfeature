@@ -191,6 +191,24 @@ try {
   await expectSent([`+${KEY(5)}`, `-${KEY(5)}`], "a rebind while held releases the key the press sent");
   result.checks.push("rebinding from the panel, stored, safe while held");
 
+  const perGame = page.locator("#per-game-controls");
+  const face = page.locator('#pad-bindings-list select[data-input="b0"]');
+  await perGame.check();
+  assert.equal(await face.inputValue(), "CLR");
+  await face.selectOption("3");
+  await button(0, 1);
+  await perGame.uncheck();
+  assert.equal(await face.inputValue(), "CLR");
+  await button(0, 0);
+  await expectSent([`+${KEY(3)}`, `-${KEY(3)}`], "switching scope releases the old action exactly once");
+  await button(0, 1);
+  await button(0, 0);
+  await expectSent([`+${CLR}`, `-${CLR}`], "the common mapping is active again");
+  await perGame.check();
+  assert.equal(await face.inputValue(), "3");
+  await perGame.uncheck();
+  result.checks.push("per-game controller edits survive switching back to the common binding while held");
+
   await button(9, 1);
   assert.equal(await page.locator("#settings-panel").evaluate(e => e.classList.contains("visible")), false);
   await button(9, 0);

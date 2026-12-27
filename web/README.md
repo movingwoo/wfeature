@@ -162,6 +162,9 @@ rules before serving the page or answering an account request.
   **퀵세이브로 시작** after a server restart. It loads the selected archive's
   saved screen and state directly. A missing or incompatible slot reports a
   refusal. **실행** always requests ordinary startup.
+  The picker and the running game's settings show the latest saved picture
+  and local time. Older slots display only the file time. A change of game
+  or account clears the card and cancels the previous request.
   A successful load shows `퀵세이브 시점으로 돌아갔습니다.`: the game is back at the
   quick save, and its ordinary saves are left as they are (the load first
   stores what the running game had written and not yet stored). A refusal shows
@@ -304,6 +307,22 @@ rules before serving the page or answering an account request.
   edited. The dark-red settings button starts at the first grid cell and can
   move or merge, but exactly one group always holds it, including in Type4.
   Debug reports join the server's runtime evidence with the page's own log.
+- **Per-game controls and volume** — under `이 게임만 따로 설정`, `조작` covers
+  the keypad type and grid, keyboard, standard controller and raw controller
+  bindings. `음량` covers the music and effects sliders. Both start off.
+  Enabling a group directs edits to this game's path. Each unset storage
+  entry inherits its shared value. Disabling the group restores the shared
+  settings and keeps previous edits for the next time it is enabled.
+  Selection, startup and reconnection use the selected or running game's
+  full path. Taking control reloads stored values even when the path is
+  unchanged. A pending picker refresh can no longer reset a running game.
+  Switching controls releases held inputs and cancels key capture.
+  Edits to a grid protected by its size or version stay in this tab,
+  separately for shared settings and each game. The original stays intact.
+  The browser's settings backup includes both switches and the stored edits.
+  Exports and imports are limited to 1 MiB and 4,096 settings. Each key
+  allows 8,192 UTF-16 code units including its prefix and escaped path.
+  An overlong setting key stops the export to avoid a partial backup.
 - **Cheat panel (`🎯 치트`)** — a progressive memory search over the running
   game: type and endianness, the value filters, undo/reset, a freeze list whose
   values stay editable, write watching, and saving or loading a cheat table.
@@ -356,6 +375,8 @@ rules before serving the page or answering an account request.
   | Key | What |
   |---|---|
   | `wfeature:lastGame` | the last game played |
+  | `wfeature:perGame:controls:<game>`, `wfeature:perGame:volume:<game>` | independent switches (`1` for game-specific edits, `0` or absent for shared settings) |
+  | `wfeature:<setting>:<game>` | overrides for `keypadLayout`, `keypadGridV2`, `keyBindings`, `padBindings`, `padBindingsRaw`, `volume:midi` and `volume:pcm` |
   | `wfeature:screen-choice:<game>`, `wfeature:speed:<game>` | the per-game screen (`auto` or a size) and speed (the old shared `wfeature:speed` is no longer read) |
   | `wfeature:screen:<game>` | the screen an earlier page kept, read for a game with no `screen-choice` entry; that page wrote it only when a player changed the menu, so every size it holds, 240x320 included, stays a choice |
   | `wfeature:frameScale` | `🔍 화질` |
@@ -586,6 +607,10 @@ quick slots are private. The game list and archive responses carry
   an archive from the page (at most 32 MiB, written atomically), or remove one
   the page added. Nothing under `-games` can be removed this way. See
   [`../docs/running.md`](../docs/running.md#adding-a-game-from-the-page-and-taking-it-back-off).
+- `GET /api/checkpoint/preview?game=<path>` — the selected archive's
+  [quick-save timestamp and optional image](../docs/session.md#checkpoints).
+  During play the page also sends the session's `archive_id` to exclude
+  a different archive uploaded at the same path.
 - `GET` / `POST /api/savepack?game=<path>` — export one game's saves as a `.wfs`
   container or import one (64 MiB of payload plus the 50-byte header).
   `POST /api/savepack/preview?game=<path>` returns a comparison and the token

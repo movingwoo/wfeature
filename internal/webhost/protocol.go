@@ -259,6 +259,7 @@ type vibrateMessage struct {
 type startedMessage struct {
 	Authentication backend.AuthenticationStatus `json:"authentication"`
 	Game           string                       `json:"game,omitempty"`
+	ArchiveID      string                       `json:"archive_id,omitempty"`
 	Platform       string                       `json:"platform"`
 	AID            string                       `json:"aid,omitempty"`
 	PID            string                       `json:"pid,omitempty"`

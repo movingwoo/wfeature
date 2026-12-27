@@ -163,7 +163,22 @@ func (saved checkpointSessionState) validate() (keypad.Pad, keypad.Repeat, error
 // Nothing the game has not issued is written. When the store refuses, the
 // capture is refused with backend.ErrCheckpointSaveWrite and the game keeps
 // running with its writes still pending.
-func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error) {
+func (s *Session) CaptureCheckpoint(ctx context.Context) ([]byte, error) {
+	return s.captureCheckpoint(ctx, nil)
+}
+
+// CaptureCheckpointWithFrame also copies the last presented picture while
+// guest workers are parked. The frame is empty before the first presentation.
+func (s *Session) CaptureCheckpointWithFrame(ctx context.Context) ([]byte, backend.Frame, error) {
+	var frame backend.Frame
+	data, err := s.captureCheckpoint(ctx, &frame)
+	if err != nil {
+		return nil, backend.Frame{}, err
+	}
+	return data, frame, nil
+}
+
+func (s *Session) captureCheckpoint(ctx context.Context, frame *backend.Frame) (data []byte, err error) {
 	if s == nil || !s.Running() {
 		return nil, ErrNotRunning
 	}
@@ -185,6 +200,9 @@ func (s *Session) CaptureCheckpoint(ctx context.Context) (data []byte, err error
 			shared, err := s.captureCheckpointSession()
 			if err != nil {
 				return nil, err
+			}
+			if frame != nil {
+				*frame = s.engine.checkpointFrame()
 			}
 			return backend.EncodeCheckpointRecord(shared)
 		}

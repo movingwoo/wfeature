@@ -83,6 +83,10 @@
                 <button id="game-quick-start" class="game-add" disabled>{{picker.quick-start}}</button>
               </div>
             </div>
+            <figure id="checkpoint-preview" class="checkpoint-preview" hidden>
+              <img alt="{{checkpoint.preview}}" hidden />
+              <figcaption>{{checkpoint.last-save}}<time></time></figcaption>
+            </figure>
             <!-- A title packaged for another phone shows it as a picture cut
                  off at an edge or a band of empty screen beside it, and
                  nothing on the game says the screen is a setting. The default
@@ -239,6 +243,11 @@
           <div class="panel-header">
             <span>{{settings.title}}</span>
             <button id="settings-close" class="panel-close">{{settings.close}}</button>
+          </div>
+          <div class="game-settings" role="group" aria-labelledby="game-settings-title">
+            <span id="game-settings-title">{{settings.per-game}}</span>
+            <label><input id="per-game-controls" type="checkbox" disabled />{{settings.controls}}</label>
+            <label><input id="per-game-volume" type="checkbox" disabled />{{settings.volume}}</label>
           </div>
           <!-- The two sliders are the guest's two sound sources: its MIDI
                sequences, which on these games are the music, and its sampled

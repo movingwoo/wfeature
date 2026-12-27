@@ -300,7 +300,9 @@ const fail = (error) => ({ ok: false, error });
 export const createKeypadLayout = (
   storage = local,
   layoutKey = "wfeature:keypadLayout",
+  drafts,
 ) => {
+  const scope = storage?.scope?.() ?? "";
   let status = { saved: true, reason: "" },
     backup = null,
     protectedRecord = false;
@@ -377,17 +379,31 @@ export const createKeypadLayout = (
       }
     }
   }
+  // Only grids that cannot replace their source need a tab-local draft.
+  // Read the shape and any newly usable grid from storage on every return.
+  if (protectedRecord || backup !== null) {
+    const draft = drafts?.get(scope);
+    if (draft) {
+      for (const [name, grid] of draft) layouts.set(name, grid);
+      if (!protectedRecord) status = { saved: false, reason: "storage" };
+    }
+  } else drafts?.delete(scope);
   const persist = () => {
-    if (protectedRecord) return;
+    if (protectedRecord) {
+      drafts?.set(scope, layouts);
+      return;
+    }
     // Keep the source before replacing a damaged record. Failed backups leave
     // it intact and retain the new edit only in this page's model.
     if (backup !== null) {
       if (!write(`${GRID_KEY}Backup`, backup)) {
+        drafts?.set(scope, layouts);
         status = { saved: false, reason: "storage" };
         return;
       }
       backup = null;
     }
+    drafts?.delete(scope);
     const layoutsRecord = Object.fromEntries(
       shapes.map((name) => [
         name,

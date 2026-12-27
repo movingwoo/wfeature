@@ -56,7 +56,9 @@ export const initKeypadEditor = ({
   board.dataset.columns = COLUMNS;
   board.dataset.rows = ROWS;
   const window = document.defaultView;
-  const layout = createKeypadLayout(storage);
+  const drafts = new Map();
+  const loadLayout = () => createKeypadLayout(storage, undefined, drafts);
+  let layout = loadLayout();
   const byId = (id) => document.getElementById(id);
   const hint = byId("keypad-arrange-hint"),
     keyList = byId("keypad-arrange-keys");
@@ -424,4 +426,10 @@ export const initKeypadEditor = ({
     measure();
   }).observe(board);
   draw();
+  return () => {
+    layout = loadLayout();
+    multiple = false;
+    clearSelection();
+    draw();
+  };
 };

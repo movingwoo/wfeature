@@ -106,6 +106,18 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, hasTouch: true });
   await context.addInitScript(() => {
     window.checkpointProbe = { events: [], sent: [] };
+    // Hold either an upload response or its list refresh across startup.
+    // Wrap fetch here so service workers cannot bypass the delay.
+    const send = window.fetch.bind(window);
+    window.fetch = async (url, options) => {
+      const response = await send(url, options);
+      if (checkpointProbe.hold && String(url).startsWith(checkpointProbe.hold)) {
+        await new Promise(resolve => { checkpointProbe.release = resolve; });
+        checkpointProbe.hold = "";
+        if (url === "games.json") return new Response(null, { status: 503 });
+      }
+      return response;
+    };
     const NativeSocket = window.WebSocket;
     window.WebSocket = class extends NativeSocket {
       constructor(...args) {
@@ -163,6 +175,22 @@ try {
       await page.locator('button[data-key="SETTINGS"]').click();
     }
   };
+  const preview = async (parent, expected) => {
+    const card = page.locator(parent + " #checkpoint-preview");
+    await card.waitFor({ state: "visible" });
+    const saved = await card.evaluate(async element => {
+      const time = element.querySelector("time");
+      const image = element.querySelector("img");
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return { pixel: [...context.getImageData(10, 10, 1, 1).data], stamp: time.dateTime, label: time.textContent };
+    });
+    assert.deepEqual(saved.pixel, [...expected, 255]);
+    assert.ok(saved.label && Number.isFinite(Date.parse(saved.stamp)));
+    return saved.stamp;
+  };
   await page.goto(origin);
   await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
   await settings();
@@ -201,6 +229,47 @@ try {
   await refuseStart("checkpoint.refused.missing");
   check("missing quicksave leaves the picker usable without a normal launch");
 
+  const controls = page.locator("#per-game-controls");
+  const volume = page.locator("#per-game-volume");
+  const midi = page.locator("#volume-midi"), pcm = page.locator("#volume-pcm");
+  const shape = page.locator("#keypad-shape-settings");
+  const keyboard = page.locator("#key-bindings-list .key-binding-code").last();
+  const pad = page.locator('#pad-bindings-list select[data-input="b0"]');
+  const levels = async () => [await midi.inputValue(), await pcm.inputValue()];
+  await controls.check();
+  await volume.check();
+  await shape.selectOption("type3");
+  await midi.fill("0");
+  await pcm.fill("83");
+  await pcm.blur();
+  await page.keyboard.press("v");
+  await page.locator("#key-bindings summary").click();
+  await keyboard.click();
+  await page.keyboard.press("v");
+  await page.locator("#key-bindings summary").click();
+  await pad.evaluate(select => {
+    select.value = "5";
+    select.dispatchEvent(new Event("change"));
+  });
+  const bound = await keyboard.textContent();
+  await page.selectOption("#game-select", "games/library/sgs.zip");
+  assert.equal(await controls.isChecked(), false);
+  assert.equal(await volume.isChecked(), false);
+  assert.deepEqual(await levels(), ["50", "50"]);
+  assert.notEqual(await keyboard.textContent(), bound);
+  assert.equal(await pad.inputValue(), "OK");
+  assert.equal(await shape.inputValue(), "type1");
+  await page.selectOption("#game-select", "games/library/java.zip");
+  assert.equal(await shape.inputValue(), "type3");
+  assert.equal(await keyboard.textContent(), bound);
+  assert.equal(await pad.inputValue(), "5");
+  assert.deepEqual(await levels(), ["0", "83"]);
+  await shape.selectOption("type1");
+  await volume.uncheck();
+  assert.deepEqual(await levels(), ["50", "50"]);
+  await volume.check();
+  check("game-specific controls and two volume sliders switch independently and retain edits");
+
   for (const [kind, initial, changed] of [["java", [18, 52, 86], [101, 67, 33]], ["sgs", [255, 255, 255], [0, 0, 0]]]) {
     await page.locator("#game-select").selectOption(`games/library/${kind}.zip`);
     await page.locator("#game-start").click();
@@ -211,10 +280,12 @@ try {
     assert.equal(started.started.can_checkpoint, true);
     assert.equal(started.started.has_checkpoint ?? false, false);
     assert.equal(await load.isDisabled(), true);
+    assert.equal(await page.locator("#checkpoint-preview").isVisible(), false);
     const savedFrame = await snapshot();
     await save.click();
     await page.waitForFunction(text => document.querySelector("#checkpoint-status").textContent === text, phrase("checkpoint.saved"));
     assert.equal(await load.isDisabled(), false);
+    const savedAt = await preview("#settings-panel", initial);
     const identity = digest(join(games, "library", `${kind}.zip`));
     const slots = files(saves).filter(file => file.endsWith(`/${identity}.v3.wfq`));
     assert.equal(slots.length, 1);
@@ -303,6 +374,10 @@ try {
     await settings();
     assert.equal(await page.locator("#game-speed").inputValue(), "2");
     assert.equal(await page.evaluate(path => localStorage.getItem(`wfeature:speed:${path}`), path), "2");
+    assert.equal(await controls.isChecked(), kind === "java");
+    assert.deepEqual(await levels(), kind === "java" ? ["0", "83"] : ["50", "50"]);
+    assert.equal(await pad.inputValue(), kind === "java" ? "5" : "OK");
+    assert.equal(await preview("#settings-panel", initial), savedAt);
     result.fixtures[kind].resumedSpeed = resumed.started.speed;
     await page.screenshot({ path: join(output, `${kind}-reconnected.png`) });
     check(`${kind}: page reconnect keeps later speed, static pixels and ordinary saves`);
@@ -312,6 +387,9 @@ try {
     await page.locator("#confirm-accept").click();
     await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
 
+    assert.equal(await preview("#prestart", initial), savedAt);
+    await page.screenshot({ path: join(output, `${kind}-picker.png`) });
+    check(kind + " preview matches the saved picture and time in play, after reconnect and in the picker");
     writeFileSync(slots[0], damaged);
     await refuseStart("checkpoint.refused.damaged");
     writeFileSync(slots[0], slot);
@@ -323,7 +401,8 @@ try {
     assert.equal(loaded?.started.restored, true);
     assert.equal(loaded.started.game, path);
     assert.deepEqual(ordinarySaves(), ordinary);
-    await page.keyboard.press("1");
+    const action = kind === "java" ? "v" : "Space";
+    await page.keyboard.press(action);
     await waitForFrame(changedFrame);
     check(kind + " picker refuses a damaged slot and starts a valid one with working input");
     await settings();
@@ -331,6 +410,60 @@ try {
     await page.locator("#confirm-accept").click();
     await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
   }
+  const java = "games/library/java.zip";
+  const blue = [18, 52, 86];
+  await page.selectOption("#game-select", java);
+  await shape.selectOption("type3");
+  await midi.fill("74");
+  for (const hold of ["games.json", "api/games?"]) {
+    await page.evaluate(hold => {
+      checkpointProbe.hold = hold;
+      delete checkpointProbe.release;
+    }, hold);
+    await page.locator("#game-file").setInputFiles(join(games, "library", "sgs.zip"));
+    await page.waitForFunction(() => checkpointProbe.release !== undefined);
+    if (hold === "games.json") await page.locator("#status-close").click();
+    await quick.click();
+    await color(blue);
+    const stamp = await preview("#settings-panel", blue);
+    await page.evaluate(() => checkpointProbe.release());
+    await page.waitForFunction(() => !document.querySelector("#game-add").disabled);
+    if (hold === "api/games?") await page.locator("#status-close").click();
+    assert.equal(await shape.inputValue(), "type3");
+    assert.deepEqual(await levels(), ["74", "83"]);
+    assert.equal(await page.locator("#settings-panel #checkpoint-preview time").getAttribute("datetime"), stamp);
+    if (hold === "games.json") {
+      await page.locator("#restart").click();
+      await page.locator("#confirm-accept").click();
+      await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
+    }
+  }
+  check("late list failure and late upload leave the live game's controls, volume and preview intact");
+
+  const other = await context.newPage();
+  await other.goto(origin);
+  await other.locator("#session-takeover").click();
+  await other.locator("#settings-panel #checkpoint-preview").waitFor();
+  await other.locator("#keypad-shape-settings").selectOption("type2");
+  await other.locator("#volume-midi").fill("0");
+  await page.locator("#session-takeover").click();
+  await preview("#settings-panel", blue);
+  assert.equal(await shape.inputValue(), "type2");
+  assert.deepEqual(await levels(), ["0", "83"]);
+  await other.close();
+  check("taking back the same game applies the other tab's edits");
+
+  // Both archives have slots. Replace the running game's file and save
+  // again. The picker can see the other slot but the live game cannot.
+  copyFileSync(join(games, "library", "sgs.zip"), join(games, "library", "java.zip"));
+  const response = page.waitForResponse(reply => reply.url().includes("api/checkpoint/preview?"));
+  await page.locator('button[data-key="QUICK_SAVE"]').first().click();
+  assert.equal((await response).status(), 204);
+  assert.equal(await page.locator("#checkpoint-preview").isVisible(), false);
+  await page.locator("#restart").click();
+  await page.locator("#confirm-accept").click();
+  await preview("#prestart", [255, 255, 255]);
+  check("replacing an archive at the same path never shows its preview in the running game");
   assert.deepEqual(result.errors, []);
   assert.equal((await events()).filter(message => message.kind === "error").length, 5);
   console.log(`Results: ${output}`);

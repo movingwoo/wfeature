@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initKeypadEditor, fitKeypadLabel } from "./keypad-editor.js";
-import { createKeypadLayout } from "./keypad-layout.js";
+import { createKeypadLayout, GRID_KEY } from "./keypad-layout.js";
+import { createGameSettings } from "./game-settings.js";
 import "./text-fixture.mjs";
 import { phrase } from "./text.js";
 
@@ -67,7 +68,7 @@ const element = (tag = "div") => {
   };
 };
 
-const fixture = ({ width = 0, height = 0, releaseInput = () => {} } = {}) => {
+const fixture = ({ width = 0, height = 0, releaseInput = () => {}, grid } = {}) => {
   const nodes = new Map();
   const createElement = (tag) =>
     Object.assign(element(tag), { ownerDocument: document });
@@ -76,10 +77,11 @@ const fixture = ({ width = 0, height = 0, releaseInput = () => {} } = {}) => {
     return nodes.get(id);
   };
   const values = new Map([["wfeature:keypadLayout", "type4"]]);
-  const storage = {
+  if (grid) values.set(GRID_KEY, grid);
+  const storage = createGameSettings("controls", {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, value),
-  };
+  });
   let resized;
   const window = {
     ...element(),
@@ -115,7 +117,7 @@ const fixture = ({ width = 0, height = 0, releaseInput = () => {} } = {}) => {
     addEventListener() {},
   };
   node("keypad-grid").getBoundingClientRect = () => ({ width, height });
-  initKeypadEditor({
+  const refresh = initKeypadEditor({
     document,
     releaseInput,
     onEditing() {},
@@ -130,6 +132,8 @@ const fixture = ({ width = 0, height = 0, releaseInput = () => {} } = {}) => {
     control("keys").children.find((button) => button.dataset.assign === name);
   control("open").click();
   return {
+    storage,
+    refresh,
     control,
     cell,
     key,
@@ -154,6 +158,41 @@ const fixture = ({ width = 0, height = 0, releaseInput = () => {} } = {}) => {
     },
   };
 };
+
+test("protected grids keep unsaved edits separate across game and shared settings", () => {
+  for (const grid of ['{"version":3}', "x".repeat(65537)]) {
+    const f = fixture({ grid });
+    const edit = (key) => {
+      f.pick("r2c2");
+      f.key(key).click();
+      assert.equal(f.cell("r2c2").dataset.key, key);
+    };
+    edit("1");
+    for (const [game, key] of [["a", "2"], ["b", "3"]]) {
+      f.storage.select(`games/${game}.zip`);
+      f.storage.enable(true);
+      f.refresh();
+      edit(key);
+      f.storage.enable(false);
+      f.refresh();
+      assert.equal(f.cell("r2c2").dataset.key, "1");
+      f.storage.enable(true);
+      f.refresh();
+      assert.equal(f.cell("r2c2").dataset.key, key);
+      assert.equal(f.storage.getItem(GRID_KEY), grid);
+    }
+    f.storage.select("games/a.zip");
+    f.refresh();
+    assert.equal(f.cell("r2c2").dataset.key, "2");
+    // A valid replacement written elsewhere takes effect on reattachment.
+    f.storage.setItem(GRID_KEY, '{"version":2,"layouts":{}}');
+    f.refresh();
+    assert.equal(f.cell("r2c2").dataset.key, undefined);
+    edit("4");
+    f.refresh();
+    assert.equal(f.cell("r2c2").dataset.key, "4");
+  }
+});
 
 test("merging returns to assignment with the new button selected", () => {
   const f = fixture();

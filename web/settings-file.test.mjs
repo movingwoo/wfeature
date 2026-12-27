@@ -67,6 +67,12 @@ test("the export has one name whatever the day", () => {
   assert.equal(SETTINGS_FILE_NAME, "wfeature-settings.json");
 });
 
+test("a setting beyond the key limit refuses the whole export", () => {
+  const key = "wfeature:perGame:volume:" + "x".repeat(8192);
+  assert.equal(isSetting(key), false);
+  assert.throws(() => exportSettings(memory([...SETTINGS, [key, "1"]])), { message: phrase("settingsfile.too-large") });
+});
+
 // **Another browser gets the same settings back.** A setting the file does not
 // hold is left alone: a game only this browser played keeps its screen size.
 test("an import writes the file's settings over this browser's and keeps the rest", () => {
@@ -183,4 +189,9 @@ test("an import this browser could not store says so and does not reopen the pag
   await page.fire("settings-import-file", "change");
   assert.equal(statuses.at(-1), phrase("settingsfile.storage"));
   assert.equal(reloads, 0);
+});
+
+test("a large collection of game-specific grids cannot produce an unreadable settings backup", () => {
+  const grids = Array.from({ length: 17 }, (_, n) => [`wfeature:keypadGridV2:games/${n}.zip`, "x".repeat(65536)]);
+  assert.throws(() => exportSettings(memory(grids)), { message: phrase("settingsfile.too-large") });
 });
