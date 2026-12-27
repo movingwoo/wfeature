@@ -74,6 +74,13 @@ func TestEachWayAPackageCanBeWrongIsReported(t *testing.T) {
 			expect: "is missing",
 		},
 		{
+			name: "a missing update launcher",
+			damage: func(target platform, staged []file) []file {
+				return without(staged, "update"+filepath.Ext(launchers(target.os)[0]))
+			},
+			expect: "update.sh is missing",
+		},
+		{
 			name: "notices that have drifted from the repository's",
 			damage: func(target platform, staged []file) []file {
 				return withData(staged, "THIRD-PARTY-NOTICES.md", []byte("## a component nobody bundled\n"))

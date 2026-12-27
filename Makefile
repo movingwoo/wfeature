@@ -166,12 +166,12 @@ dist:
 		name=wfeature-$(VERSION)-$$os-$$arch; \
 		stage=$(DIST)/$$name; \
 		binary=wfeature-server; source=packaging/linux; \
-		scripts="start.sh stop.sh status.sh"; \
+		scripts="start.sh stop.sh status.sh update.sh"; \
 		case $$os in \
 			windows) binary=wfeature-server.exe; source=packaging/windows; \
-				scripts="start.bat stop.bat status.bat";; \
+				scripts="start.bat stop.bat status.bat update.bat";; \
 			darwin) source=packaging/macos; \
-				scripts="start.command stop.command status.command";; \
+				scripts="start.command stop.command status.command update.command";; \
 		esac; \
 		echo "  $$name"; \
 		mkdir -p $$stage/games/ktf $$stage/games/lgt $$stage/games/skt; \

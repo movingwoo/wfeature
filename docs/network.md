@@ -1,8 +1,8 @@
 # Network
 
-Nothing in this emulator reaches a network. That is one decision applied across
-every platform; this document owns the decision and its surface, and each
-platform document links here rather than restating it.
+Games cannot reach a network on any platform. This document describes the
+guest APIs and their offline behavior. The [desktop updater](running.md#updating-a-desktop-installation)
+contacts GitHub only when launched locally. Games have no access to it.
 
 Offline authentication compatibility (requested 2026-09-11) adds recognized
 certificate, identity and license adapters, and answers four recognized

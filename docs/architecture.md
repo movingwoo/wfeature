@@ -29,6 +29,7 @@ apps wrap the same server. There is no desktop shell.
 | `internal/filter/hqx` | hq2x, hq3x and hq4x magnification for protocol 1, `Session.Frame` and the CLI. See [hqx](hqx.md). |
 | `internal/gameroot` | The depth at which a game library is discovered ([below](#archive-detection)). |
 | `internal/launcher` | Answers whether a server is running and stops it through `/api/status` and `/api/shutdown`; a port held by another process is reported and left alone. |
+| `internal/launcher/update` | Checks the latest desktop release and replaces the packaged server on a local [update request](running.md#updating-a-desktop-installation). |
 | `internal/appserver` | Runs the server inside another program on loopback and returns its port, without owning a signal handler, a logger or the exit. |
 | `internal/licenses` | The project licence and third-party notices, embedded in every binary. |
 | `web` | The browser client, embedded in the server binary. Every sentence a player reads is in `web/text.properties`; `internal/webhost` fills the page from it and words its own answers with it ([web host](../web/README.md#text)). |

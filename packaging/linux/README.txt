@@ -7,7 +7,7 @@ W-Feature — 피처폰 게임 에뮬레이터 (Linux)
    압축을 푼 폴더에서 ./start.sh를 실행합니다. 실행 권한이 없으면
    먼저 다음 명령으로 권한을 부여합니다.
 
-       chmod +x start.sh stop.sh status.sh wfeature-server
+       chmod +x start.sh stop.sh status.sh update.sh wfeature-server
 
    브라우저가 열리지 않으면 http://127.0.0.1:11541 에 접속하세요.
    기본 설정에서는 같은 네트워크에서 서버에 접속할 수 있는 누구나
@@ -71,8 +71,13 @@ W-Feature — 피처폰 게임 에뮬레이터 (Linux)
        ./status.sh            서버 상태와 접속 주소 확인
        ./stop.sh              서버 종료
 
-   업데이트할 때는 서버를 종료하고 아래 데이터를 함께 백업한 뒤
-   새 버전의 wfeature-server 파일로 교체하세요.
+   서버를 종료한 뒤 ./update.sh를 실행하세요.
+   새 정식판이 있으면 GitHub에서 내려받아 체크섬과 버전을 확인하고
+   wfeature-server 파일만 교체합니다. 완료되면 평소처럼 서버를
+   시작하세요. 다운로드나 검증에 실패하면 기존 버전이 유지됩니다.
+
+   아래 데이터는 업데이트해도 그대로 남습니다. 별도로 백업할 때는
+   서버를 종료하고 함께 복사하세요.
 
        games/                 직접 넣은 게임
        ext/                   개인 모드에서 추가한 게임

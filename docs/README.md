@@ -11,7 +11,7 @@ the page screenshots the root `README.md` shows.
 
 | Document | Use it for |
 | --- | --- |
-| [Running](running.md) | [Personal server](running.md#the-local-server), [shared hosting](running.md#shared-hosting), [data and backups](running.md#where-the-data-lives), and [release archives](running.md#the-release-archives). |
+| [Running](running.md) | [Personal server](running.md#the-local-server), [shared hosting](running.md#shared-hosting), [data and backups](running.md#where-the-data-lives), [release archives](running.md#the-release-archives) and [desktop updates](running.md#updating-a-desktop-installation). |
 | [Mobile](mobile.md) | Android/iOS packaging and device limitations. |
 | [CLI](cli.md) | Commands, flags, routes, scans, and diagnostic tools. |
 | [Testing](testing.md) | Required gates, fixtures, acceptance, and evidence limits. |
