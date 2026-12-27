@@ -76,7 +76,7 @@ test("the controls restore, apply and remember both sound sources", () => {
     setWaveVolume: value => { applied.pcm = value; },
   };
 
-  assert.equal(initAudioSettings({ document, audio, storage: backing }), true);
+  const restore = initAudioSettings({ document, audio, storage: backing });
   assert.equal(midi.value, "0");
   assert.equal(pcm.value, "73");
   assert.deepEqual(applied, { midi: 0, pcm: 0.73 });
@@ -86,4 +86,8 @@ test("the controls restore, apply and remember both sound sources", () => {
   assert.equal(backing.values.get("wfeature:volume:midi"), "25");
   assert.equal(backing.values.get("wfeature:volume:pcm"), "90");
   assert.deepEqual(applied, { midi: 0.25, pcm: 0.9 });
+  backing.setItem("wfeature:volume:midi", "0");
+  restore();
+  assert.deepEqual(applied, { midi: 0, pcm: 0.9 });
+  assert.equal(midi.value, "0");
 });

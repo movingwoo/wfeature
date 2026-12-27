@@ -724,6 +724,30 @@ body {
   display: none;
 }
 
+.game-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #4a4a4a;
+}
+
+.game-settings span {
+  margin-right: auto;
+}
+
+.game-settings label {
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.game-settings input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
 .settings-panel input[type="range"] {
   width: 120px;
   margin-left: auto;
@@ -858,6 +882,51 @@ body {
 .button-container button[data-key="QUICK_LOAD"],
 .button-container button[data-key="RAPID_FIRE"] { font-size: min(12px, calc(var(--keypad-cell-height) * 0.5)); }
 .button-container button:disabled { opacity: 0.45; cursor: default; }
+
+.checkpoint-preview {
+  flex: none;
+  box-sizing: border-box;
+  width: min(100%, 300px);
+  margin: 0;
+  padding: 8px 12px;
+  background: #0003;
+  border: 1px solid #ffffff1a;
+  border-radius: 8px;
+}
+
+.checkpoint-preview:not([hidden]) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.prestart .checkpoint-preview {
+  margin-top: -16px;
+}
+
+.settings-panel .checkpoint-preview {
+  width: 100%;
+}
+
+.checkpoint-preview img {
+  width: 29%;
+  max-height: 96px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.checkpoint-preview figcaption {
+  color: #eee;
+  font-size: 0.92rem;
+}
+
+.checkpoint-preview time {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: #bbb;
+  font-variant-numeric: tabular-nums;
+}
 
 .checkpoint-status {
   position: absolute;

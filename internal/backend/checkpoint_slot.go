@@ -206,22 +206,32 @@ func (store *DirectorySaveStore) LoadCheckpoint(identity [32]byte) ([]byte, bool
 		if !saved.CompactCletHeap {
 			return nil, false, ErrCheckpointDamaged
 		}
-		digest, found, err := rollbackSlotDigest(directory, identity)
+		rollback, err := newerRollbackSlot(directory, identity, data[checkpointHeaderSize:compactCletHeaderSize])
 		if err != nil {
 			return nil, false, err
 		}
-		if found && !bytes.Equal(digest[:], data[checkpointHeaderSize:compactCletHeaderSize]) {
-			rollback, err := readCheckpointSlot(directory, checkpointSlotName(identity))
-			if err != nil {
-				return nil, false, err
-			}
-			// Only a valid replacement can supersede the intact compact capture.
-			if candidate, err := checkpointEnvelope(rollback, identity); err == nil && candidate.Variant == CheckpointSKTClet && !candidate.CompactCletHeap {
-				data = rollback
-			}
+		if rollback != nil {
+			data = rollback
 		}
 	}
 	return data, true, nil
+}
+
+// Preview and restore must agree on which slot an older binary replaced.
+func newerRollbackSlot(directory *os.Root, identity [32]byte, paired []byte) ([]byte, error) {
+	digest, found, err := rollbackSlotDigest(directory, identity)
+	if err != nil || !found || bytes.Equal(digest[:], paired) {
+		return nil, err
+	}
+	rollback, err := readCheckpointSlot(directory, checkpointSlotName(identity))
+	if err != nil {
+		return nil, err
+	}
+	// Only a valid replacement can supersede the intact compact capture.
+	if candidate, err := checkpointEnvelope(rollback, identity); err == nil && candidate.Variant == CheckpointSKTClet && !candidate.CompactCletHeap {
+		return rollback, nil
+	}
+	return nil, nil
 }
 
 func readCheckpointSlot(directory *os.Root, name string) ([]byte, error) {
@@ -276,6 +286,12 @@ func rollbackSlotDigest(directory *os.Root, identity [32]byte) ([sha256.Size]byt
 // the ordinary synced temporary-file write. It never writes guest save keys,
 // and preserves the previous version 3 slot when a compact Clet needs version 4.
 func (store *DirectorySaveStore) StoreCheckpoint(identity [32]byte, data []byte) error {
+	return store.StoreCheckpointWithPreview(identity, data, nil)
+}
+
+// StoreCheckpointWithPreview commits the slot first. A missing or unwritable
+// thumbnail must never prevent a save or turn a committed save into a refusal.
+func (store *DirectorySaveStore) StoreCheckpointWithPreview(identity [32]byte, data, preview []byte) error {
 	if store == nil {
 		return fmt.Errorf("checkpoint store has no root")
 	}
@@ -330,6 +346,7 @@ func (store *DirectorySaveStore) StoreCheckpoint(identity [32]byte, data []byte)
 		}
 		syncDirectory(path)
 	}
+	storeCheckpointPreview(target, identity, data[56:88], preview)
 	syncDirectory(filepath.Dir(path))
 	syncDirectory(filepath.Dir(filepath.Dir(path)))
 	return nil

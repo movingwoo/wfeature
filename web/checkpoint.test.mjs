@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initCheckpoints, QUICK_SAVE, QUICK_LOAD } from "./checkpoint.js";
+import { initCheckpoints, initCheckpointPreview, QUICK_SAVE, QUICK_LOAD } from "./checkpoint.js";
 import "./text-fixture.mjs";
 import { phrase } from "./text.js";
 
@@ -192,4 +192,41 @@ test("a quick save the dropped connection broke still says it failed", async () 
   // The picker covers the screen, and the note goes with the game.
   ui.state("ready");
   assert.equal(ui.note.hidden, true);
+});
+
+test("only the selected game's preview survives a late response or a switch to a slot without a picture", async () => {
+  const requests = [], pending = [];
+  const fetch = (url, options) => new Promise(resolve => {
+    requests.push({ url, ...options });
+    pending.push(data => resolve({ ok: true, status: 200, json: async () => data }));
+  });
+  const image = { removeAttribute: () => { image.src = ""; } };
+  const time = {};
+  const card = { hidden: true, querySelector: name => name === "img" ? image : time };
+  const document = { getElementById: () => card, querySelector: () => ({ before() {} }) };
+  const show = initCheckpointPreview({ document, fetch, schedule: fn => fn() });
+  const a = show("games/a & b.zip");
+  const b = show("games/b.zip");
+  assert.equal(requests[0].signal.aborted, true);
+  assert.ok(requests[0].url.endsWith("game=games%2Fa%20%26%20b.zip"));
+  assert.equal(requests[1].cache, "no-store");
+  const saved_at = "2026-12-27T03:45:00Z";
+  pending[1]({ saved_at, image: "AQID" });
+  await b;
+  assert.equal(card.hidden, false);
+  assert.equal(image.src, "data:image/png;base64,AQID");
+  assert.equal(Date.parse(time.dateTime), Date.parse(saved_at));
+  pending[0]({ saved_at, image: "AAAA" });
+  await a;
+  assert.equal(image.src, "data:image/png;base64,AQID");
+  const c = show("games/c.zip");
+  assert.equal(card.hidden, true);
+  pending[2]({ saved_at });
+  await c;
+  assert.equal(card.hidden, false);
+  assert.equal(image.hidden, true);
+  assert.equal(image.src, "");
+  show("");
+  assert.equal(card.hidden, true);
+  assert.equal(time.textContent, "");
 });

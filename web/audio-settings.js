@@ -51,9 +51,6 @@ export const initAudioSettings = ({ document: doc, audio, storage = local } = {}
   if (!midi || !pcm || !audio) return false;
 
   const settings = createAudioSettings(storage);
-  midi.value = String(settings.stored("midi"));
-  pcm.value = String(settings.stored("pcm"));
-
   const apply = () => {
     audio.setMIDIVolume(Number(midi.value) / 100);
     audio.setWaveVolume(Number(pcm.value) / 100);
@@ -66,6 +63,11 @@ export const initAudioSettings = ({ document: doc, audio, storage = local } = {}
     apply();
     settings.remember("pcm", pcm.value);
   });
-  apply();
-  return true;
+  const restore = () => {
+    midi.value = String(settings.stored("midi"));
+    pcm.value = String(settings.stored("pcm"));
+    apply();
+  };
+  restore();
+  return restore;
 };

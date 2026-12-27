@@ -293,6 +293,8 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		s.serveGameArchive(writer, request)
 	case requestPath == "/api/games":
 		s.serveGames(writer, request)
+	case requestPath == "/api/checkpoint/preview":
+		s.serveCheckpointPreview(writer, request, paths)
 	case requestPath == "/api/savepack", requestPath == "/api/savepack/preview", requestPath == "/api/savepack/recovery":
 		s.serveSavePack(writer, request, paths)
 	default:

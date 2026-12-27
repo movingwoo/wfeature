@@ -4,6 +4,7 @@ import { initAudioSettings } from "./audio-settings.js";
 import { AV_SYNC_MAX, AV_SYNC_MIN, AV_SYNC_STEP, DelayedPictures, pictureDelay, rememberAVSync, soundDelay, storedAVSync } from "./av-sync.js";
 import { createRapidFire, RAPID_FIRE } from "./rapid-fire.js";
 import { createKeyHolds } from "./key-holds.js";
+import { createGameSettings } from "./game-settings.js";
 import { createGameSpeed } from "./game-speed.js";
 import { AUTO_SCREEN, createScreenChoice, sizeOf } from "./screen-choice.js";
 import { initKeypadEditor, fitKeypadLabel } from "./keypad-editor.js";
@@ -16,7 +17,7 @@ import { local as localStore, session as sessionStore } from "./storage.js";
 import { createTouchStream, guestPoint } from "./touch.js";
 import { groupLabel, initAddGame, initRemoveGame, syncRemoveButton } from "./add-game.js";
 import { initGameBrowser } from "./game-browser.js";
-import { initCheckpoints, isCheckpointKey } from "./checkpoint.js";
+import { initCheckpoints, initCheckpointPreview, isCheckpointKey } from "./checkpoint.js";
 import { createTextInputDialog } from "./text-input.js";
 import { askToConfirm } from "./confirm.js";
 import { initSaveBackup } from "./save-backup.js";
@@ -132,11 +133,13 @@ const keyCodes = new Map([
 // panel lists it and the direction its one rule is stated in; keyboardMap is
 // the same table the way a keydown asks it. Both are state rather than
 // constants: the user can move any key, and rebinding rewrites the pair.
+const controlSettings = createGameSettings("controls");
+const volumeSettings = createGameSettings("volume");
 const KEY_BINDINGS_KEY = "wfeature:keyBindings";
 
 const storedBindings = () => {
   try {
-    return JSON.parse(localStore.getItem(KEY_BINDINGS_KEY) ?? "null");
+    return JSON.parse(controlSettings.getItem(KEY_BINDINGS_KEY) ?? "null");
   } catch {
     // Storage itself cannot throw here — storage.js answers rather than
     // raising — but a half-written entry still parses as nothing, and the
@@ -154,7 +157,7 @@ let keyboardMap = codeLookup(keyBindings);
 // of its own under the name the browser gives it. See gamepad.js.
 const storedRecord = key => {
   try {
-    return JSON.parse(localStore.getItem(key) ?? "null");
+    return JSON.parse(controlSettings.getItem(key) ?? "null");
   } catch {
     return null;
   }
@@ -317,6 +320,7 @@ let resetCheatPanel = () => {};
 let sessionLink = null;
 let releaseInput = () => {};
 let checkpointControls;
+let showCheckpointPreview = () => {};
 const textInputDialog = createTextInputDialog({ document, getSession: () => session, releaseInput: () => releaseInput() });
 document.getElementById("text-input-toggle")?.addEventListener("click", () => textInputDialog.open());
 
@@ -848,6 +852,7 @@ const sessionStateChanged = state => {
   if (state !== "playing") textInputDialog.close();
   document.getElementById("text-input-toggle")?.classList.toggle("hidden", state !== "playing");
   if (state !== "playing" && state !== "starting") {
+    showCheckpointPreview("");
     releaseInput();
     gameRunning = false;
     vibration.stop();
@@ -946,10 +951,12 @@ const sessionStarted = info => {
   currentPlatform = info.platform ?? "";
   currentGameLabel = info.name ?? "";
   currentGamePath = info.game || lastGame() || "";
+  selectGameSettings(currentGamePath);
   if (info.game) rememberGame(info.game);
   if (info.restored) rememberSpeed(currentGamePath, info.speed);
   else applySpeed(storedSpeed(info.game || lastGame()));
   checkpointControls?.started(info);
+  showCheckpointPreview(info.has_checkpoint ? currentGamePath : "", true);
   pageAudio?.activate();
   hideGameSelect();
   canWatchWrites = info.can_watch === true;
@@ -1031,7 +1038,10 @@ const initGameSelect = async () => {
       onStatus: setStatus,
       onRemoved: () => initGameSelect(),
     });
-    select.addEventListener("change", () => syncRemoveButton(document));
+    select.addEventListener("change", () => {
+      syncRemoveButton(document);
+      if (!gameRunning) showCheckpointPreview(select.value);
+    });
     // The picker is what says which game the save buttons of 백업 act on, so
     // chosenGame is handed over rather than read once: a player changes the
     // selection between pressing them.
@@ -1060,6 +1070,7 @@ const initGameSelect = async () => {
 let listRequest = 0;
 const listGames = async (select, startButton, restarting) => {
   const request = ++listRequest;
+  showCheckpointPreview("");
   const generation = accountGeneration;
   try {
     // Always asked for, never trusted from a cache: an unchanged list costs a
@@ -1090,6 +1101,7 @@ const listGames = async (select, startButton, restarting) => {
 
     if (games.length === 0) {
       select.add(new Option(phrase("picker.empty"), ""));
+      selectGameSettings("");
       syncRemoveButton(document);
       return;
     }
@@ -1117,6 +1129,7 @@ const listGames = async (select, startButton, restarting) => {
     setLaunchDisabled(true);
     reportError(error);
     select.replaceChildren(new Option(phrase("picker.unavailable"), ""));
+    selectGameSettings("");
     syncRemoveButton(document);
   }
 };
@@ -1140,7 +1153,7 @@ const initRestart = () => {
 let keypadArranging = false;
 let relistKeypadButtons = () => {};
 const initKeypad = () => initKeypadEditor({
-  document, releaseInput: () => releaseInput(),
+  document, storage: controlSettings, releaseInput: () => releaseInput(),
   // The editor arranges the keypad, so it brings the keypad back.
   onEditing: on => { keypadArranging = on; if (on) fullscreen.set(false); },
   changed: () => { relistKeypadButtons(); drawRapidFire(); checkpointControls?.refresh(); },
@@ -1322,10 +1335,6 @@ const initSettings = () => {
     fullscreen.set(false);
   });
 
-  // The sliders trade the music against the sound effects. Their module
-  // restores the browser's values before the lazy audio graph is created.
-  initAudioSettings({ document, audio: pageAudio, storage: localStore });
-
   // Picture against sound: one setting, held for this browser, since what it
   // makes up for is the browser's output — a headset, a display — rather
   // than any game. The slider shows no figure: the player moves it until
@@ -1506,7 +1515,7 @@ const initKeyBindings = () => {
   const apply = next => {
     keyBindings = next;
     keyboardMap = codeLookup(keyBindings);
-    localStore.setItem(KEY_BINDINGS_KEY, JSON.stringify(keyBindings));
+    controlSettings.setItem(KEY_BINDINGS_KEY, JSON.stringify(keyBindings));
     render();
   };
 
@@ -1590,6 +1599,7 @@ const initKeyBindings = () => {
   });
 
   render();
+  return stopCapture;
 };
 
 // Whether a game controller has ever been used on this page, which is what
@@ -1632,8 +1642,8 @@ const initPadBindings = () => {
   const table = () => (raw() ? rawPadBindings[shown.id] ?? {} : padBindings);
 
   const store = () => {
-    if (raw()) localStore.setItem(RAW_PAD_BINDINGS_KEY, JSON.stringify(rawPadBindings));
-    else localStore.setItem(PAD_BINDINGS_KEY, JSON.stringify(padBindings));
+    if (raw()) controlSettings.setItem(RAW_PAD_BINDINGS_KEY, JSON.stringify(rawPadBindings));
+    else controlSettings.setItem(PAD_BINDINGS_KEY, JSON.stringify(padBindings));
   };
 
   const choose = (input, name) => {
@@ -1717,6 +1727,48 @@ const initPadBindings = () => {
   });
 
   render();
+  return render;
+};
+
+let selectGameSettings = () => {};
+
+const initGameSettings = refreshKeypad => {
+  // The sliders trade the music against the sound effects. Their module
+  // restores the browser's values before the lazy audio graph is created.
+  const refreshVolume = initAudioSettings({ document, audio: pageAudio, storage: volumeSettings });
+  const refreshKeyboard = initKeyBindings();
+  const refreshPad = initPadBindings();
+  const refreshControls = () => {
+    keyBindings = loadBindings(storedBindings());
+    keyboardMap = codeLookup(keyBindings);
+    padBindings = loadPadBindings(storedRecord(PAD_BINDINGS_KEY));
+    rawPadBindings = loadRawPadBindings(storedRecord(RAW_PAD_BINDINGS_KEY));
+    refreshKeyboard?.();
+    refreshPad?.();
+    refreshKeypad?.();
+  };
+  const bind = (id, settings, refresh) => {
+    const input = document.getElementById(id);
+    input.addEventListener("change", () => {
+      settings.enable(input.checked);
+      refresh();
+    });
+    return path => {
+      const changed = settings.select(path);
+      input.disabled = !path;
+      input.checked = settings.enabled();
+      if (changed) refresh();
+    };
+  };
+  const controls = bind("per-game-controls", controlSettings, refreshControls);
+  const volume = bind("per-game-volume", volumeSettings, refreshVolume);
+  selectGameSettings = path => {
+    controls(path);
+    volume(path);
+  };
+  document.getElementById("game-select").addEventListener("change", event => {
+    if (!gameRunning) selectGameSettings(event.target.value);
+  });
 };
 
 const applyStoredSpeed = () => {
@@ -2081,6 +2133,8 @@ const lockAccount = () => {
   magnifier.reset();
   canvasContext.clearRect(0, 0, canvas.width, canvas.height);
   document.getElementById("game-select").replaceChildren();
+  selectGameSettings("");
+  showCheckpointPreview("");
   setLaunchDisabled(true);
 };
 
@@ -2102,19 +2156,20 @@ const main = async () => {
   }
   initStatus();
   initInput();
-  initKeypad();
+  const refreshKeypad = initKeypad();
   initRestart();
+  showCheckpointPreview = initCheckpointPreview({ document, fetch });
   checkpointControls = initCheckpoints({ document, session: () => session,
     state: () => sessionLink?.state(), editing: () => keypadArranging,
     onLoaded: sessionStarted,
+    onSaved: () => { if (gameRunning) showCheckpointPreview(currentGamePath, true); },
     onError: error => { recordEvent(`checkpoint failed: ${error.message ?? error}`); console.error(error); },
   });
   initModalBackdrop();
   pageAudio = new PageAudio({ report: recordEvent, diagnostics: capturing });
   initSettings();
   vibrationSetting = initVibrationSetting({ document, vibration });
-  initKeyBindings();
-  initPadBindings();
+  initGameSettings(refreshKeypad);
 
   let profileWired = false;
   sessionLink = createSessionLink({

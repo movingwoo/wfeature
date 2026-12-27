@@ -7,7 +7,7 @@ export const isCheckpointKey = name => name === QUICK_SAVE || name === QUICK_LOA
 // Checkpoints are local keypad actions. Delegation keeps edited and duplicated
 // cells working without attaching another listener whenever the layout changes.
 export const initCheckpoints = ({ document, session, state, editing,
-  onLoaded, onError, setTimer = setTimeout, clearTimer = clearTimeout }) => {
+  onLoaded, onSaved, onError, setTimer = setTimeout, clearTimer = clearTimeout }) => {
   const note = document.getElementById("checkpoint-status");
   let capable = false;
   let available = false;
@@ -49,6 +49,7 @@ export const initCheckpoints = ({ document, session, state, editing,
       if (saving) {
         await session().quickSave();
         available = true;
+        onSaved?.();
       } else {
         const response = await session().quickLoad();
         onLoaded(response.started);
@@ -77,5 +78,50 @@ export const initCheckpoints = ({ document, session, state, editing,
       available = info?.has_checkpoint === true;
       refresh();
     },
+  };
+};
+
+// The picker and the running game's settings show the same slot. Cancel the
+// old request before moving the card, including when an account signs out.
+export const initCheckpointPreview = ({ document, fetch, schedule = fn => setTimeout(fn, 120) }) => {
+  const card = document.getElementById("checkpoint-preview");
+  const image = card.querySelector("img");
+  const time = card.querySelector("time");
+  let request, timer;
+  image.onerror = () => { image.hidden = true; };
+  return (game, playing = false) => {
+    clearTimeout(timer);
+    request?.abort();
+    card.hidden = image.hidden = true;
+    image.removeAttribute("src");
+    time.textContent = time.dateTime = "";
+    if (!game) return;
+    document.querySelector(playing ? "#restart" : ".prestart-note").before(card);
+    request = new AbortController();
+    const { signal } = request;
+    // Stepping through the select should not inspect every archive on the way.
+    timer = schedule(async () => {
+      try {
+        const url = `api/checkpoint/preview?game=${encodeURIComponent(game)}`;
+        const response = await fetch(url, { cache: "no-store", signal });
+        if (!response.ok || response.status === 204) return;
+        const data = await response.json();
+        const saved = new Date(data.saved_at);
+        if (signal.aborted || !Number.isFinite(saved.getTime())) return;
+        time.dateTime = saved.toISOString();
+        time.textContent = saved.toLocaleString("ko-KR", {
+          year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+        });
+        if (data.image) {
+          image.hidden = false;
+          image.src = "data:image/png;base64," + data.image;
+        }
+        card.hidden = false;
+      } catch {
+        // Previews are optional. Launch and quick load report their own errors.
+      }
+    });
+    return timer;
   };
 };

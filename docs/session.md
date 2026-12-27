@@ -297,6 +297,17 @@ slot. The second action sets `quick_load` on the original request and each
 confirmed retry. Refusal leaves the picker or the previous session available.
 There is no automatic retry as a fresh start.
 
+The picker and the running game's settings show the last quick save.
+`GET /api/checkpoint/preview?game=<picker path>` uses the archive identity
+and the same account and save directory as startup restore. The response
+is never cached. HTTP 204 means no preview information is available. HTTP
+200 supplies JSON with `saved_at` in UTC and an optional base64 PNG in
+`image`. The host samples the unscaled game frame between rounds at capture
+time, preserving the aspect ratio within 160 × 160 pixels. The timestamp
+survives copying the slot with its [preview file](architecture.md#envelope-and-slot).
+For older slots the page displays the slot file's modification time.
+Loading still performs all validation, including for slots that have a preview.
+
 A checkpoint is execution state only, and the game's own saves come first:
 neither command replaces, reverts or removes an ordinary save. See
 [Quick load and ordinary saves](architecture.md#quick-load-and-ordinary-saves).

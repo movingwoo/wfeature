@@ -244,7 +244,7 @@ func TestAccountSocketObservesRevocationByAnotherStore(t *testing.T) {
 
 func TestSharedPlayerRoutesAndLibrary(t *testing.T) {
 	s, addr := sharedHost(t)
-	for _, path := range []string{"/games.json", "/games/ktf/checkpoint.zip", "/api/savepack", "/api/saves/owner", "/api/session", "/api/debug-log"} {
+	for _, path := range []string{"/games.json", "/games/ktf/checkpoint.zip", "/api/savepack", "/api/checkpoint/preview", "/api/saves/owner", "/api/session", "/api/debug-log"} {
 		if got := accountRequest(s, "GET", path, nil, nil); got.Code != 401 || got.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("anonymous %s: %d", path, got.Code)
 		}

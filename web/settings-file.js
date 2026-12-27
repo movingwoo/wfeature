@@ -50,7 +50,14 @@ const SETTING_KEYS = new Set([
   "wfeature:speed",
 ]);
 // Per game: the screen chosen for it and its speed, under the game's path.
-const SETTING_PREFIXES = ["wfeature:screen-choice:", "wfeature:screen:", "wfeature:speed:"];
+// Only the settings that can follow a game path travel with its switches.
+const SETTING_PREFIXES = [
+  "wfeature:screen-choice:", "wfeature:screen:", "wfeature:speed:",
+  "wfeature:perGame:controls:", "wfeature:perGame:volume:",
+  "wfeature:keypadLayout:", "wfeature:keypadGridV2:", "wfeature:keyBindings:",
+  "wfeature:padBindings:", "wfeature:padBindingsRaw:",
+  "wfeature:volume:midi:", "wfeature:volume:pcm:",
+];
 
 // Not settings, so they stay where they are: the token that lets this browser
 // take a parked game back (two browsers holding one would fight over it), the
@@ -73,8 +80,13 @@ export const exportSettings = (storage = local, now = new Date()) => {
     const value = storage.getItem(key);
     if (typeof value === "string" && value.length <= MAX_VALUE) settings[key] = value;
   }
+  // Many individual grids can fit in browser storage but overflow a backup.
+  // Apply the same count and UTF-8 file size limits as the import button.
+  const count = Object.keys(settings).length;
+  if (count > MAX_ENTRIES) throw new Error(phrase("settingsfile.too-large"));
   const text = JSON.stringify({ format: SETTINGS_FORMAT, version: SETTINGS_VERSION, exported: now.toISOString(), settings }, null, 1);
-  return { text, count: Object.keys(settings).length };
+  if (new Blob([text]).size > MAX_FILE) throw new Error(phrase("settingsfile.too-large"));
+  return { text, count };
 };
 
 // readSettings checks a file and answers the settings in it, or throws with

@@ -532,6 +532,17 @@ resumes. Once the guest frees the last compact block, or a fresh session saves,
 the store writes and syncs a compatible version 3 capture before retiring the
 version 4 file.
 
+The web host can store one optional `<archive SHA-256>.preview` file in
+the same reserved directory. It writes the file under the same tree lock,
+after the slot commits. The first 32 bytes identify the envelope by digest.
+The next eight hold the slot's original modification time as little-endian
+Unix nanoseconds. The remaining bytes hold a PNG limited to 128 KiB.
+The preview reader follows the same version 3 and 4 selection as a restore.
+Only a matching digest can supply an image and original time. A missing,
+oversized or mismatched file leaves the slot's modification time available.
+Preview failure never prevents a save. Restoring a slot and exporting
+ordinary saves both ignore the preview.
+
 ### Session API and Host controls
 
 `internal/session` captures, loads into an existing session, or restores from
