@@ -1757,21 +1757,24 @@ const initGameSettings = refreshKeypad => {
     refreshPad?.();
     refreshKeypad?.();
   };
-  const bind = (id, settings, refresh) => {
-    const input = document.getElementById(id);
-    input.addEventListener("change", () => {
-      settings.enable(input.checked);
+  const bind = (group, settings, refresh) => {
+    const all = document.getElementById(`all-${group}`);
+    const game = document.getElementById(`per-game-${group}`);
+    const change = () => {
+      settings.enable(game.checked);
       refresh();
-    });
+    };
+    all.addEventListener("change", change);
+    game.addEventListener("change", change);
     return (path, reload) => {
       const changed = settings.select(path);
-      input.disabled = !path;
-      input.checked = settings.enabled();
+      all.disabled = game.disabled = !path;
+      (settings.enabled() ? game : all).checked = true;
       if (changed || reload) refresh();
     };
   };
-  const controls = bind("per-game-controls", controlSettings, refreshControls);
-  const volume = bind("per-game-volume", volumeSettings, refreshVolume);
+  const controls = bind("controls", controlSettings, refreshControls);
+  const volume = bind("volume", volumeSettings, refreshVolume);
   selectGameSettings = (path, reload = false) => {
     controls(path, reload);
     volume(path, reload);

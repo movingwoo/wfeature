@@ -724,29 +724,55 @@ body {
   display: none;
 }
 
-.game-settings {
-  display: flex;
-  flex-wrap: wrap;
+.settings-panel > hr {
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid #4a4a4a;
+}
+
+.settings-scope {
+  display: grid;
+  grid-template-columns: 1fr repeat(2, minmax(max-content, 5.5em));
   align-items: center;
-  gap: 6px 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #4a4a4a;
 }
 
-.game-settings span {
-  margin-right: auto;
+.settings-scope label {
+  position: relative;
+  justify-content: center;
+  min-height: 34px;
+  color: #ddd;
+  background: #26282a;
+  border: 1px solid #555;
 }
 
-.game-settings label {
-  min-height: 32px;
+.settings-scope label:first-of-type { border-radius: 6px 0 0 6px; }
+.settings-scope label:last-of-type { border-radius: 0 6px 6px 0; }
+
+/* The native radio covers the whole segment for touch and keyboard input. */
+.settings-scope input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
 }
 
-.game-settings input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
+.settings-scope label:has(:checked) {
+  color: #fff;
+  background: #315d80;
+  border-color: #6cb6ff;
+  font-weight: bold;
 }
+
+.settings-scope label:has(:focus-visible) {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.settings-scope label:has(:disabled) { opacity: 0.6; }
+.settings-scope input:disabled { cursor: default; }
 
 .settings-panel input[type="range"] {
   width: 120px;
@@ -770,6 +796,10 @@ body {
   padding: 10px 14px;
   background: #333;
   border-bottom: 1px solid #4a4a4a;
+}
+
+.settings-panel > .panel-header {
+  top: -12px;
 }
 
 .panel-close,
