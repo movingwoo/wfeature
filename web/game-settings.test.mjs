@@ -87,3 +87,26 @@ test("blocked storage retains a separate game volume for the life of the page", 
   scope.select(a);
   assert.equal(audio.stored("pcm"), 91);
 });
+
+test("a long escaped picker path keeps both switches and the muted channel through backup", () => {
+  for (const length of [54, 55, 251]) {
+    const name = encodeURIComponent("\uac00".repeat(length));
+    const path = `games/${name}/${name}.zip`;
+    const base = memory();
+    for (const group of ["volume", "controls"]) {
+      const settings = createGameSettings(group, base);
+      settings.select(path);
+      settings.enable(true);
+      if (group === "volume") createAudioSettings(settings).remember("midi", 0);
+      else createKeypadLayout(settings).useShape("type3");
+    }
+    const restored = memory();
+    applySettings(readSettings(exportSettings(base).text), restored);
+    const volume = createGameSettings("volume", restored);
+    const controls = createGameSettings("controls", restored);
+    volume.select(path);
+    controls.select(path);
+    assert.equal(createAudioSettings(volume).stored("midi"), 0);
+    assert.equal(createKeypadLayout(controls).shape(), "type3");
+  }
+});

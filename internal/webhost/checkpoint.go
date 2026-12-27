@@ -158,10 +158,10 @@ func (r *sessionRunner) quickSave(ctx context.Context, message clientMessage) {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: session.ErrCheckpointUnsupported.Error()})
 		return
 	}
-	data, err := r.game.CaptureCheckpoint(ctx)
+	data, frame, err := r.game.CaptureCheckpointWithFrame(ctx)
 	if err == nil {
 		store := backend.NewDirectorySaveStore(r.saveDirectory)
-		err = store.StoreCheckpointWithPreview(r.game.ArchiveIdentity(), data, checkpointThumbnail(r.game))
+		err = store.StoreCheckpointWithPreview(r.game.ArchiveIdentity(), data, checkpointThumbnail(frame))
 	}
 	if err != nil {
 		r.send(serverMessage{Kind: serverError, ID: message.ID, Message: r.checkpointRefusal(checkpointSaving, r.label, err)})

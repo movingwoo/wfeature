@@ -69,7 +69,7 @@ the page can match it to its request:
 | `vibrate` | `vibrate` (`level` 0–100, `ms`) | One vibration request. `ms` zero with a level above zero runs until the next request; level zero stops. |
 | `stats` | `stats` | Every two seconds: `fps`, `skipped`, `tick_ms`, `frame_bytes`, `tick_rate`, `speed` (guest over real time), `shed` and `bytes_per_second`. |
 
-The `started` description carries `platform`, `game`, `aid`, `pid`, `name`,
+The `started` description carries `platform`, `game`, `archive_id`, `aid`, `pid`, `name`,
 `save_owner`, `main_class`, `authentication`, the screen the game actually got
 (`width`, `height`), the screen a start without a size takes for that game
 (`auto_width`, `auto_height`, which the page's `자동` means), the browser
@@ -299,12 +299,17 @@ There is no automatic retry as a fresh start.
 
 The picker and the running game's settings show the last quick save.
 `GET /api/checkpoint/preview?game=<picker path>` uses the archive identity
-and the same account and save directory as startup restore. The response
-is never cached. HTTP 204 means no preview information is available. HTTP
-200 supplies JSON with `saved_at` in UTC and an optional base64 PNG in
-`image`. The host samples the unscaled game frame between rounds at capture
-time, preserving the aspect ratio within 160 × 160 pixels. The timestamp
-survives copying the slot with its [preview file](architecture.md#envelope-and-slot).
+and the same account and save directory as startup restore. During play
+the page adds `&archive_id=<archive_id>` from the session's `started`
+description, the lowercase hexadecimal SHA-256 of the running archive.
+The ID only restricts the lookup. The page hides the in-game preview when
+a host supplies no ID. Responses are never cached. HTTP 204 means the ID
+does not match the file at that path or no preview information is available.
+HTTP 200 supplies JSON with `saved_at` in UTC and an optional base64 PNG in
+`image`. The session copies the unscaled frame while guest workers are
+parked. The host fits the copy within 160 × 160 pixels, preserving the
+aspect ratio. The timestamp survives copying the slot with its
+[preview file](architecture.md#envelope-and-slot).
 For older slots the page displays the slot file's modification time.
 Loading still performs all validation, including for slots that have a preview.
 

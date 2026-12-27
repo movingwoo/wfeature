@@ -402,12 +402,19 @@ func (client *Client) Frame() ([]byte, int, int, uint32) {
 	}
 	client.Run.Lock()
 	defer client.Run.Unlock()
+	frame := client.FrameLocked()
+	return frame.RGBA, frame.Width, frame.Height, client.FlushCount + client.DisplayUpdates
+}
+
+// FrameLocked copies the last flushed picture for a caller that already
+// holds Run, including the platform's checkpoint callback.
+func (client *Client) FrameLocked() backend.Frame {
 	if client.FramePending && client.Runtime != nil {
 		if err := client.Runtime.ConvertScreen(); err != nil {
 			client.Log(client.platformName()+" screen conversion failed", "error", err)
 		}
 	}
-	return append([]byte(nil), client.displayedFrame()...), client.FrameWidth, client.FrameHeight, client.FlushCount + client.DisplayUpdates
+	return backend.Frame{RGBA: append([]byte(nil), client.displayedFrame()...), Width: client.FrameWidth, Height: client.FrameHeight}
 }
 
 // displayedFrame is called under the run lock, after conversion of the LCD.

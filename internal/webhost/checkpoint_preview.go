@@ -3,6 +3,7 @@ package webhost
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -17,11 +18,7 @@ const previewEdge = 160
 
 // Capture between rounds on the session owner, before the browser's display
 // delay, magnification and overlays. A game can save before its first frame.
-func checkpointThumbnail(game *session.Session) []byte {
-	frame, ok := game.FrameUpdate()
-	if !ok {
-		return nil
-	}
+func checkpointThumbnail(frame backend.Frame) []byte {
 	w, h := frame.Width, frame.Height
 	if n, err := backend.RGBAByteLength(w, h); err != nil || len(frame.RGBA) != n {
 		return nil
@@ -52,9 +49,17 @@ func (s *Server) serveCheckpointPreview(w http.ResponseWriter, request *http.Req
 		writeError(w, http.StatusMethodNotAllowed, "Method Not Allowed")
 		return
 	}
-	archive, _, err := s.readGameArchive(request.URL.Query().Get("game"))
+	query := request.URL.Query()
+	archive, _, err := s.readGameArchive(query.Get("game"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	identity := backend.SaveIdentity(archive)
+	// An upload can replace the picker's path while the original archive
+	// is still running. The caller's ID only restricts the lookup.
+	if query.Has("archive_id") && query.Get("archive_id") != fmt.Sprintf("%x", identity) {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	summary, err := session.Inspect(archive)
@@ -67,7 +72,7 @@ func (s *Server) serveCheckpointPreview(w http.ResponseWriter, request *http.Req
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	preview, found, err := backend.NewDirectorySaveStore(directory).CheckpointPreview(backend.SaveIdentity(archive))
+	preview, found, err := backend.NewDirectorySaveStore(directory).CheckpointPreview(identity)
 	if err != nil || !found {
 		w.WriteHeader(http.StatusNoContent)
 		return

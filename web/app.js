@@ -290,6 +290,7 @@ let gameRunning = false;
 // Names the saved report after the game it came from.
 let currentGameLabel = "";
 let currentGamePath = "";
+let currentArchiveID = "";
 // The platform the running session belongs to, as the engine detected it.
 // Empty until a game has been started.
 let currentPlatform = "";
@@ -948,15 +949,19 @@ const startServerGame = async (path, scale, quickLoad) => {
 const sessionStarted = info => {
   releaseInput();
   gameRunning = true;
+  // Retire picker requests even if this session ends before their reply.
+  ++listRequest;
   currentPlatform = info.platform ?? "";
   currentGameLabel = info.name ?? "";
   currentGamePath = info.game || lastGame() || "";
-  selectGameSettings(currentGamePath);
+  currentArchiveID = info.archive_id ?? "";
+  // A previous controller may have edited this same game's settings.
+  selectGameSettings(currentGamePath, true);
   if (info.game) rememberGame(info.game);
   if (info.restored) rememberSpeed(currentGamePath, info.speed);
   else applySpeed(storedSpeed(info.game || lastGame()));
   checkpointControls?.started(info);
-  showCheckpointPreview(info.has_checkpoint ? currentGamePath : "", true);
+  showCheckpointPreview(info.has_checkpoint ? currentGamePath : "", currentArchiveID);
   pageAudio?.activate();
   hideGameSelect();
   canWatchWrites = info.can_watch === true;
@@ -1069,17 +1074,22 @@ const initGameSelect = async () => {
 // is reported here and leaves the picker saying so.
 let listRequest = 0;
 const listGames = async (select, startButton, restarting) => {
+  // Uploads and removals can finish after the player starts another game.
+  // Returning to the picker always requests a fresh list.
+  if (gameRunning) return;
   const request = ++listRequest;
   showCheckpointPreview("");
   const generation = accountGeneration;
+  const stale = () => request !== listRequest || generation !== accountGeneration || !signedIn();
   try {
     // Always asked for, never trusted from a cache: an unchanged list costs a
     // revalidation and an added game shows at once.
     const response = await reach(fetch, "games.json", { cache: shared ? "no-store" : "no-cache" });
+    if (stale()) return;
     if (shared && response.status === 401) { await accountGate.check(); return; }
     if (!response.ok) throw new Error(phrase("picker.list-failed", { status: response.status }));
     const games = await response.json();
-    if (request !== listRequest || generation !== accountGeneration || !signedIn()) return;
+    if (stale()) return;
     // Use the path selected while this request was in flight. A reconnect
     // can refresh an already visible picker, including its search results.
     const previous = restarting || select.value || lastGame();
@@ -1125,7 +1135,7 @@ const listGames = async (select, startButton, restarting) => {
       document.getElementById("game-quick-start").addEventListener("click", () => startChosenGame(select.value, true));
     }
   } catch (error) {
-    if (request !== listRequest || generation !== accountGeneration || !signedIn()) return;
+    if (stale()) return;
     setLaunchDisabled(true);
     reportError(error);
     select.replaceChildren(new Option(phrase("picker.unavailable"), ""));
@@ -1753,18 +1763,18 @@ const initGameSettings = refreshKeypad => {
       settings.enable(input.checked);
       refresh();
     });
-    return path => {
+    return (path, reload) => {
       const changed = settings.select(path);
       input.disabled = !path;
       input.checked = settings.enabled();
-      if (changed) refresh();
+      if (changed || reload) refresh();
     };
   };
   const controls = bind("per-game-controls", controlSettings, refreshControls);
   const volume = bind("per-game-volume", volumeSettings, refreshVolume);
-  selectGameSettings = path => {
-    controls(path);
-    volume(path);
+  selectGameSettings = (path, reload = false) => {
+    controls(path, reload);
+    volume(path, reload);
   };
   document.getElementById("game-select").addEventListener("change", event => {
     if (!gameRunning) selectGameSettings(event.target.value);
@@ -2126,7 +2136,7 @@ const lockAccount = () => {
   releaseInput();
   pageAudio?.stopAll();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  currentGamePath = currentGameLabel = currentPlatform = "";
+  currentGamePath = currentGameLabel = currentPlatform = currentArchiveID = "";
   gameRunning = false;
   pendingPicture = pendingDirty = null;
   heldPictures.reset();
@@ -2162,7 +2172,7 @@ const main = async () => {
   checkpointControls = initCheckpoints({ document, session: () => session,
     state: () => sessionLink?.state(), editing: () => keypadArranging,
     onLoaded: sessionStarted,
-    onSaved: () => { if (gameRunning) showCheckpointPreview(currentGamePath, true); },
+    onSaved: () => { if (gameRunning) showCheckpointPreview(currentGamePath, currentArchiveID); },
     onError: error => { recordEvent(`checkpoint failed: ${error.message ?? error}`); console.error(error); },
   });
   initModalBackdrop();

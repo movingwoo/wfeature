@@ -89,20 +89,23 @@ export const initCheckpointPreview = ({ document, fetch, schedule = fn => setTim
   const time = card.querySelector("time");
   let request, timer;
   image.onerror = () => { image.hidden = true; };
-  return (game, playing = false) => {
+  // Only the picker follows a path without an expected archive. A session
+  // from a host that did not supply its ID must leave the card hidden.
+  return (game, archiveID = null) => {
     clearTimeout(timer);
     request?.abort();
     card.hidden = image.hidden = true;
     image.removeAttribute("src");
     time.textContent = time.dateTime = "";
-    if (!game) return;
-    document.querySelector(playing ? "#restart" : ".prestart-note").before(card);
+    if (!game || archiveID === "") return;
+    document.querySelector(archiveID ? "#restart" : ".prestart-note").before(card);
     request = new AbortController();
     const { signal } = request;
     // Stepping through the select should not inspect every archive on the way.
     timer = schedule(async () => {
       try {
-        const url = `api/checkpoint/preview?game=${encodeURIComponent(game)}`;
+        let url = `api/checkpoint/preview?game=${encodeURIComponent(game)}`;
+        if (archiveID) url += `&archive_id=${encodeURIComponent(archiveID)}`;
         const response = await fetch(url, { cache: "no-store", signal });
         if (!response.ok || response.status === 204) return;
         const data = await response.json();

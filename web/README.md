@@ -314,9 +314,15 @@ rules before serving the page or answering an account request.
   entry inherits its shared value. Disabling the group restores the shared
   settings and keeps previous edits for the next time it is enabled.
   Selection, startup and reconnection use the selected or running game's
-  full path. Switching controls releases held inputs and cancels key capture.
+  full path. Taking control reloads stored values even when the path is
+  unchanged. A pending picker refresh can no longer reset a running game.
+  Switching controls releases held inputs and cancels key capture.
+  Edits to a grid protected by its size or version stay in this tab,
+  separately for shared settings and each game. The original stays intact.
   The browser's settings backup includes both switches and the stored edits.
-  Exports and imports are limited to 1 MiB and 4,096 settings.
+  Exports and imports are limited to 1 MiB and 4,096 settings. Each key
+  allows 8,192 UTF-16 code units including its prefix and escaped path.
+  An overlong setting key stops the export to avoid a partial backup.
 - **Cheat panel (`🎯 치트`)** — a progressive memory search over the running
   game: type and endianness, the value filters, undo/reset, a freeze list whose
   values stay editable, write watching, and saving or loading a cheat table.
@@ -603,6 +609,8 @@ quick slots are private. The game list and archive responses carry
   [`../docs/running.md`](../docs/running.md#adding-a-game-from-the-page-and-taking-it-back-off).
 - `GET /api/checkpoint/preview?game=<path>` — the selected archive's
   [quick-save timestamp and optional image](../docs/session.md#checkpoints).
+  During play the page also sends the session's `archive_id` to exclude
+  a different archive uploaded at the same path.
 - `GET` / `POST /api/savepack?game=<path>` — export one game's saves as a `.wfs`
   container or import one (64 MiB of payload plus the 50-byte header).
   `POST /api/savepack/preview?game=<path>` returns a comparison and the token

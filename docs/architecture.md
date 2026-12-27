@@ -532,6 +532,13 @@ resumes. Once the guest frees the last compact block, or a fresh session saves,
 the store writes and syncs a compatible version 3 capture before retiring the
 version 4 file.
 
+`Session.CaptureCheckpointWithFrame` copies the last presented frame inside
+the same callback that captures the shared session state. A MIDlet worker
+can present its next frame as soon as that barrier opens. The WIPI-C
+adapters copy under the run lock already held by the checkpoint. The host
+scales and encodes the copy only after capture returns. Callers using
+`CaptureCheckpoint` skip the copy. Neither API adds bytes to the slot.
+
 The web host can store one optional `<archive SHA-256>.preview` file in
 the same reserved directory. It writes the file under the same tree lock,
 after the slot commits. The first 32 bytes identify the envelope by digest.

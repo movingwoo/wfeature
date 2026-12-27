@@ -26,7 +26,9 @@ export const SETTINGS_VERSION = 1;
 const MAX_FILE = 1 << 20;
 const MAX_VALUE = 1 << 17;
 const MAX_ENTRIES = 4096;
-const MAX_KEY = 1024;
+// The picker escapes both the folder and filename. A single character
+// can contribute nine bytes of escaped UTF-8, before the setting prefix.
+const MAX_KEY = 8192;
 
 // What is a setting. The keypad's type and its arrangement (and the earlier
 // records of both, which the page still reads when the current one is
@@ -64,9 +66,10 @@ const SETTING_PREFIXES = [
 // game last picked (another server lists other games), whether a keyboard or a
 // controller has been used here (which decides what this device's panel
 // shows), and the copy of a damaged keypad record.
-export const isSetting = key =>
-  typeof key === "string" && key.length <= MAX_KEY &&
+const settingName = key =>
+  typeof key === "string" &&
   (SETTING_KEYS.has(key) || SETTING_PREFIXES.some(prefix => key.length > prefix.length && key.startsWith(prefix)));
+export const isSetting = key => settingName(key) && key.length <= MAX_KEY;
 
 // SETTINGS_FILE_NAME is what the export is called: one short name, with the
 // prefix saying whose settings they are in a downloads folder that has other
@@ -76,7 +79,8 @@ export const SETTINGS_FILE_NAME = "wfeature-settings.json";
 // exportSettings answers the file's text and how many settings it holds.
 export const exportSettings = (storage = local, now = new Date()) => {
   const settings = {};
-  for (const key of storage.keys().filter(isSetting).sort()) {
+  for (const key of storage.keys().filter(settingName).sort()) {
+    if (key.length > MAX_KEY) throw new Error(phrase("settingsfile.too-large"));
     const value = storage.getItem(key);
     if (typeof value === "string" && value.length <= MAX_VALUE) settings[key] = value;
   }

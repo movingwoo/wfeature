@@ -3,6 +3,7 @@ package webhost
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,47 @@ import (
 
 	"github.com/movingwoo/wfeature/internal/backend"
 )
+
+func TestCheckpointPreviewRejectsReplacedArchiveDuringPlay(t *testing.T) {
+	root := t.TempDir()
+	const game = "games/skt/checkpoint.zip"
+	const route = "/api/checkpoint/preview?game=" + game
+	server := checkpointServer(t, root)
+	r := &sessionRunner{server: server, frames: make(chan pendingFrame, 1), outText: make(chan outboundMessage, 64)}
+	t.Cleanup(r.stopGame)
+	start := func(archive []byte) string {
+		t.Helper()
+		writeCheckpointGame(t, root, "skt", archive)
+		r.startGame(t.Context(), clientMessage{Kind: clientStart, Game: game})
+		if r.game == nil {
+			t.Fatalf("start: %+v", readCheckpointReplies(t, r))
+		}
+		if r.started.ArchiveID != fmt.Sprintf("%x", r.game.ArchiveIdentity()) {
+			t.Fatal("session announced the wrong archive")
+		}
+		return r.started.ArchiveID
+	}
+	preview := func(query string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, httptest.NewRequest(http.MethodGet, route+query, nil))
+		if w.Code != want {
+			t.Fatalf("preview %q returned %d, want %d", query, w.Code, want)
+		}
+	}
+	replacement := checkpointSKTBrowserArchive(t, "sgs")
+	other := start(replacement)
+	r.quickSave(t.Context(), clientMessage{Kind: clientQuickSave})
+	r.stopGame()
+	live := start(checkpointSKTBrowserArchive(t, "java"))
+	writeCheckpointGame(t, root, "skt", replacement)
+	r.quickSave(t.Context(), clientMessage{Kind: clientQuickSave})
+	preview("", http.StatusOK)
+	preview("&archive_id="+other, http.StatusOK)
+	preview("&archive_id="+live, http.StatusNoContent)
+	writeCheckpointGame(t, root, "skt", checkpointSKTBrowserArchive(t, "java"))
+	preview("&archive_id="+live, http.StatusOK)
+}
 
 func TestCheckpointPreviewAfterSave(t *testing.T) {
 	root := t.TempDir()

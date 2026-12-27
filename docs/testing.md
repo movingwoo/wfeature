@@ -1754,6 +1754,12 @@ reconnection and on return to the picker. The fixture rewrites the slot during
 the corruption test, so using the file's latest modification time in place of
 the original save time fails the check. The gamepad route switches preferences
 while a button is held and checks the release against the original binding.
+The checkpoint route holds an upload or a failing list response across
+startup, transfers control between two tabs and replaces the file while
+the original game is running. Both archives have slots, so a path-only
+preview would show a different game's image. In the session test,
+`TestCheckpointSKTJavaPreviewMatchesTheParkedFrame` presents a new picture
+as soon as workers resume and compares the preview with the restored frame.
 Real-archive probes stay opt-in through `TestLocalSKTCheckpoint`
 (`WFEATURE_SKT_CHECKPOINT_ACCEPTANCE`, with `WFEATURE_SKT_CHECKPOINT_VARIANT`
 selecting `java`, `script` or `native`; see the record for its other variables),
@@ -3575,6 +3581,12 @@ See the [local comparison](history/audio.md#playback-and-cost-after-implementati
 for the coverage and transfer measurements.
 
 ### Settings file
+
+`web/game-settings.test.mjs` round-trips both switches with a muted
+channel and escaped paths long enough for a 1,024-character key limit
+to drop the switch alone. `web/keypad-editor.test.mjs` switches between
+shared settings and two games with a protected grid and checks each
+temporary edit before and after a usable record replaces the original.
 
 `web/settings-file.test.mjs` checks which keys an export holds and which it
 leaves, that an import writes over this browser's settings and keeps the rest,

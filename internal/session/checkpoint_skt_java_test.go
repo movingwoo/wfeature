@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -14,6 +15,44 @@ import (
 	"github.com/movingwoo/wfeature/internal/backend"
 	"github.com/movingwoo/wfeature/internal/jvm"
 )
+
+// Model a worker presenting as soon as the checkpoint barrier opens, before
+// the caller gets a chance to read the live surface.
+type presentingJavaEngine struct{ sktJavaEngine }
+
+func (e presentingJavaEngine) captureCheckpoint(ctx context.Context, capture func() ([]byte, error)) (backend.Checkpoint, error) {
+	slot, err := e.sktJavaEngine.captureCheckpoint(ctx, capture)
+	if err != nil {
+		return slot, err
+	}
+	pixels, w, h := e.surface.Frame()
+	pixels[0] ^= 0xff
+	return slot, e.surface.Present(backend.Frame{Width: w, Height: h, RGBA: pixels})
+}
+
+func TestCheckpointSKTJavaPreviewMatchesTheParkedFrame(t *testing.T) {
+	archive := sktJavaCheckpointFixture(t)
+	store, _ := backend.NewMemorySaveStore(nil)
+	s := startSharedJavaCheckpoint(t, archive, store)
+	live := s.engine.(sktJavaEngine)
+	s.engine = presentingJavaEngine{live}
+	data, frame, err := s.CaptureCheckpointWithFrame(t.Context())
+	s.engine = live
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, _, _ := s.Frame()
+	if err := s.LoadCheckpoint(t.Context(), archive, data); err != nil {
+		t.Fatal(err)
+	}
+	saved, w, h, shown := s.Frame()
+	if !shown || bytes.Equal(saved, next) {
+		t.Fatal("fixture did not advance after capture")
+	}
+	if frame.Width != w || frame.Height != h || !bytes.Equal(frame.RGBA, saved) {
+		t.Fatal("preview differs from the picture in the checkpoint")
+	}
+}
 
 func TestCheckpointSKTJavaRestoresPresentedFrameAndInput(t *testing.T) {
 	archive := sktFixture(t)

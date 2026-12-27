@@ -106,6 +106,18 @@ try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, hasTouch: true });
   await context.addInitScript(() => {
     window.checkpointProbe = { events: [], sent: [] };
+    // Hold either an upload response or its list refresh across startup.
+    // Wrap fetch here so service workers cannot bypass the delay.
+    const send = window.fetch.bind(window);
+    window.fetch = async (url, options) => {
+      const response = await send(url, options);
+      if (checkpointProbe.hold && String(url).startsWith(checkpointProbe.hold)) {
+        await new Promise(resolve => { checkpointProbe.release = resolve; });
+        checkpointProbe.hold = "";
+        if (url === "games.json") return new Response(null, { status: 503 });
+      }
+      return response;
+    };
     const NativeSocket = window.WebSocket;
     window.WebSocket = class extends NativeSocket {
       constructor(...args) {
@@ -398,6 +410,60 @@ try {
     await page.locator("#confirm-accept").click();
     await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
   }
+  const java = "games/library/java.zip";
+  const blue = [18, 52, 86];
+  await page.selectOption("#game-select", java);
+  await shape.selectOption("type3");
+  await midi.fill("74");
+  for (const hold of ["games.json", "api/games?"]) {
+    await page.evaluate(hold => {
+      checkpointProbe.hold = hold;
+      delete checkpointProbe.release;
+    }, hold);
+    await page.locator("#game-file").setInputFiles(join(games, "library", "sgs.zip"));
+    await page.waitForFunction(() => checkpointProbe.release !== undefined);
+    if (hold === "games.json") await page.locator("#status-close").click();
+    await quick.click();
+    await color(blue);
+    const stamp = await preview("#settings-panel", blue);
+    await page.evaluate(() => checkpointProbe.release());
+    await page.waitForFunction(() => !document.querySelector("#game-add").disabled);
+    if (hold === "api/games?") await page.locator("#status-close").click();
+    assert.equal(await shape.inputValue(), "type3");
+    assert.deepEqual(await levels(), ["74", "83"]);
+    assert.equal(await page.locator("#settings-panel #checkpoint-preview time").getAttribute("datetime"), stamp);
+    if (hold === "games.json") {
+      await page.locator("#restart").click();
+      await page.locator("#confirm-accept").click();
+      await page.waitForFunction(() => !document.querySelector("#game-start").disabled);
+    }
+  }
+  check("late list failure and late upload leave the live game's controls, volume and preview intact");
+
+  const other = await context.newPage();
+  await other.goto(origin);
+  await other.locator("#session-takeover").click();
+  await other.locator("#settings-panel #checkpoint-preview").waitFor();
+  await other.locator("#keypad-shape-settings").selectOption("type2");
+  await other.locator("#volume-midi").fill("0");
+  await page.locator("#session-takeover").click();
+  await preview("#settings-panel", blue);
+  assert.equal(await shape.inputValue(), "type2");
+  assert.deepEqual(await levels(), ["0", "83"]);
+  await other.close();
+  check("taking back the same game applies the other tab's edits");
+
+  // Both archives have slots. Replace the running game's file and save
+  // again. The picker can see the other slot but the live game cannot.
+  copyFileSync(join(games, "library", "sgs.zip"), join(games, "library", "java.zip"));
+  const response = page.waitForResponse(reply => reply.url().includes("api/checkpoint/preview?"));
+  await page.locator('button[data-key="QUICK_SAVE"]').first().click();
+  assert.equal((await response).status(), 204);
+  assert.equal(await page.locator("#checkpoint-preview").isVisible(), false);
+  await page.locator("#restart").click();
+  await page.locator("#confirm-accept").click();
+  await preview("#prestart", [255, 255, 255]);
+  check("replacing an archive at the same path never shows its preview in the running game");
   assert.deepEqual(result.errors, []);
   assert.equal((await events()).filter(message => message.kind === "error").length, 5);
   console.log(`Results: ${output}`);

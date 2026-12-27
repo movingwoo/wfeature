@@ -67,8 +67,16 @@ type engine interface {
 	textInput(ctx context.Context) (*backend.TextInput, error)
 
 	canCheckpoint() bool
+	// checkpointFrame runs inside captureShared. The WIPI-C adapters
+	// already hold the run lock that an ordinary frame read would take.
+	checkpointFrame() backend.Frame
 	captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error)
 	resumeCheckpointOutput()
+}
+
+func copyEngineFrame(e engine) backend.Frame {
+	pixels, w, h, _ := e.frame()
+	return backend.Frame{RGBA: pixels, Width: w, Height: h}
 }
 
 // tickResult is what one platform tick reported.
@@ -202,6 +210,8 @@ func (e ktfEngine) textInput(ctx context.Context) (*backend.TextInput, error) {
 
 func (e ktfEngine) canCheckpoint() bool { return true }
 
+func (e ktfEngine) checkpointFrame() backend.Frame { return e.session.Client.FrameLocked() }
+
 func (e ktfEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.session.CaptureCheckpointWithSession(ctx, captureShared)
 }
@@ -297,6 +307,8 @@ func (e ktfNativeEngine) textInput(ctx context.Context) (*backend.TextInput, err
 
 func (e ktfNativeEngine) canCheckpoint() bool { return true }
 
+func (e ktfNativeEngine) checkpointFrame() backend.Frame { return copyEngineFrame(e) }
+
 func (e ktfNativeEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.session.CaptureCheckpointWithSession(ctx, captureShared)
 }
@@ -389,6 +401,8 @@ func (e cletEngine) textInput(ctx context.Context) (*backend.TextInput, error) {
 }
 
 func (e cletEngine) canCheckpoint() bool { return e.session.CanCheckpoint() }
+
+func (e cletEngine) checkpointFrame() backend.Frame { return e.session.Client.FrameLocked() }
 
 func (e cletEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.session.CaptureCheckpointWithSession(ctx, captureShared)
@@ -488,6 +502,8 @@ func (e lgtEngine) textInput(ctx context.Context) (*backend.TextInput, error) {
 }
 
 func (e lgtEngine) canCheckpoint() bool { return e.session.CanCheckpoint() }
+
+func (e lgtEngine) checkpointFrame() backend.Frame { return copyEngineFrame(e) }
 
 func (e lgtEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.session.CaptureCheckpointWithSession(ctx, captureShared)
@@ -595,6 +611,8 @@ func (e sktJavaEngine) textInput(ctx context.Context) (*backend.TextInput, error
 
 func (e sktJavaEngine) canCheckpoint() bool { return e.runtime.CanCheckpoint() }
 
+func (e sktJavaEngine) checkpointFrame() backend.Frame { return copyEngineFrame(e) }
+
 func (e sktJavaEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.runtime.CaptureCheckpointWithSession(ctx, captureShared)
 }
@@ -694,6 +712,8 @@ func (e sktScriptEngine) textInput(ctx context.Context) (*backend.TextInput, err
 }
 
 func (e sktScriptEngine) canCheckpoint() bool { return e.script.CanCheckpoint() }
+
+func (e sktScriptEngine) checkpointFrame() backend.Frame { return copyEngineFrame(e) }
 
 func (e sktScriptEngine) captureCheckpoint(ctx context.Context, captureShared func() ([]byte, error)) (backend.Checkpoint, error) {
 	return e.script.CaptureCheckpointWithSession(ctx, captureShared)

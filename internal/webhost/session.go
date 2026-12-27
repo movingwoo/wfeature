@@ -990,6 +990,7 @@ func (r *sessionRunner) startGame(ctx context.Context, message clientMessage) {
 	r.started = startedMessage{
 		Authentication: started.Authentication(),
 		Game:           message.Game,
+		ArchiveID:      fmt.Sprintf("%x", started.ArchiveIdentity()),
 		Platform:       summary.Platform,
 		AID:            summary.AID,
 		PID:            summary.PID,

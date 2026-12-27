@@ -14,6 +14,7 @@ export const createGameSettings = (group, storage = local) => {
   };
   return {
     select,
+    scope: () => active,
     enabled: () => Boolean(active),
     enable(on) {
       if (!path) return;

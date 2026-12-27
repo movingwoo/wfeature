@@ -67,6 +67,12 @@ test("the export has one name whatever the day", () => {
   assert.equal(SETTINGS_FILE_NAME, "wfeature-settings.json");
 });
 
+test("a setting beyond the key limit refuses the whole export", () => {
+  const key = "wfeature:perGame:volume:" + "x".repeat(8192);
+  assert.equal(isSetting(key), false);
+  assert.throws(() => exportSettings(memory([...SETTINGS, [key, "1"]])), { message: phrase("settingsfile.too-large") });
+});
+
 // **Another browser gets the same settings back.** A setting the file does not
 // hold is left alone: a game only this browser played keeps its screen size.
 test("an import writes the file's settings over this browser's and keeps the rest", () => {

@@ -226,6 +226,15 @@ test("only the selected game's preview survives a late response or a switch to a
   assert.equal(card.hidden, false);
   assert.equal(image.hidden, true);
   assert.equal(image.src, "");
+  const id = "ab".repeat(32);
+  const playing = show("games/c.zip", id);
+  assert.equal(new URL(requests[3].url, "https://example.org").searchParams.get("archive_id"), id);
+  pending[3]({ saved_at });
+  await playing;
+  assert.equal(card.hidden, false);
+  show("games/c.zip", "");
+  assert.equal(card.hidden, true);
+  assert.equal(requests.length, 4, "a session without an archive ID cannot use a path-only preview");
   show("");
   assert.equal(card.hidden, true);
   assert.equal(time.textContent, "");
