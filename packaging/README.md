@@ -25,7 +25,7 @@ the server after its drain; closing the window stops it too, but Windows ends
 the process about five seconds after the window closes, whatever the drain is
 doing (see `docs/running.md`).
 
-**`stop` and `status` are one line each, because the work is in the binary.**
+**`stop` and `status` delegate to the server binary.**
 `wfeature-server status` and `wfeature-server stop` ask `/api/status` what is on
 the port — the only way to tell this server from a stranger holding it, since a
 released binary's path says nothing about what it is — and stop it through
@@ -47,7 +47,9 @@ Korean in a release is in the `README.txt` beside these, not in the window they
 open.
 
 **`update` installs one desktop executable.** The launcher invokes
-`wfeature-server -update` from the extracted folder. An older server can
+`wfeature-server -update` from the extracted folder. To upgrade from 0.7.0
+or earlier, stop the server and copy both the new executable and update
+launcher for the same OS and CPU into that folder. An older server can
 mistake an unknown positional command for a normal start. The flag makes it
 stop with a usage error if only the new script was copied. The update logic
 ships inside the server so the next upgrade uses the new implementation.
@@ -69,9 +71,8 @@ for the download source, bounds and checks.
 
 The repository's own `build.sh` and `start.sh` are a different set for a
 different job: they take a profile and build from source, neither of which
-exists in an archive. Its `stop.sh` and `status.sh` are the same one line,
-pointed at whichever binary the checkout has built, with `go run ./cmd/server`
-as the fallback.
+exists in an archive. Its `stop.sh` and `status.sh` use the binary the
+checkout has built, with `go run ./cmd/server` as the fallback.
 
 The same desktop executable opens the personal picker by default and serves
 registered players with `-multi`. The packaged launchers pass this flag

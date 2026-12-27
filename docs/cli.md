@@ -153,12 +153,12 @@ diagnostics; an SKT native package has no platform command and runs only under
 | `-ticks N` | Run up to N ticks, default 64; accepts 0 through 1,000,000. |
 | `-save dir` | Platform save root; defaults to `var/savedata/<profile>/<platform>`. The archive's owner directory is appended. |
 | `-quicksave` | Store one checkpoint of execution state after the final tick. It holds no ordinary save. |
-| `-quickload` | Restore execution state from the archive's quick save before any tick, without rerunning guest startup. Ordinary saves are left as they are. A missing or invalid slot, or one written in an earlier format, fails startup with status 1 and a reason that names the file. |
+| `-quickload` | Restore execution state from the archive's quick save before any tick, without rerunning guest startup. Ordinary saves are left as they are. A missing, damaged or incompatible slot fails startup with status 1 and a reason that names the file. |
 | `-serve` | Read one JSON command per line; use `step` and `quicksave` commands instead of `-ticks` and `-quicksave`, which are refused beside it. Can combine with `-quickload`. |
 | `-frame path` | Write the final screen to a PNG. |
 | `-play` | Pace the game using wall time. Without it KTF and an SKT native (Clet) title use a manual clock and advance to scheduled deadlines, and LGT, whose guest clock only a tick moves, runs its ticks back to back: the run is the one a paced Host would have had, without the waiting. SKT Java and SGS titles are paced either way. |
 | `-speed N` | Guest speed, 0.1 through 16; default 1. This flag does not imply `-play` for this command. |
-| `-screen WxH` | Handset dimensions for a newly started session. Without it the archive decides as it does for `runktf` and `runskt`, and LGT starts on 240x320. Restoration uses saved runtime settings. |
+| `-screen WxH` | Handset dimensions for a new session. The automatic choice matches the browser. [LGT ezJava](lgt.md#packages-and-loading) can supply a size in the JAD. Other LGT games default to 240x320. Restoration uses saved runtime settings. |
 
 A non-serve run prints JSON with `platform`, `ticks`, `exited`, `restored`,
 `quick_saved` and `digest` (a screen digest). A guest that exits during start
@@ -293,9 +293,8 @@ it was packaged for in its `__adf__` (`DisplaySize:176*220`), and a 176x220
 package started on 240x320 keeps its pictures in a corner while its background
 and text spread over the rest, so `runktf` starts it on the declared handset —
 see [`history/ktf.md`](history/ktf.md#implementation-the-handset-a-title-was-packaged-for-is-in-its-descriptor).
-`runskt` does the same from an archive's resource names, and `runlgt` has
-nothing to read and starts on 240x320. The flag overrides all three, which is
-how to see a title on a screen it was not packaged for.
+[`runskt`](#runskt) selects the display according to the package type.
+`runlgt` starts on 240x320. The flag overrides all three defaults.
 
 **Raise `-hold` before concluding a title has stopped.** A title that samples
 the keypad once a frame never sees a press and release delivered in the same
@@ -740,14 +739,13 @@ trace: an SKT run is asked which of the runtime's Java surface the title
 reached, and a call count of zero beside a registered native is the answer to
 read. See [`history/skt.md`](history/skt.md#implementation-the-diagnostic-report-and-the-three-questions-it-answered).
 
-**The handset comes from the archive.** An SKT descriptor declares no screen
-size — no key of any local `.msd` or manifest carries one — but an archive names
-its handset in its resource and directory names, and that is read when
-`-screen` is absent. Two local archives branch on the screen and ship only the
-120- and 176-wide artwork sets; they need no flag. `-screen` remains for an
-archive the rule does not recognise and wins whenever given. See
-[`history/skt.md`](history/skt.md#implementation-the-handset-a-title-was-packaged-for-is-in-its-resource-names)
-for the rule and why it is narrower than KTF's.
+**Automatic screen selection depends on the package.** For
+[SKT Java](skvm.md#graphics-and-input), at least two resource or directory
+names must agree on a recognized width (128, 176, 240 or 320). Without a
+match, a registered revision can supply its own size. The general fallback
+is 240x320. [SGS](sgs.md#composition-and-packaging) uses the script's own
+display size, including registered fixed layouts. Embedded filenames do
+not affect that choice. An explicit `-screen` overrides the automatic size.
 
 **`-cheat`** attaches the same console the two WIPI paths take, against the
 synthetic address space this platform lays over its object graph
